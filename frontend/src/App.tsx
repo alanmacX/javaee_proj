@@ -52,6 +52,11 @@ import {
 
 type Page = "agent" | "documents" | "memories" | "settings";
 type Target = { kind: "document" | "artifact"; id: string; address?: string };
+type TaskEvent = AgentEvent & {
+  payload: { call_id?: string; summary?: string };
+};
+type TaskEventHistory = { rows: TaskEvent[]; complete: boolean };
+const eventPageSize = 200;
 const running = (t: Task) => ["queued", "running"].includes(t.status);
 const toolNames: Record<string, string> = {
   list_documents: "获取资料列表",
@@ -124,7 +129,10 @@ export default function App() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selected, setSelected] = useState("");
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [events, setEvents] = useState<AgentEvent[]>([]);
+  const [eventHistory, setEventHistory] = useState<
+    Record<string, TaskEventHistory>
+  >({});
+  const [submittedTaskId, setSubmittedTaskId] = useState("");
   const [templateId, setTemplateId] = useState("");
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
@@ -191,6 +199,7 @@ export default function App() {
   const focusComposerNext = useRef(false);
   const workspaceRef = useRef("");
   const active = tasks.find(running);
+  const latestTask = tasks.at(-1);
   const outputs = tasks.flatMap((t) => t.artifacts || []);
   const templates = docs.filter((d) => d.role === "template");
   const memoryDocuments = new Set(memories.map((memory) => memory.document_id));
@@ -278,13 +287,13 @@ export default function App() {
   function fail(e: unknown) {
     setError(e instanceof Error ? e.message : "操作失败，请重试");
   }
-  async function refreshResources(w = workspace) {
+  async function refreshResources(w = workspace, signal?: AbortSignal) {
     const [documents, facts, sessions] = await Promise.all([
-      api<Doc[]>(`/api/workspaces/${w}/documents`),
-      api<Memory[]>(`/api/workspaces/${w}/memories`),
-      api<Conversation[]>(`/api/workspaces/${w}/conversations`),
+      api<Doc[]>(`/api/workspaces/${w}/documents`, { signal }),
+      api<Memory[]>(`/api/workspaces/${w}/memories`, { signal }),
+      api<Conversation[]>(`/api/workspaces/${w}/conversations`, { signal }),
     ]);
-    if (workspaceRef.current === w) {
+    if (!signal?.aborted && workspaceRef.current === w) {
       setDocs(documents);
       setMemories(facts);
       setConversations(sessions);
@@ -329,7 +338,7 @@ export default function App() {
     localStorage.setItem("folio.workspace", workspace);
     setSelected("");
     setTasks([]);
-    setEvents([]);
+    setEventHistory({});
     setTemplateId("");
     setDocs([]);
     setMemories([]);
@@ -354,37 +363,65 @@ export default function App() {
 
   useEffect(() => {
     if (!selected || !workspace) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let cursor = 0;
     let eventTask = "";
+    let refreshedTask = "";
+
     async function poll() {
       try {
         const conversation = await api<Conversation>(
           `${base}/conversations/${selected}`,
+          { signal },
         );
-        if (cancelled) return;
+        if (signal.aborted) return;
         const turns = conversation.tasks || [];
-        setTasks(turns);
         const last = turns.at(-1);
-        if (last) {
-          if (eventTask !== last.id) {
-            cursor = 0;
-            eventTask = last.id;
-            setEvents([]);
-          }
-          const next = await api<AgentEvent[]>(
-            `${base}/tasks/${last.id}/events?after=${cursor}`,
-          );
-          if (cancelled) return;
-          if (next.length) {
-            cursor = next.at(-1)!.seq;
-            setEvents((old) => [...old, ...next]);
-          }
+        if (!last) {
+          setTasks(turns);
+          return;
         }
-        timer = setTimeout(poll, last && running(last) ? 650 : 2000);
+        if (eventTask !== last.id) {
+          cursor = 0;
+          eventTask = last.id;
+        }
+        const pending = running(last);
+        if (pending) setTasks(turns);
+        if (last.status === "completed" && refreshedTask !== last.id) {
+          refreshedTask = last.id;
+          await refreshResources(workspace, signal).catch((e) => {
+            if (!signal.aborted) fail(e);
+          });
+          if (signal.aborted) return;
+        }
+        let complete = false;
+        do {
+          const after = cursor;
+          const next = await api<TaskEvent[]>(
+            `${base}/tasks/${last.id}/events?after=${after}`,
+            { signal },
+          );
+          if (signal.aborted) return;
+          cursor = next.at(-1)?.seq ?? after;
+          complete = !pending && next.length < eventPageSize;
+          if (next.length || complete) {
+            const pageComplete = complete;
+            setEventHistory((old) => ({
+              ...old,
+              [last.id]: {
+                rows: after ? [...(old[last.id]?.rows ?? []), ...next] : next,
+                complete: pageComplete,
+              },
+            }));
+          }
+        } while (!pending && !complete);
+
+        if (pending) timer = setTimeout(poll, 650);
+        else setTasks(turns);
       } catch (e) {
-        if (!cancelled) {
+        if (!signal.aborted) {
           fail(e);
           timer = setTimeout(poll, 4000);
         }
@@ -392,15 +429,14 @@ export default function App() {
     }
     poll();
     return () => {
-      cancelled = true;
+      controller.abort();
       clearTimeout(timer);
     };
-  }, [selected, workspace]);
+  }, [selected, workspace, submittedTaskId]);
 
-  const lastStatus = tasks.at(-1)?.status;
+  const lastStatus = latestTask?.status;
   useEffect(() => {
     if (lastStatus === "completed") {
-      refreshResources().catch(fail);
       setInspectorTab("outputs");
     }
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -451,14 +487,15 @@ export default function App() {
 
   function chooseConversation(conversation: Conversation) {
     if (sending) return;
+    setPage("agent");
+    setSidebarOpen(false);
+    if (conversation.id === selected) return;
     localStorage.setItem(`folio.conversation.${workspace}`, conversation.id);
     setSelected(conversation.id);
     setTasks([]);
-    setEvents([]);
+    setEventHistory({});
     setTemplateId(conversation.template_id || "");
     setDraft("");
-    setPage("agent");
-    setSidebarOpen(false);
     setError("");
     setInspectorTab("sources");
   }
@@ -469,7 +506,7 @@ export default function App() {
     localStorage.removeItem(`folio.conversation.${workspace}`);
     setSelected("");
     setTasks([]);
-    setEvents([]);
+    setEventHistory({});
     setTemplateId("");
     setDraft("");
     setPage("agent");
@@ -576,7 +613,7 @@ export default function App() {
         ...old.filter((t) => t.id !== task.id),
         { ...task, artifacts: [] },
       ]);
-      setEvents([]);
+      setSubmittedTaskId(task.id);
       setDraft("");
       await refreshResources();
     } catch (e) {
@@ -1066,7 +1103,7 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="turns">
-                    {tasks.map((task, index) => (
+                    {tasks.map((task) => (
                       <article className="turn" key={task.id}>
                         <div className="user-message">{task.request}</div>
                         <div className="assistant-header">
@@ -1085,7 +1122,8 @@ export default function App() {
                         <TaskActivity
                           task={task}
                           base={base}
-                          live={index === tasks.length - 1 ? events : []}
+                          live={eventHistory[task.id]}
+                          isLatest={task.id === latestTask?.id}
                         />
                         {task.result?.message ? (
                           <Markdown>
@@ -1095,8 +1133,8 @@ export default function App() {
                           </Markdown>
                         ) : running(task) ? (
                           <div className="working-message">
-                            {index === tasks.length - 1
-                              ? events
+                            {task.id === latestTask?.id
+                              ? eventHistory[task.id]?.rows
                                   .filter((e) => e.kind === "assistant_message")
                                   .map((e) =>
                                     typeof e.payload.text === "string"
@@ -1989,38 +2027,38 @@ function TaskActivity({
   task,
   base,
   live,
+  isLatest,
 }: {
   task: Task;
   base: string;
-  live: AgentEvent[];
+  live?: TaskEventHistory;
+  isLatest: boolean;
 }) {
-  const [history, setHistory] = useState<AgentEvent[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const [history, setHistory] = useState<TaskEvent[] | null>(null);
   const [error, setError] = useState("");
-  const rows = live.length ? live : history;
-  useEffect(() => {
-    if (live.length) {
-      setHistory(live);
-      if (!running(task)) setLoaded(true);
-    }
-  }, [live, task.status]);
+  const loading = useRef(false);
+  const rows = history ?? live?.rows ?? [];
+  const loaded = history !== null || live?.complete;
   async function load() {
-    if (loaded || live.length) return;
+    if (isLatest || loaded || loading.current) return;
+    loading.current = true;
+    setError("");
     try {
-      const all: AgentEvent[] = [];
+      const all: TaskEvent[] = [];
       let after = 0;
       while (true) {
-        const page = await api<AgentEvent[]>(
+        const page = await api<TaskEvent[]>(
           `${base}/tasks/${task.id}/events?after=${after}`,
         );
         all.push(...page);
-        if (page.length < 200) break;
+        if (page.length < eventPageSize) break;
         after = page.at(-1)!.seq;
       }
       setHistory(all);
-      setLoaded(!running(task));
     } catch (e) {
       setError(e instanceof Error ? e.message : "无法加载执行记录");
+    } finally {
+      loading.current = false;
     }
   }
   return (
@@ -2055,8 +2093,10 @@ function TaskActivity({
                   (done) =>
                     done.kind === "tool_end" &&
                     done.seq > e.seq &&
-                    done.payload.name === e.payload.name &&
-                    done.payload.actor === e.payload.actor,
+                    (e.payload.call_id
+                      ? done.payload.call_id === e.payload.call_id
+                      : done.payload.name === e.payload.name &&
+                        done.payload.actor === e.payload.actor),
                 ) ? (
                 <Check size="var(--icon-sm)" />
               ) : (
@@ -2067,7 +2107,12 @@ function TaskActivity({
                   ? `执行：${agentNames[e.payload.subagent_type || ""] || e.payload.subagent_type}`
                   : e.kind === "tool_error"
                     ? e.payload.error
-                    : toolNames[e.payload.name || ""] || e.payload.name}
+                    : [
+                        toolNames[e.payload.name || ""] || e.payload.name,
+                        e.payload.summary,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
               </span>
               {e.payload.actor && e.payload.actor !== "folio" && (
                 <small>{agentNames[e.payload.actor]}</small>

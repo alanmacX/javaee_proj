@@ -28,6 +28,23 @@ class Patch(BaseModel):
     explanation: str = ""
 
 
+def short_label(value: str, limit: int = 60) -> str:
+    label = " ".join(value.split())
+    return label if len(label) <= limit else label[: limit - 1] + "…"
+
+
+def read_summary(name: str, offset: int, limit: int, total: int | None = None) -> str:
+    if offset < 0 or not 1 <= limit <= 100:
+        return f"{name} · 起点 {offset}，上限 {limit}"
+    first = offset + 1
+    if total is not None and first > total:
+        return f"{name} · 第 {first} 块起无内容"
+    last = offset + limit if total is None else min(offset + limit, total)
+    span = str(first) if first == last else f"{first}–{last}"
+    prefix = "请求" if total is None else ""
+    return f"{name} · {prefix}第 {span} 块"
+
+
 class DocumentTools:
     def __init__(self, store: Store, workspace: str, task: str):
         self.store, self.workspace, self.task = store, workspace, task
@@ -216,16 +233,40 @@ class DocumentTools:
         )
 
     def as_tools(self, actor: str = "folio"):
-        def execute(name, fn, *args, **kwargs):
+        def document_info(document_id):
+            with self.store.connect() as conn:
+                row = conn.execute(
+                    "SELECT name, json_array_length(blocks) AS total FROM documents "
+                    "WHERE workspace=? AND id=?",
+                    (self.workspace, document_id),
+                ).fetchone()
+            return (
+                (f"《{short_label(row['name'])}》", row["total"])
+                if row
+                else (f"文档 {short_label(document_id)}", None)
+            )
+
+        def output_name(artifact_id):
+            with self.store.connect() as conn:
+                row = conn.execute(
+                    "SELECT name FROM artifacts WHERE workspace=? AND id=?",
+                    (self.workspace, artifact_id),
+                ).fetchone()
+            return (
+                f"《{short_label(row['name'])}》" if row else f"生成文件 {short_label(artifact_id)}"
+            )
+
+        def execute(name, fn, *args, summary="", **kwargs):
             started_at = perf_counter()
             context = (self.workspace, self.task, actor, name)
             logger.info("Tool started workspace=%s task_id=%s actor=%s tool=%s", *context)
-            self.store.event(self.task, "tool_start", {"name": name, "actor": actor})
+            call = {"name": name, "actor": actor, "call_id": uid()}
+            self.store.event(
+                self.task, "tool_start", {**call, "summary": summary} if summary else call
+            )
             try:
                 result = fn(*args, **kwargs)
-                self.store.event(
-                    self.task, "tool_end", {"name": name, "actor": actor, "result": result}
-                )
+                self.store.event(self.task, "tool_end", call)
             except Exception as exc:
                 logger.exception(
                     "Tool failed workspace=%s task_id=%s actor=%s tool=%s duration_ms=%.1f",
@@ -235,7 +276,7 @@ class DocumentTools:
                 if not isinstance(exc, (ValueError, KeyError)):
                     raise
                 result = {"error": str(exc)}
-                self.store.event(self.task, "tool_error", {"name": name, "actor": actor, **result})
+                self.store.event(self.task, "tool_error", {**call, **result})
                 return result
             logger.info(
                 "Tool completed workspace=%s task_id=%s actor=%s tool=%s duration_ms=%.1f",
@@ -252,12 +293,24 @@ class DocumentTools:
         @tool
         def read_document(document_id: str, offset: int = 0, limit: int = 60) -> dict:
             """Read paginated document blocks, including empty template slots and addresses."""
-            return execute("read_document", self.read, document_id, offset, limit)
+            name, total = document_info(document_id)
+            return execute(
+                "read_document",
+                self.read,
+                document_id,
+                offset,
+                limit,
+                summary=read_summary(name, offset, limit, total),
+            )
 
         @tool
         def search_sources(queries: list[str], limit: int = 20) -> list[dict]:
             """Search source blocks using alternative keywords. Returns exact quotable evidence."""
-            return execute("search_sources", self.search, queries, limit)
+            terms = [query for query in queries if query.strip()]
+            summary = "、".join(f"“{short_label(term, 24)}”" for term in terms[:3])
+            if len(terms) > 3:
+                summary += f" 等 {len(terms)} 个词"
+            return execute("search_sources", self.search, queries, limit, summary=summary)
 
         @tool
         def fill_template(
@@ -270,12 +323,20 @@ class DocumentTools:
             Every patch requires exact source citations. Preserve labels and formulas.
             Report unfillable fields in missing. Values may be synthesized from cited evidence.
             """
-            return execute("fill_template", self.fill, template_id, patches, missing)
+            name, _ = document_info(template_id)
+            return execute(
+                "fill_template",
+                self.fill,
+                template_id,
+                patches,
+                missing,
+                summary=f"{name} · {len(patches)} 处填写",
+            )
 
         @tool
         def save_extraction(fields: list[Patch]) -> dict:
             """Persist extracted fields with citations. Use address as a field name."""
-            return execute("save_extraction", self.extract, fields)
+            return execute("save_extraction", self.extract, fields, summary=f"{len(fields)} 个字段")
 
         @tool
         def list_memories() -> list[dict]:
@@ -298,7 +359,7 @@ class DocumentTools:
                     raise ValueError("标题或内容长度超出限制")
                 return self.store.remember(self.workspace, label.strip(), value.strip())
 
-            return execute("remember_user_fact", remember)
+            return execute("remember_user_fact", remember, summary=short_label(label))
 
         @tool
         def read_output(artifact_id: str, offset: int = 0, limit: int = 60) -> dict:
@@ -317,7 +378,9 @@ class DocumentTools:
                     "blocks": blocks[offset : offset + limit],
                 }
 
-            return execute("read_output", read)
+            return execute(
+                "read_output", read, summary=read_summary(output_name(artifact_id), offset, limit)
+            )
 
         @tool
         def edit_document(
@@ -333,8 +396,18 @@ class DocumentTools:
             Read the document first. paragraph is a zero-based top-level paragraph index.
             alignment accepts left, center, right. Original uploads are retained.
             """
+            name, _ = document_info(document_id)
+            summary = name if paragraph is None else f"{name} · 第 {paragraph + 1} 段"
             return execute(
-                "edit_document", self.edit, document_id, old, new, paragraph, bold, alignment
+                "edit_document",
+                self.edit,
+                document_id,
+                old,
+                new,
+                paragraph,
+                bold,
+                alignment,
+                summary=summary,
             )
 
         return [
