@@ -1,0 +1,211 @@
+from functools import partial
+from typing import Annotated, Literal
+
+from langchain_core.tools import tool
+from pydantic import Field
+
+from folio.tools.events import record_tool
+from folio.tools.models import Patch, ReplacementPair, RowBatch, SummaryRow
+
+
+def _receipt(result):
+    if "report" not in result:
+        return result
+    report = result["report"]
+    return {
+        **{key: value for key, value in result.items() if key != "report"},
+        "missing_count": len(report.get("missing", [])),
+        **({"validation": report["validation"]} if "validation" in report else {}),
+    }
+
+
+def register_tools(ops, actor: str):
+    execute = partial(record_tool, ops, actor)
+
+    @tool
+    def list_documents() -> list[dict]:
+        """List workspace documents and templates with IDs, roles, and summaries."""
+        return execute("list_documents", ops.store.documents, ops.workspace)
+
+    @tool
+    def read_document(
+        document_id: str,
+        offset: int = 0,
+        limit: int = 60,
+        kind: Literal["document", "artifact"] = "document",
+        include_structure: bool = False,
+    ) -> dict:
+        """Read paginated blocks and addresses. Request structure to inspect a form.
+
+        For an existing output, set kind="artifact" and use its ID as document_id.
+        Artifact reports include provenance and missing fields. Report items use the same offset.
+        """
+        return execute(
+            "read_document",
+            ops.read,
+            document_id,
+            offset,
+            limit,
+            kind=kind,
+            include_structure=include_structure,
+            summary=f"位置 {offset} 起",
+        )
+
+    @tool
+    def search_sources(queries: list[str], limit: int = 20) -> list[dict]:
+        """Search workspace sources for verbatim quotable evidence."""
+        return execute(
+            "search_sources",
+            ops.search,
+            queries,
+            limit,
+            summary="、".join(queries[:3])[:100],
+        )
+
+    @tool
+    def fill_template(
+        template_id: str,
+        patches: list[Patch] | None = None,
+        batches: list[RowBatch] | None = None,
+        base_artifact_id: str | None = None,
+        missing: list[str] | None = None,
+        notices: list[str] | None = None,
+    ) -> dict:
+        """Fill blank/placeholder locations in a copy of an existing form.
+
+        Supply addressed patches and/or ordered row batches. Use verbatim citations.
+        For user text, use document_id=task_input and address=request.
+        Batches name an Excel sheet (one-based rows) or Word table index (zero-based rows)
+        and exact target header labels. Use explicit rows with citations or a source region
+        with an Excel sheet, inclusive row bounds, and column letters in target order.
+        Null skips a value. Future batches for the same Excel template use base_artifact_id
+        from the last success and the returned validation.append_start for each sheet.
+        Report unfilled data in missing and limitations in notices.
+        """
+        return _receipt(
+            execute(
+                "fill_template",
+                ops.fill,
+                template_id,
+                patches or [],
+                missing,
+                notices,
+                batches=batches or [],
+                base_artifact_id=base_artifact_id,
+                summary=f"{len(patches or [])} 个位置 · {len(batches or [])} 个批次",
+            )
+        )
+
+    @tool
+    def generate_table(
+        title: str,
+        columns: Annotated[list[str], Field(min_length=1, max_length=30)],
+        rows: Annotated[list[SummaryRow], Field(min_length=1, max_length=200)],
+        format: Literal["xlsx", "docx"] = "xlsx",
+        sheet_name: str = "汇总表",
+        notes: str = "",
+        missing: list[str] | None = None,
+    ) -> dict:
+        """Generate a new Excel or Word table without a template, using cited data."""
+        return _receipt(
+            execute(
+                "generate_table",
+                ops.create_table,
+                title,
+                columns,
+                rows,
+                format,
+                sheet_name,
+                notes,
+                missing,
+                summary=f"{len(rows)} 行",
+            )
+        )
+
+    @tool
+    def save_extraction(fields: list[Patch], title: str = "") -> dict:
+        """Persist extracted fields with verbatim citations, optional type and record group.
+
+        Set each field's address to its label. Choose data_type from the evidence if meaningful.
+        """
+        return _receipt(
+            execute(
+                "save_extraction",
+                ops.extract,
+                fields,
+                title,
+                summary=f"{len(fields)} 个字段",
+            )
+        )
+
+    @tool
+    def edit_document(
+        document_id: str,
+        old: str = "",
+        new: str = "",
+        paragraph: int | None = None,
+        bold: bool | None = None,
+        alignment: str | None = None,
+        replacements: list[ReplacementPair] | None = None,
+        paragraph_end: int | None = None,
+        scope: Literal["title", "headings", "body", "all"] | None = None,
+        italic: bool | None = None,
+        underline: bool | None = None,
+        font_name: str | None = None,
+        font_size: float | None = None,
+        line_spacing: float | None = None,
+        first_line_indent_chars: float | None = None,
+        append_paragraphs: list[str] | None = None,
+        insert_after_paragraph: int | None = None,
+        insert_text: str = "",
+    ) -> dict:
+        """Publish an edited/formatted copy of a document (.docx/.md/.txt) from instructions.
+
+        Supports batch text replacements, inserting/appending paragraphs, and DOCX typography:
+        font_name ('宋体', '黑体', '微软雅黑'), font_size (pt: 12=小四, 14=四号, 16=三号),
+        bold, italic, underline, alignment ('left','center','right','justify'),
+        line_spacing (e.g. 1.5), first_line_indent_chars (e.g. 2), targeting either
+        paragraph..paragraph_end (zero-based) or scope ('title','headings','body','all').
+        """
+        rep_dicts = [r.model_dump() for r in replacements] if replacements else None
+        return _receipt(
+            execute(
+                "edit_document",
+                ops.edit,
+                document_id,
+                old,
+                new,
+                paragraph,
+                bold,
+                alignment,
+                summary=f"第 {paragraph + 1} 段" if paragraph is not None else "",
+                replacements=rep_dicts,
+                paragraph_end=paragraph_end,
+                scope=scope,
+                italic=italic,
+                underline=underline,
+                font_name=font_name,
+                font_size=font_size,
+                line_spacing=line_spacing,
+                first_line_indent_chars=first_line_indent_chars,
+                append_paragraphs=append_paragraphs,
+                insert_after_paragraph=insert_after_paragraph,
+                insert_text=insert_text,
+            )
+        )
+
+    @tool
+    def remember_user_fact(label: str, value: str) -> dict:
+        """Store a confirmed fact only when the current user explicitly asks to remember it."""
+        return execute("remember_user_fact", ops.remember, label, value, summary=label[:80])
+
+    return [
+        list_documents,
+        read_document,
+        search_sources,
+        fill_template,
+        generate_table,
+        save_extraction,
+        edit_document,
+        remember_user_fact,
+    ]

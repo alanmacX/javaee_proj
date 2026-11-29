@@ -5,7 +5,7 @@ from time import perf_counter
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 
-from folio.agent import build_agent, prefer_source_mapping
+from folio.agent import build_agent
 from folio.config import Settings
 from folio.services.runtime import Runtime
 from folio.store import Store
@@ -91,31 +91,11 @@ def run_task(
         store.event(task_id, "status", {"status": "running"})
         tools = DocumentTools(store, workspace, task_id)
         prompt = task["request"]
-        targets = store.named_fill_targets(workspace, prompt)
-        if not targets and not task["template_id"]:
-            targets = tools.pending_fill_targets()
-        context = tools.task_context(task["template_id"], targets)
+        context = tools.task_context(task["template_id"], task["conversation_id"])
         context["confirmed_memories"] = [
             {key: memory[key] for key in ("label", "value", "document_id")}
             for memory in store.memories(workspace)
         ]
-        target = targets[0] if len(targets) == 1 else (task["template_id"] if not targets else None)
-        if target:
-            review = tools.merge_summary(tools.prepare_merge(target))
-            if review["sources"]:
-                context["merge_review"] = review
-        source_mapping_first = (
-            len(targets) <= 1
-            and (not task["template_id"] or not targets or targets[0] == task["template_id"])
-            and prefer_source_mapping(prompt, context)
-        )
-        word_transfers = []
-        if targets and len(targets) <= 10:
-            options = [tools.word_transfer_options(target) for target in targets]
-            if all(len(group) == 1 for group in options):
-                word_transfers = [group[0] for group in options]
-        if task["template_id"]:
-            context["selected_form_id"] = task["template_id"]
         # The SQLite context manages transactions; closing releases the file handle.
         with (
             closing(
@@ -128,8 +108,6 @@ def run_task(
                 tools,
                 SqliteSaver(conn),
                 model=model,
-                source_mapping_first=source_mapping_first,
-                word_transfers=word_transfers,
                 task_context=context,
             )
             config = {

@@ -5,23 +5,13 @@ from pathlib import Path
 
 from folio.documents import generate_summary_table, parse
 from folio.errors import NotFoundError
-from folio.reconciliation import split_notes
 from folio.store import Store
-
-
-def normalize_report(report):
-    if "missing" in report or "notices" in report:
-        report["missing"], report["notices"] = split_notes(
-            report.get("missing"), report.get("notices")
-        )
-    return report
 
 
 def task_detail(store: Store, workspace: str, task_id: str):
     task = store.task(workspace, task_id)
     task["artifacts"] = store.artifacts(workspace, task_id)
     for artifact in task["artifacts"]:
-        normalize_report(artifact["report"])
         artifact["download_url"] = (
             f"/api/workspaces/{workspace}/artifacts/{artifact['id']}/download"
         )
@@ -50,7 +40,7 @@ def read_artifact(store: Store, workspace: str, artifact_id: str, offset: int, l
         blocks = parse(path)
     return {
         "name": artifact["name"],
-        "report": normalize_report(report),
+        "report": report,
         "total": len(blocks),
         "blocks": blocks[offset : offset + limit],
     }

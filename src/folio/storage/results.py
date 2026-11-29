@@ -5,38 +5,58 @@ from folio.storage.common import uid
 
 
 class ResultRecords:
-    def save_extractions(
-        self, workspace: str, task_id: str, artifact_id: str, records: list[dict]
-    ) -> list[dict]:
-        self.workspace(workspace)
-        saved = []
+    def save_artifact(self, workspace, task, artifact, path, report, name, records=()):
         with self.connect() as conn:
-            for item in records:
-                rec_id = uid()
-                row = {
-                    "id": rec_id,
-                    "workspace": workspace,
-                    "task_id": task_id,
-                    "artifact_id": artifact_id,
-                    "record_group": item.get("record_group", ""),
-                    "field_name": item["field_name"],
-                    "field_value": str(item["field_value"]),
-                    "data_type": item.get("data_type", "text"),
-                    "document_id": item["document_id"],
-                    "document_name": item["document_name"],
-                    "address": item["address"],
-                    "quote": item["quote"],
-                }
-                conn.execute(
-                    "INSERT INTO extractions "
-                    "(id,workspace,task_id,artifact_id,record_group,field_name,field_value,"
-                    "data_type,document_id,document_name,address,quote) "
-                    "VALUES (:id,:workspace,:task_id,:artifact_id,:record_group,:field_name,"
-                    ":field_value,:data_type,:document_id,:document_name,:address,:quote)",
-                    row,
-                )
-                saved.append(row)
-        return saved
+            conn.execute(
+                "INSERT INTO artifacts (id,workspace,task,name,path,report) VALUES (?,?,?,?,?,?)",
+                (
+                    artifact,
+                    workspace,
+                    task,
+                    name,
+                    str(path),
+                    json.dumps(report, ensure_ascii=False),
+                ),
+            )
+            self._save_extractions(conn, workspace, task, artifact, records)
+
+    def recent_artifacts(self, workspace: str, conversation_id: str):
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT a.id,a.name,json_extract(a.report,'$.kind') AS kind,"
+                "json_extract(a.report,'$.template_id') AS template_id "
+                "FROM artifacts a JOIN tasks t ON t.id=a.task AND t.workspace=a.workspace "
+                "WHERE a.workspace=? AND t.conversation_id=? ORDER BY a.rowid DESC LIMIT 20",
+                (workspace, conversation_id),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    @staticmethod
+    def _save_extractions(conn, workspace, task_id, artifact_id, records):
+        for item in records:
+            rec_id = uid()
+            row = {
+                "id": rec_id,
+                "workspace": workspace,
+                "task_id": task_id,
+                "artifact_id": artifact_id,
+                "record_group": item.get("record_group", ""),
+                "field_name": item["field_name"],
+                "field_value": str(item["field_value"]),
+                "data_type": item.get("data_type", "text"),
+                "document_id": item["document_id"],
+                "document_name": item["document_name"],
+                "address": item["address"],
+                "quote": item["quote"],
+            }
+            conn.execute(
+                "INSERT INTO extractions "
+                "(id,workspace,task_id,artifact_id,record_group,field_name,field_value,"
+                "data_type,document_id,document_name,address,quote) "
+                "VALUES (:id,:workspace,:task_id,:artifact_id,:record_group,:field_name,"
+                ":field_value,:data_type,:document_id,:document_name,:address,:quote)",
+                row,
+            )
 
     def extractions(self, workspace: str) -> list[dict]:
         self.workspace(workspace)

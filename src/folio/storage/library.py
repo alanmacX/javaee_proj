@@ -1,5 +1,4 @@
 import json
-import re
 from pathlib import Path
 
 from folio.errors import ConversationBusy, NotFoundError
@@ -13,18 +12,6 @@ def _search_tokens(text: str) -> str:
 
 def _fts_phrase(text: str) -> str:
     return '"' + text.replace('"', '""') + '"'
-
-
-def fill_reference(request: str):
-    return re.fullmatch(
-        r"\s*(?:请\s*)?(?:帮我\s*)?(?:智能\s*)?(?:填写|填充|填表|填一下|填好)\s*"
-        r"([^，,。；;！!？?\r\n]{0,150})[。！!\s]*",
-        request,
-    )
-
-
-def _file_key(name: str) -> str:
-    return re.sub(r"[\W_]+", "", name.casefold())
 
 
 def index_source(conn, workspace, document, blocks):
@@ -129,7 +116,8 @@ class DocumentRecords:
         return sorted(results, key=lambda hit: hit["score"], reverse=True)[:limit]
 
     def add_document(self, workspace: str, name: str, role: str, content: bytes):
-        from folio.documents import classify_document, parse
+        from folio.documents import parse
+        from folio.documents.metadata import structural_metadata
 
         self.workspace(workspace)
         document = uid()
@@ -139,7 +127,7 @@ class DocumentRecords:
         path.write_bytes(content)
         try:
             blocks = parse(path)
-            meta = classify_document(name, role, blocks)
+            meta = structural_metadata(name, role, blocks)
             with self.connect() as conn:
                 conn.execute(
                     "INSERT INTO documents "
@@ -193,52 +181,3 @@ class DocumentRecords:
                     document_id,
                 ),
             )
-
-    def named_fill_targets(self, workspace: str, request: str) -> list[str]:
-        match = fill_reference(request)
-        if not match:
-            return []
-        documents = self.documents(workspace)
-        reference = match[1].strip()
-        whole = self._match_fill_target(documents, reference)
-        if whole:
-            return whole
-        parts = re.split(r"、|以及|和|与", reference)
-        if len(parts) <= 1:
-            return []
-        choices = [self._match_fill_target(documents, part) for part in parts]
-        return list(dict.fromkeys(choice[0] for choice in choices)) if all(choices) else []
-
-    @staticmethod
-    def _match_fill_target(documents, reference):
-        target = reference.strip(' 《》“”"')
-        suffix = re.search(r"\.?(docx|xlsx|txt|md)\s*$", target, re.IGNORECASE)
-        if suffix:
-            target = target[: suffix.start()]
-        fragments = [
-            part for item in re.split(r"这个|那个|这份|那份", target) if (part := _file_key(item))
-        ]
-        target = re.sub(r"^(?:这份|那份|这个|那个|一下)\s*|\s*(?:这份|那份|这个|那个)$", "", target)
-        key = _file_key(target)
-        if len(key) < 3 or key in {"待填表格", "当前表格", "这张表格"}:
-            return []
-        matches = []
-        exact = []
-        partial = []
-        parts = re.findall(r"[a-z0-9]+|[^\W\da-z_]+", key)
-        ordered = re.compile(".*".join(map(re.escape, parts))) if len(parts) > 1 else None
-        for doc in documents:
-            path = Path(doc["name"])
-            if path.suffix.lower() not in {".docx", ".xlsx", ".txt", ".md"}:
-                continue
-            if suffix and path.suffix.lower()[1:] != suffix[1].lower():
-                continue
-            name = _file_key(path.stem)
-            if key in name or (len(fragments) > 1 and all(part in name for part in fragments)):
-                matches.append(doc["id"])
-                if key == name:
-                    exact.append(doc["id"])
-            elif ordered and ordered.search(name):
-                partial.append(doc["id"])
-        choices = exact or matches or partial
-        return choices if len(choices) == 1 else []

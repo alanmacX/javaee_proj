@@ -4,7 +4,6 @@ from folio.storage.common import uid
 from folio.storage.conversations import ConversationRecords
 from folio.storage.database import Database
 from folio.storage.library import DocumentRecords
-from folio.storage.library import fill_reference as fill_reference
 from folio.storage.results import ResultRecords
 from folio.storage.tasks import TaskRecords
 

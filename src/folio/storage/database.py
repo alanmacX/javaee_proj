@@ -128,10 +128,10 @@ class Database:
                 "WHERE doc_type='' AND role!='archived'"
             ).fetchall()
             if unclassified:
-                from folio.documents import classify_document
+                from folio.documents.metadata import structural_metadata
 
                 for row in unclassified:
-                    meta = classify_document(row["name"], row["role"], json.loads(row["blocks"]))
+                    meta = structural_metadata(row["name"], row["role"], json.loads(row["blocks"]))
                     conn.execute(
                         "UPDATE documents SET doc_type=?, data_types=?, summary=? WHERE id=?",
                         (

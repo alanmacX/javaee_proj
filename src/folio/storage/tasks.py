@@ -56,26 +56,6 @@ class TaskRecords:
         item["result"] = json.loads(item["result"]) if item["result"] else None
         return item
 
-    def task_history(self, workspace: str, task: str):
-        with self.connect() as conn:
-            current = conn.execute(
-                "SELECT rowid,id,request,conversation_id,template_id FROM tasks "
-                "WHERE id=? AND workspace=?",
-                (task, workspace),
-            ).fetchone()
-            if current is None:
-                raise NotFoundError("未找到该任务")
-            if current["conversation_id"] is None:
-                return [dict(current, has_output=False, has_reply=False)]
-            rows = conn.execute(
-                "SELECT id,request,template_id,result IS NOT NULL AS has_reply, "
-                "EXISTS(SELECT 1 FROM artifacts WHERE artifacts.task=tasks.id) AS has_output "
-                "FROM tasks WHERE workspace=? AND conversation_id=? AND rowid<=? "
-                "ORDER BY rowid DESC LIMIT 20",
-                (workspace, current["conversation_id"], current["rowid"]),
-            ).fetchall()
-        return [dict(row) for row in reversed(rows)]
-
     def set_task(
         self, task: str, status: str, result=None, error=None, duration_ms: int | None = None
     ):

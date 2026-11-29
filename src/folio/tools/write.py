@@ -1,0 +1,311 @@
+import json
+import re
+from collections.abc import Sequence
+from itertools import chain
+from pathlib import Path
+from typing import Literal
+
+from openpyxl.utils import get_column_letter
+
+from folio.documents import SUPPORTED, generate_summary_table
+from folio.documents.docx_edit import edit_docx
+from folio.documents.docx_write import write_docx
+from folio.documents.metadata import scalar_type
+from folio.documents.text import edit_text, write_text_form
+from folio.documents.xlsx_write import write_xlsx
+from folio.store import uid
+from folio.tools.evidence import verify_citations
+from folio.tools.models import Patch, RowBatch, SummaryRow
+from folio.tools.source_rows import read_source_rows
+
+
+def _display_name(title: str):
+    return re.sub(r'[\\/:*?"<>|]', "_", title.strip())[:60]
+
+
+class WriteOperations:
+    def cite(self, citations, *, target_id=None):
+        verify_citations(self.store, self.workspace, self.task, citations, target_id=target_id)
+
+    def publish(self, path, artifact, report, name, *, records=()):
+        self.store.save_artifact(self.workspace, self.task, artifact, path, report, name, records)
+        return {"artifact_id": artifact, "name": name, "report": report}
+
+    def output_path(self, suffix: str):
+        directory = self.store.root / self.workspace / "outputs"
+        directory.mkdir(parents=True, exist_ok=True)
+        artifact = uid()
+        return artifact, directory / f"{artifact}{suffix}"
+
+    def fill(
+        self,
+        template_id: str,
+        patches: Sequence[Patch] = (),
+        missing: list[str] | None = None,
+        notices: list[str] | None = None,
+        *,
+        batches: Sequence[RowBatch] = (),
+        base_artifact_id: str | None = None,
+    ):
+        if not patches and not batches:
+            raise ValueError("请提供至少一个填写位置或行批次")
+        document = self.store.document(self.workspace, template_id, with_blocks=False)
+        original = Path(document["path"])
+        if document["role"] == "archived" or original.suffix not in SUPPORTED:
+            raise ValueError("表单须为工作区中的可用文件")
+        if batches and original.suffix not in {".xlsx", ".docx"}:
+            raise ValueError("行批次仅支持 Excel 或 Word 表格")
+        if any((batch.sheet is not None) != (original.suffix == ".xlsx") for batch in batches):
+            raise ValueError("行批次目标类型与表单格式不一致")
+
+        source, prior = original, {}
+        if base_artifact_id:
+            base = self.store.artifact(self.workspace, base_artifact_id)
+            prior = json.loads(base["report"])
+            source = Path(base["path"])
+            if (
+                original.suffix != ".xlsx"
+                or source.suffix != ".xlsx"
+                or prior.get("kind") != "template_fill"
+                or prior.get("template_id") != template_id
+            ):
+                raise ValueError("续填须使用同一 Excel 模板的已有填写产物")
+
+        row_batches = [
+            batch.model_copy(
+                update={
+                    "rows": read_source_rows(
+                        self.store,
+                        self.workspace,
+                        batch.source,
+                        target_id=template_id,
+                    ),
+                }
+            )
+            if batch.source
+            else batch
+            for batch in batches
+        ]
+        self.cite(
+            (
+                citation
+                for entry in chain(patches, *(batch.rows for batch in row_batches))
+                for citation in entry.sources
+            ),
+            target_id=template_id,
+        )
+        entries = [patch.model_dump() for patch in patches]
+        plans = [batch.model_dump(exclude={"source"}) for batch in row_batches]
+        artifact, output = self.output_path(original.suffix)
+        try:
+            if original.suffix == ".xlsx":
+                written, validation = write_xlsx(source, output, entries, plans, original=original)
+            elif original.suffix == ".docx":
+                written, validation = write_docx(source, output, entries, plans)
+            else:
+                write_text_form(source, output, entries)
+                written, validation = entries, None
+
+            previous = prior.get("patches", [])
+            if {patch["address"] for patch in previous} & {patch["address"] for patch in written}:
+                raise ValueError("禁止覆盖已有产物中的已填写位置")
+            for patch in written:
+                if not patch.get("data_type"):
+                    patch["data_type"] = scalar_type(patch["value"])
+            report = {
+                "kind": "template_fill",
+                "template_id": template_id,
+                "patches": [*previous, *written],
+                "missing": list(
+                    dict.fromkeys(
+                        missing if missing is not None else prior.get("missing", []) or []
+                    )
+                ),
+                "notices": list(dict.fromkeys([*(prior.get("notices") or []), *(notices or [])])),
+            }
+            if validation:
+                report["validation"] = {**validation, "total_written_cells": len(report["patches"])}
+            if base_artifact_id:
+                report["base_artifact_id"] = base_artifact_id
+            display = f"{Path(document['name']).stem} · 已填写{original.suffix}"
+            return self.publish(output, artifact, report, display)
+        except BaseException:
+            output.unlink(missing_ok=True)
+            raise
+
+    def create_table(
+        self,
+        title: str,
+        columns: list[str],
+        rows: list[SummaryRow],
+        format: Literal["xlsx", "docx"] = "xlsx",
+        sheet_name: str = "汇总表",
+        notes: str = "",
+        missing: list[str] | None = None,
+    ):
+        clean_title = title.strip() or "数据汇总表"
+        if not columns or not rows:
+            raise ValueError("请提供表头列名与至少一行数据")
+        self.cite(citation for row in rows for citation in row.sources)
+        if any(len(row.values) != len(columns) for row in rows):
+            raise ValueError("每行数据必须与列数一致")
+        suffix = f".{format.lower().lstrip('.')}"
+        if suffix not in {".xlsx", ".docx"}:
+            raise ValueError("format 仅支持 xlsx 或 docx")
+        artifact, output = self.output_path(suffix)
+        safe_sheet = re.sub(r"[\\/*?:\[\]]", "_", sheet_name.strip())[:31] or "汇总表"
+        raw_rows = [r.values for r in rows]
+
+        patches_report = []
+        for r_idx, row in enumerate(rows):
+            sources_dump = [s.model_dump() for s in row.sources]
+            for c_idx, col_name in enumerate(columns):
+                val = row.values[c_idx] if c_idx < len(row.values) else ""
+                if str(val).strip() == "":
+                    continue
+                if suffix == ".xlsx":
+                    addr = f"{safe_sheet}!{get_column_letter(c_idx + 1)}{r_idx + 3}"
+                else:
+                    addr = f"table:0/row:{r_idx + 1}/cell:{c_idx}"
+                patches_report.append(
+                    {
+                        "address": addr,
+                        "value": val,
+                        "sources": sources_dump,
+                        "explanation": f"列「{col_name}」",
+                        "data_type": scalar_type(val),
+                    }
+                )
+
+        report = {
+            "kind": "generated_table",
+            "title": clean_title,
+            "columns": columns,
+            "patches": patches_report,
+            "missing": missing or [],
+        }
+        try:
+            generate_summary_table(
+                output, clean_title, columns, raw_rows, sheet_name=safe_sheet, notes=notes
+            )
+            display_stem = re.sub(r"[\\/:*?\"<>|]", "_", clean_title)[:60]
+            return self.publish(output, artifact, report, f"{display_stem}{suffix}")
+        except BaseException:
+            output.unlink(missing_ok=True)
+            raise
+
+    def extract(self, fields: list[Patch], title: str = ""):
+        if not fields:
+            raise ValueError("请至少指定一个提取字段")
+        self.cite(citation for field in fields for citation in field.sources)
+        artifact, output = self.output_path(".json")
+        enriched_fields = []
+        db_records = []
+        doc_names = {d["id"]: d["name"] for d in self.store.documents(self.workspace)}
+        for field in fields:
+            dtype = field.data_type or scalar_type(field.value)
+            dumped = field.model_dump()
+            dumped["data_type"] = dtype
+            enriched_fields.append(dumped)
+            primary = field.sources[0]
+            db_records.append(
+                {
+                    "record_group": field.record_group,
+                    "field_name": field.address,
+                    "field_value": field.value,
+                    "data_type": dtype,
+                    "document_id": primary.document_id,
+                    "document_name": doc_names.get(primary.document_id, "参考资料"),
+                    "address": primary.address,
+                    "quote": primary.quote,
+                }
+            )
+        report = {
+            "kind": "extraction",
+            "title": title.strip() or "提取结果",
+            "fields": enriched_fields,
+        }
+        display_name = (
+            f"{_display_name(title)} · 提取结果.json" if title.strip() else "提取结果.json"
+        )
+        try:
+            output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+            published = self.publish(output, artifact, report, display_name, records=db_records)
+        except BaseException:
+            output.unlink(missing_ok=True)
+            raise
+        published["saved_records"] = len(db_records)
+        return published
+
+    def edit(
+        self,
+        document_id: str,
+        old: str = "",
+        new: str = "",
+        paragraph: int | None = None,
+        bold: bool | None = None,
+        alignment: str | None = None,
+        *,
+        replacements: list[dict] | None = None,
+        append_paragraphs: list[str] | None = None,
+        **options,
+    ):
+        doc = self.store.document(self.workspace, document_id, with_blocks=False)
+        source = Path(doc["path"])
+        if doc["role"] == "archived" or source.suffix not in {".docx", ".txt", ".md"}:
+            raise ValueError("仅支持修改可用的 .docx、.txt、.md 文档")
+        pairs = [
+            (item["old"], item.get("new", "")) for item in replacements or [] if item.get("old")
+        ]
+        if old:
+            pairs.insert(0, (old, new))
+        artifact, output = self.output_path(source.suffix)
+        try:
+            if source.suffix == ".docx":
+                operations, count = edit_docx(
+                    source,
+                    output,
+                    pairs,
+                    paragraph=paragraph,
+                    bold=bold,
+                    alignment=alignment,
+                    append_paragraphs=append_paragraphs,
+                    **options,
+                )
+            else:
+                if any(
+                    v is not None and v != ""
+                    for v in (paragraph, bold, alignment, *options.values())
+                ):
+                    raise ValueError("纯文本文件支持文字替换和文末追加")
+                operations, count = edit_text(source, output, pairs, append_paragraphs)
+            display = f"{Path(doc['name']).stem} · 已修改{source.suffix}"
+            return self.publish(
+                output,
+                artifact,
+                {
+                    "kind": "document_edit",
+                    "document_id": document_id,
+                    "old": old,
+                    "new": new,
+                    "replacements": count,
+                    "paragraph": paragraph,
+                    "bold": bold,
+                    "alignment": alignment,
+                    "operations": operations,
+                },
+                display,
+            )
+        except BaseException:
+            output.unlink(missing_ok=True)
+            raise
+
+    def remember(self, label: str, value: str):
+        request = self.store.task(self.workspace, self.task)["request"]
+        command = r"^\s*(?:请\s*)?(?:帮我\s*)?(?:记住|记下来|记一下|保存常用信息|remember\b)"
+        if not re.match(command, request, re.IGNORECASE):
+            raise ValueError("仅在用户明确要求保存时，才可写入常用信息")
+        label, value = label.strip(), value.strip()
+        if not label or not value or len(label) > 80 or len(value) > 4000:
+            raise ValueError("标题或内容长度超出限制")
+        return self.store.remember(self.workspace, label, value)

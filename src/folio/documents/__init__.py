@@ -1,0 +1,53 @@
+from pathlib import Path
+from zipfile import ZipFile
+
+from folio.documents.docx_read import docx_structure, read_docx
+from folio.documents.tables import generate_summary_table as generate_summary_table
+from folio.documents.text import read_text, text_form_structure
+from folio.documents.word_text import set_east_asia_font as set_east_asia_font
+from folio.documents.xlsx_read import xlsx_structure
+
+SUPPORTED = {".txt", ".md", ".docx", ".xlsx"}
+MAX_TEXT = 5_000_000
+
+
+def parse(path: Path) -> list[dict]:
+    """Produce stable block addresses for source citations and template patching."""
+    suffix = path.suffix.lower()
+    if suffix not in SUPPORTED:
+        raise ValueError("仅支持 .txt、.md、.docx、.xlsx 格式")
+    if suffix in {".docx", ".xlsx"}:
+        with ZipFile(path) as archive:
+            if sum(i.file_size for i in archive.infolist()) > 100 * 1024 * 1024:
+                raise ValueError("文档解压后体积超过 100MB 上限")
+    blocks: list[dict] = []
+
+    def add(address: str, text):
+        blocks.append({"address": address, "text": str(text) if text is not None else ""})
+        if len(blocks) > (200000 if suffix == ".xlsx" else 30000):
+            raise ValueError("文档内容过长，超出解析上限")
+
+    if suffix in {".md", ".txt"}:
+        text, _ = read_text(path)
+        for index, line in enumerate(text.splitlines()):
+            for start in range(0, max(1, len(line)), 2000):
+                add(f"line:{index}/offset:{start}", line[start : start + 2000])
+    elif suffix == ".docx":
+        read_docx(path, add)
+    else:
+        from folio.documents.xlsx_read import read_xlsx
+
+        read_xlsx(path, add)
+    if sum(len(b["text"]) for b in blocks) > (4 * MAX_TEXT if suffix == ".xlsx" else MAX_TEXT):
+        raise ValueError("文档字数超出解析上限")
+    return blocks
+
+
+def form_structure(path: Path, *, append_starts=None):
+    if path.suffix == ".xlsx":
+        return {"sheets": xlsx_structure(path, append_starts)}
+    if path.suffix == ".docx":
+        return {"tables": docx_structure(path)}
+    if path.suffix in {".md", ".txt"}:
+        return {"text_slots": text_form_structure(path)}
+    return {}
