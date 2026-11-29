@@ -5,9 +5,10 @@ import sqlite3
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from threading import BoundedSemaphore
+from time import perf_counter
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -21,6 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from folio.agent import build_agent
 from folio.config import Settings
 from folio.documents import SUPPORTED
+from folio.logging_config import business_logging
 from folio.store import ConversationBusy, Store
 from folio.tools import DocumentTools
 
@@ -64,16 +66,26 @@ def create_app(settings: Settings | None = None, model=None):
         settings.base_url = saved["base_url"]
         settings.api_key = saved["api_key"]
 
-    def run_task(workspace, task_id):
-        task = store.task(workspace, task_id)
-        store.set_task(task_id, "running")
-        store.event(task_id, "status", {"status": "running"})
+    def run_task(workspace, task_id, queued_at):
+        started_at = perf_counter()
+        logger.info(
+            "Task started workspace=%s task_id=%s queue_ms=%.1f",
+            workspace,
+            task_id,
+            (started_at - queued_at) * 1000,
+        )
         try:
+            task = store.task(workspace, task_id)
+            store.set_task(task_id, "running")
+            store.event(task_id, "status", {"status": "running"})
             tools = DocumentTools(store, workspace, task_id)
-            # Each task owns a persistent graph thread; sources persist across tasks.
-            with sqlite3.connect(
-                store.root / "checkpoints.sqlite", check_same_thread=False
-            ) as conn:
+            # The SQLite context manages transactions; closing releases the file handle.
+            with (
+                closing(
+                    sqlite3.connect(store.root / "checkpoints.sqlite", check_same_thread=False)
+                ) as conn,
+                conn,
+            ):
                 agent = build_agent(settings, tools, SqliteSaver(conn), model=model)
                 prompt = task["request"]
                 if task["template_id"]:
@@ -105,27 +117,44 @@ def create_app(settings: Settings | None = None, model=None):
                     "message": state["messages"][-1].content,
                     "artifacts": store.artifacts(workspace, task_id),
                 }
-                store.set_task(task_id, "completed", result=result)
-                store.event(task_id, "status", {"status": "completed"})
+            store.set_task(task_id, "completed", result=result)
+            store.event(task_id, "status", {"status": "completed"})
         except Exception:
-            logger.exception("Task %s failed", task_id)
+            finished_at = perf_counter()
+            logger.exception(
+                "Task failed workspace=%s task_id=%s duration_ms=%.1f total_ms=%.1f",
+                workspace,
+                task_id,
+                (finished_at - started_at) * 1000,
+                (finished_at - queued_at) * 1000,
+            )
             # Never return provider exception strings: they may contain request metadata.
             error = "模型请求失败，请检查接口配置或查看终端日志"
             store.set_task(task_id, "failed", error=error)
             store.event(task_id, "status", {"status": "failed", "error": error})
+        else:
+            finished_at = perf_counter()
+            logger.info(
+                "Task completed workspace=%s task_id=%s duration_ms=%.1f total_ms=%.1f",
+                workspace,
+                task_id,
+                (finished_at - started_at) * 1000,
+                (finished_at - queued_at) * 1000,
+            )
 
     @asynccontextmanager
     async def lifespan(app):
-        with store.connect() as conn:
-            conn.execute(
-                "UPDATE tasks SET status='interrupted',error=? "
-                "WHERE status IN ('queued','running')",
-                ("服务已重启，当前任务中断，请重新发送",),
-            )
-        app.state.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="folio")
-        app.state.slots = BoundedSemaphore(8)
-        yield
-        app.state.executor.shutdown(wait=True, cancel_futures=False)
+        with business_logging(settings):
+            with store.connect() as conn:
+                conn.execute(
+                    "UPDATE tasks SET status='interrupted',error=? "
+                    "WHERE status IN ('queued','running')",
+                    ("服务已重启，当前任务中断，请重新发送",),
+                )
+            app.state.slots = BoundedSemaphore(8)
+            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="folio") as executor:
+                app.state.executor = executor
+                yield
 
     app = FastAPI(title="Folio Document Agent", version="0.2.0", lifespan=lifespan)
     app.state.store = store
@@ -302,12 +331,35 @@ def create_app(settings: Settings | None = None, model=None):
         content = await file.read(settings.max_upload_bytes + 1)
         if len(content) > settings.max_upload_bytes:
             raise HTTPException(413, "文件体积超出限制")
+        started_at = perf_counter()
+        logger.info(
+            "Upload parse started workspace=%s file=%r role=%s bytes=%d",
+            workspace,
+            name,
+            role,
+            len(content),
+        )
         try:
-            return await run_in_threadpool(store.add_document, workspace, name, role, content)
-        except (KeyError, ValueError):
-            raise
+            document = await run_in_threadpool(store.add_document, workspace, name, role, content)
         except Exception as exc:
+            logger.exception(
+                "Upload parse failed workspace=%s file=%r duration_ms=%.1f",
+                workspace,
+                name,
+                (perf_counter() - started_at) * 1000,
+            )
+            if isinstance(exc, (KeyError, ValueError)):
+                raise
             raise HTTPException(422, "无法解析该文件，请确认文件未损坏且未加密") from exc
+        logger.info(
+            "Upload parse completed workspace=%s file=%r document_id=%s blocks=%d duration_ms=%.1f",
+            workspace,
+            name,
+            document["id"],
+            document["block_count"],
+            (perf_counter() - started_at) * 1000,
+        )
+        return document
 
     @app.get("/api/workspaces/{workspace}/documents/{document_id}")
     def read_document(
@@ -343,7 +395,14 @@ def create_app(settings: Settings | None = None, model=None):
                 body.conversation_id,
                 body.clear_template,
             )
-            future = app.state.executor.submit(run_task, workspace, task["id"])
+            queued_at = perf_counter()
+            logger.info(
+                "Task queued workspace=%s task_id=%s conversation_id=%s",
+                workspace,
+                task["id"],
+                task["conversation_id"],
+            )
+            future = app.state.executor.submit(run_task, workspace, task["id"], queued_at)
             future.add_done_callback(lambda _: app.state.slots.release())
         except BaseException:
             app.state.slots.release()
