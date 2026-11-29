@@ -3,18 +3,19 @@ import logging
 import os
 import sqlite3
 import tempfile
-import time
 import urllib.error
 import urllib.request
+from asyncio import sleep
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
+from time import perf_counter
 from typing import Literal
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -22,10 +23,12 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
-from folio.agent import build_agent
+from folio.agent import build_agent, draft_conversation_title, prefer_source_mapping
 from folio.campus_seed import seed_campus_workspace
 from folio.config import Settings
 from folio.documents import SUPPORTED, classify_document, generate_summary_table, parse
+from folio.logging_config import business_logging
+from folio.reconciliation import split_notes
 from folio.store import ConversationBusy, Store
 from folio.tools import DocumentTools
 
@@ -89,21 +92,101 @@ def create_app(settings: Settings | None = None, model=None):
         settings.model = saved["model"]
         settings.base_url = saved["base_url"]
         settings.api_key = saved["api_key"]
+    title_jobs = {}
+    title_lock = Lock()
 
-    def run_task(workspace: str, task_id: str):
-        started = time.monotonic()
-        task = store.task(workspace, task_id)
-        store.set_task(task_id, "running")
-        store.event(task_id, "status", {"status": "running"})
+    def schedule_title(workspace, conversation_id):
+        if not conversation_id or not settings.api_key:
+            return None
+        key = workspace, conversation_id
+        with title_lock:
+            if key in title_jobs:
+                return title_jobs[key]
+            _, first = store.title_request(workspace, conversation_id)
+            if not first:
+                return None
+            job = app.state.title_executor.submit(make_title, workspace, conversation_id)
+            title_jobs[key] = job
+            return job
+
+    def make_title(workspace, conversation_id):
+        session, request = store.title_request(workspace, conversation_id)
+        if not request or not (settings.api_key or model):
+            return session
         try:
+            title = draft_conversation_title(settings, request, model=model)
+        except Exception:
+            logger.exception(
+                "Conversation title generation failed conversation_id=%s", conversation_id
+            )
+            return session
+        if not title or title == session["title"]:
+            logger.info("Conversation title kept its preview conversation_id=%s", conversation_id)
+            return session
+        updated = store.save_generated_title(workspace, conversation_id, session["title"], title)
+        logger.info("Conversation title generated conversation_id=%s", conversation_id)
+        return updated
+
+    def normalize_report(report):
+        if "missing" in report or "notices" in report:
+            report["missing"], report["notices"] = split_notes(
+                report.get("missing"), report.get("notices")
+            )
+        return report
+
+    def run_task(workspace, task_id, queued_at):
+        started_at = perf_counter()
+        logger.info(
+            "Task started workspace=%s task_id=%s queue_ms=%.1f",
+            workspace,
+            task_id,
+            (started_at - queued_at) * 1000,
+        )
+        try:
+            task = store.task(workspace, task_id)
+            store.set_task(task_id, "running")
+            store.event(task_id, "status", {"status": "running"})
             tools = DocumentTools(store, workspace, task_id)
-            with sqlite3.connect(
-                store.root / "checkpoints.sqlite", check_same_thread=False
-            ) as conn:
-                agent = build_agent(settings, tools, SqliteSaver(conn), model=model)
-                prompt = task["request"]
-                if task["template_id"]:
-                    prompt += f"\n当前任务模板 ID：{task['template_id']}"
+            prompt = task["request"]
+            targets = store.named_fill_targets(workspace, prompt)
+            if not targets and not task["template_id"]:
+                targets = tools.pending_fill_targets()
+            context = tools.task_context(task["template_id"], targets)
+            target = (
+                targets[0] if len(targets) == 1 else (task["template_id"] if not targets else None)
+            )
+            if target:
+                review = tools.merge_summary(tools.prepare_merge(target))
+                if review["sources"]:
+                    context["merge_review"] = review
+            source_mapping_first = (
+                len(targets) <= 1
+                and (not task["template_id"] or not targets or targets[0] == task["template_id"])
+                and prefer_source_mapping(prompt, context)
+            )
+            word_transfers = []
+            if targets and len(targets) <= 10:
+                options = [tools.word_transfer_options(target) for target in targets]
+                if all(len(group) == 1 for group in options):
+                    word_transfers = [group[0] for group in options]
+            if task["template_id"]:
+                context["selected_form_id"] = task["template_id"]
+            # The SQLite context manages transactions; closing releases the file handle.
+            with (
+                closing(
+                    sqlite3.connect(store.root / "checkpoints.sqlite", check_same_thread=False)
+                ) as conn,
+                conn,
+            ):
+                agent = build_agent(
+                    settings,
+                    tools,
+                    SqliteSaver(conn),
+                    model=model,
+                    source_mapping_first=source_mapping_first,
+                    word_transfers=word_transfers,
+                    task_context=context,
+                )
                 config = {
                     "configurable": {"thread_id": task["conversation_id"] or task_id},
                     "recursion_limit": settings.max_steps,
@@ -127,22 +210,37 @@ def create_app(settings: Settings | None = None, model=None):
                                     if call["name"] == "task":
                                         store.event(task_id, "delegation", call["args"])
                 state = agent.get_state(config).values
-                elapsed_ms = int((time.monotonic() - started) * 1000)
+                elapsed_ms = int((perf_counter() - started_at) * 1000)
                 result = {
                     "message": state["messages"][-1].content,
                     "artifacts": store.artifacts(workspace, task_id),
                     "duration_ms": elapsed_ms,
                 }
-                store.set_task(task_id, "completed", result=result, duration_ms=elapsed_ms)
-                store.event(
-                    task_id, "status", {"status": "completed", "duration_ms": elapsed_ms}
-                )
+            store.finish_task(task_id, "completed", result=result, duration_ms=elapsed_ms)
         except Exception as exc:
-            logger.exception("Task %s failed", task_id)
-            elapsed_ms = int((time.monotonic() - started) * 1000)
-            error = _friendly_task_error(exc)
-            store.set_task(task_id, "failed", error=error, duration_ms=elapsed_ms)
-            store.event(task_id, "status", {"status": "failed", "error": error})
+            finished_at = perf_counter()
+            logger.exception(
+                "Task failed workspace=%s task_id=%s duration_ms=%.1f total_ms=%.1f",
+                workspace,
+                task_id,
+                (finished_at - started_at) * 1000,
+                (finished_at - queued_at) * 1000,
+            )
+            store.finish_task(
+                task_id,
+                "failed",
+                error=_friendly_task_error(exc),
+                duration_ms=int((finished_at - started_at) * 1000),
+            )
+        else:
+            finished_at = perf_counter()
+            logger.info(
+                "Task completed workspace=%s task_id=%s duration_ms=%.1f total_ms=%.1f",
+                workspace,
+                task_id,
+                (finished_at - started_at) * 1000,
+                (finished_at - queued_at) * 1000,
+            )
 
     def run_classification(workspace: str, job_id: str, doc_ids: list[str] | None):
         store.set_classification(job_id, "running")
@@ -232,21 +330,26 @@ def create_app(settings: Settings | None = None, model=None):
 
     @asynccontextmanager
     async def lifespan(app):
-        with store.connect() as conn:
-            conn.execute(
-                "UPDATE tasks SET status='interrupted',error=? "
-                "WHERE status IN ('queued','running')",
-                ("服务已重启，当前任务中断，请重新发送",),
-            )
-            conn.execute(
-                "UPDATE classifications SET status='failed',error=? "
-                "WHERE status IN ('queued','running')",
-                ("服务已重启，分类任务中断",),
-            )
-        app.state.executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="folio")
-        app.state.slots = BoundedSemaphore(8)
-        yield
-        app.state.executor.shutdown(wait=True, cancel_futures=False)
+        with business_logging(settings):
+            with store.connect() as conn:
+                conn.execute(
+                    "UPDATE tasks SET status='interrupted',error=? "
+                    "WHERE status IN ('queued','running')",
+                    ("服务已重启，当前任务中断，请重新发送",),
+                )
+                conn.execute(
+                    "UPDATE classifications SET status='failed',error=? "
+                    "WHERE status IN ('queued','running')",
+                    ("服务已重启，分类任务中断",),
+                )
+            app.state.slots = BoundedSemaphore(8)
+            with (
+                ThreadPoolExecutor(max_workers=2, thread_name_prefix="folio") as executor,
+                ThreadPoolExecutor(max_workers=2, thread_name_prefix="folio-title") as titles,
+            ):
+                app.state.executor = executor
+                app.state.title_executor = titles
+                yield
 
     app = FastAPI(title="Folio Document Agent", version="0.3.0", lifespan=lifespan)
     app.state.store = store
@@ -389,13 +492,20 @@ def create_app(settings: Settings | None = None, model=None):
 
     @app.get("/api/workspaces/{workspace}/conversations/{conversation_id}")
     def conversation_detail(workspace: str, conversation_id: str):
+        session = store.conversation(workspace, conversation_id)
+        schedule_title(workspace, conversation_id)
         return {
-            **store.conversation(workspace, conversation_id),
+            **session,
             "tasks": [
                 get_task(workspace, t["id"])
                 for t in store.conversation_tasks(workspace, conversation_id)
             ],
         }
+
+    @app.post("/api/workspaces/{workspace}/conversations/{conversation_id}/title")
+    def generate_conversation_title(workspace: str, conversation_id: str):
+        job = schedule_title(workspace, conversation_id)
+        return job.result() if job else make_title(workspace, conversation_id)
 
     @app.delete("/api/workspaces/{workspace}/conversations/{conversation_id}")
     def delete_conversation(workspace: str, conversation_id: str):
@@ -433,22 +543,38 @@ def create_app(settings: Settings | None = None, model=None):
         suffix = Path(name).suffix.lower()
         if suffix not in SUPPORTED:
             raise HTTPException(415, "仅支持上传 .docx、.xlsx、.md、.txt 文件")
-        if role == "template" and suffix not in {".docx", ".xlsx"}:
-            raise HTTPException(415, "待填表格仅支持 .docx 和 .xlsx 格式")
         content = await file.read(settings.max_upload_bytes + 1)
         if len(content) > settings.max_upload_bytes:
             raise HTTPException(413, "文件体积超出限制")
+        started_at = perf_counter()
+        logger.info(
+            "Upload parse started workspace=%s file=%r role=%s bytes=%d",
+            workspace,
+            name,
+            role,
+            len(content),
+        )
         try:
-            return await run_in_threadpool(store.add_document, workspace, name, role, content)
-        except (KeyError, ValueError):
-            raise
+            document = await run_in_threadpool(store.add_document, workspace, name, role, content)
         except Exception as exc:
+            logger.exception(
+                "Upload parse failed workspace=%s file=%r duration_ms=%.1f",
+                workspace,
+                name,
+                (perf_counter() - started_at) * 1000,
+            )
+            if isinstance(exc, (KeyError, ValueError)):
+                raise
             raise HTTPException(422, "无法解析该文件，请确认文件未损坏且未加密") from exc
-
-    @app.delete("/api/workspaces/{workspace}/documents/{document_id}")
-    def delete_document(workspace: str, document_id: str):
-        store.delete_document(workspace, document_id)
-        return {"deleted": document_id}
+        logger.info(
+            "Upload parse completed workspace=%s file=%r document_id=%s blocks=%d duration_ms=%.1f",
+            workspace,
+            name,
+            document["id"],
+            document["block_count"],
+            (perf_counter() - started_at) * 1000,
+        )
+        return document
 
     @app.get("/api/workspaces/{workspace}/documents/{document_id}")
     def read_document(
@@ -467,6 +593,11 @@ def create_app(settings: Settings | None = None, model=None):
     def download_document(workspace: str, document_id: str):
         document = store.document(workspace, document_id)
         return FileResponse(document["path"], filename=document["name"])
+
+    @app.delete("/api/workspaces/{workspace}/documents/{document_id}")
+    def delete_document(workspace: str, document_id: str):
+        store.archive_document(workspace, document_id)
+        return {"id": document_id, "deleted": document_id}
 
     @app.post("/api/workspaces/{workspace}/classify", status_code=202)
     def submit_classification(workspace: str, body: ClassifyInput | None = None):
@@ -567,11 +698,23 @@ def create_app(settings: Settings | None = None, model=None):
                 body.conversation_id,
                 body.clear_template,
             )
-            future = app.state.executor.submit(run_task, workspace, task["id"])
+            queued_at = perf_counter()
+            logger.info(
+                "Task queued workspace=%s task_id=%s conversation_id=%s",
+                workspace,
+                task["id"],
+                task["conversation_id"],
+            )
+            future = app.state.executor.submit(run_task, workspace, task["id"], queued_at)
             future.add_done_callback(lambda _: app.state.slots.release())
         except BaseException:
             app.state.slots.release()
             raise
+        if task["conversation_id"]:
+            schedule_title(workspace, task["conversation_id"])
+            task["conversation_title"] = store.conversation(workspace, task["conversation_id"])[
+                "title"
+            ]
         return task
 
     @app.get("/api/workspaces/{workspace}/tasks/{task_id}")
@@ -579,10 +722,74 @@ def create_app(settings: Settings | None = None, model=None):
         task = store.task(workspace, task_id)
         task["artifacts"] = store.artifacts(workspace, task_id)
         for artifact in task["artifacts"]:
+            normalize_report(artifact["report"])
             artifact["download_url"] = (
                 f"/api/workspaces/{workspace}/artifacts/{artifact['id']}/download"
             )
         return task
+
+    @app.get("/api/workspaces/{workspace}/tasks/{task_id}/stream")
+    async def stream_task(workspace: str, task_id: str, request: Request, after: int = 0):
+        task = await run_in_threadpool(store.task, workspace, task_id)
+        conversation_id = task["conversation_id"]
+        job = await run_in_threadpool(schedule_title, workspace, conversation_id)
+        resume = request.headers.get("last-event-id", "")
+        cursor = max(after, int(resume) if resume.isdecimal() and len(resume) < 19 else 0)
+
+        def message(kind, payload, sequence=None):
+            prefix = f"id: {sequence}\n" if sequence is not None else ""
+            return f"{prefix}event: {kind}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+        async def stream():
+            nonlocal cursor
+            status_sent = False
+            title = None
+            idle = 0
+            while True:
+                current = await run_in_threadpool(store.task, workspace, task_id)
+                rows = await run_in_threadpool(store.events, task_id, cursor)
+                if rows:
+                    cursor = rows[-1]["seq"]
+                    yield message("events", rows, cursor)
+                    idle = 0
+                    if len(rows) == 200:
+                        continue
+                if conversation_id:
+                    session = await run_in_threadpool(
+                        store.conversation, workspace, conversation_id
+                    )
+                    if title != session["title"]:
+                        title = session["title"]
+                        yield message("title", {"id": conversation_id, "title": title})
+                if current["status"] not in {"queued", "running"}:
+                    if not status_sent:
+                        result = await run_in_threadpool(get_task, workspace, task_id)
+                        if result["result"]:
+                            result["result"].pop("artifacts", None)
+                        yield message("task", result)
+                        status_sent = True
+                    if job is None or job.done():
+                        if conversation_id:
+                            session = await run_in_threadpool(
+                                store.conversation, workspace, conversation_id
+                            )
+                            if title != session["title"]:
+                                yield message(
+                                    "title", {"id": conversation_id, "title": session["title"]}
+                                )
+                        yield message("done", {})
+                        return
+                idle += 1
+                if idle >= 16:
+                    yield ": heartbeat\n\n"
+                    idle = 0
+                await sleep(0.75)
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @app.get("/api/workspaces/{workspace}/tasks/{task_id}/events")
     def events(workspace: str, task_id: str, after: int = 0):
@@ -617,7 +824,7 @@ def create_app(settings: Settings | None = None, model=None):
             blocks = parse(path)
         return {
             "name": artifact["name"],
-            "report": report,
+            "report": normalize_report(report),
             "total": len(blocks),
             "blocks": blocks[offset : offset + limit],
         }
