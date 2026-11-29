@@ -15,6 +15,9 @@ function columnLabel(index: number): string {
   return result;
 }
 
+const STRUCTURAL_ADDR_RE =
+  /^(?:paragraph:\d+|line:\d+\/offset:\d+|header:\d+\/paragraph:\d+|footer:\d+\/paragraph:\d+|table:\d+\/.*|.+!\$?[A-Za-z]+\$?\d+)$/;
+
 export function DocumentContent({
   blocks,
   highlighted,
@@ -22,6 +25,9 @@ export function DocumentContent({
   blocks: Block[];
   highlighted?: string;
 }) {
+  const isHighlighted = (address?: string) =>
+    Boolean(highlighted && address && address === highlighted);
+
   const sheets = new Map<
     string,
     { block: Block; row: number; column: number }[]
@@ -80,7 +86,7 @@ export function DocumentContent({
                             <td
                               key={column}
                               className={
-                                block?.address === highlighted
+                                isHighlighted(block?.address)
                                   ? "highlighted"
                                   : ""
                               }
@@ -104,6 +110,27 @@ export function DocumentContent({
       </div>
     );
   }
+
+  if (
+    blocks.length > 0 &&
+    blocks.every((b) => !STRUCTURAL_ADDR_RE.test(b.address))
+  ) {
+    return (
+      <div className="block-table">
+        {blocks.map((block, index) => (
+          <div
+            key={`${block.address}-${index}`}
+            data-address={block.address}
+            className={`block-row ${isHighlighted(block.address) ? "highlighted" : ""}`}
+          >
+            <code>{block.address}</code>
+            <span>{block.text || <em className="empty-cell">—</em>}</span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   const wordTables = new Map<
     string,
     { block: Block; row: number; column: number }[]
@@ -120,11 +147,13 @@ export function DocumentContent({
   return (
     <div className="document-reading">
       {blocks.map((block, index) => {
-        const tableId = block.address.match(/^table:(\d+)\//)?.[1];
-        if (tableId !== undefined) {
-          if (rendered.has(tableId)) return null;
-          rendered.add(tableId);
-          const cells = wordTables.get(tableId)!;
+        const topTable = block.address.match(
+          /^table:(\d+)\/row:\d+\/cell:\d+$/,
+        )?.[1];
+        if (topTable !== undefined) {
+          if (rendered.has(topTable)) return null;
+          rendered.add(topTable);
+          const cells = wordTables.get(topTable)!;
           const rows = [...new Set(cells.map((cell) => cell.row))].sort(
             (a, b) => a - b,
           );
@@ -135,8 +164,8 @@ export function DocumentContent({
             cells.map((cell) => [`${cell.row}:${cell.column}`, cell.block]),
           );
           return (
-            <div className="word-table-scroll" key={`table-${tableId}`}>
-              <table aria-label={`文档表格 ${Number(tableId) + 1}`}>
+            <div className="word-table-scroll" key={`table-${topTable}`}>
+              <table aria-label={`文档表格 ${Number(topTable) + 1}`}>
                 <tbody>
                   {rows.map((row) => (
                     <tr key={row}>
@@ -147,7 +176,7 @@ export function DocumentContent({
                             key={column}
                             data-address={cell?.address}
                             className={
-                              cell?.address === highlighted ? "highlighted" : ""
+                              isHighlighted(cell?.address) ? "highlighted" : ""
                             }
                           >
                             {cell?.text || (
@@ -167,7 +196,7 @@ export function DocumentContent({
           <div
             key={`${block.address}-${index}`}
             data-address={block.address}
-            className={`reading-block ${block.address === highlighted ? "highlighted" : ""}`}
+            className={`reading-block ${isHighlighted(block.address) ? "highlighted" : ""}`}
           >
             {block.text || <span className="empty-cell">空白</span>}
           </div>

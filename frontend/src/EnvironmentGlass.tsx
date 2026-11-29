@@ -42,10 +42,11 @@ void main(){
     +texture2D(frosted,sceneUV(hit-vec2(0.,10.))).rgb)*.25;
   environment=mix(environment,diffuse,edgeScatter*.6);
   float luminance=dot(environment,vec3(.2126,.7152,.0722));
-  // Adapt luminance for readable labels without bleaching the environment's chroma.
+  // Adapt luminance for readable labels while keeping spatial warmth and top-lit depth.
   vec3 chroma=environment-vec3(luminance);
-  float materialLuminance=mix(.40+.44*luminance,.065+.38*luminance,dark);
-  vec3 color=clamp(vec3(materialLuminance)+chroma*.95,vec3(.025),vec3(.92));
+  float studioLight=mix(.032,-.022,clamp(p.y/max(viewport.y,1.),0.,1.))*(1.-surfaceRole*.5);
+  float materialLuminance=mix(.46+.42*luminance,.098+.40*luminance,dark)+studioLight;
+  vec3 color=clamp(vec3(materialLuminance)+chroma*1.08,vec3(.035),vec3(.94));
   // Broad, low-contrast environment reflection on the curved frosted perimeter.
   // Its color comes from the room; there is no white rim or displaced rear plate.
   vec3 roomLight=texture2D(frosted,sceneUV(vec2(viewport.x*.12,viewport.y*.32))).rgb;
@@ -274,9 +275,7 @@ export function EnvironmentGlass({ environment }: { environment: string }) {
     const resize = new ResizeObserver(schedule);
     function syncSurfaces() {
       const current = new Set(
-        document.querySelectorAll(
-          ".app, .rail, .refresh-control, .compose-row",
-        ),
+        document.querySelectorAll(".app, .rail, .compose-row"),
       );
       for (const element of observed)
         if (!current.has(element)) {
@@ -299,6 +298,7 @@ export function EnvironmentGlass({ environment }: { environment: string }) {
     });
     syncSurfaces();
     window.addEventListener("resize", schedule);
+    window.addEventListener("transitionend", schedule);
     reduced.addEventListener("change", schedule);
     const lost = (event: Event) => {
       event.preventDefault();
@@ -402,6 +402,7 @@ export function EnvironmentGlass({ environment }: { environment: string }) {
       appearance.disconnect();
       resize.disconnect();
       window.removeEventListener("resize", schedule);
+      window.removeEventListener("transitionend", schedule);
       reduced.removeEventListener("change", schedule);
       node.removeEventListener("webglcontextlost", lost);
       node.removeEventListener("webglcontextrestored", restored);
