@@ -9,6 +9,15 @@ def uid() -> str:
     return uuid4().hex
 
 
+def _search_tokens(text: str) -> str:
+    # Padding lets the trigram tokenizer index one- and two-character terms, too.
+    return " " + " ".join(text.casefold()) + " "
+
+
+def _fts_phrase(text: str) -> str:
+    return '"' + text.replace('"', '""') + '"'
+
+
 class Store:
     def __init__(self, root: Path):
         self.root = root.resolve()
@@ -50,10 +59,25 @@ class Store:
                     updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
                     UNIQUE(workspace,label)
                 );
+                CREATE TABLE IF NOT EXISTS search_blocks (
+                    id INTEGER PRIMARY KEY, document_id TEXT NOT NULL,
+                    ordinal INTEGER NOT NULL, address TEXT NOT NULL, text TEXT NOT NULL
+                );
+                CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
+                    scope, tokens, content='', tokenize='trigram case_sensitive 1'
+                );
+                CREATE TABLE IF NOT EXISTS search_migrations (version INTEGER PRIMARY KEY);
             """)
             columns = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
             if "conversation_id" not in columns:
                 conn.execute("ALTER TABLE tasks ADD COLUMN conversation_id TEXT")
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute("SELECT 1 FROM search_migrations WHERE version=1").fetchone():
+                for row in conn.execute(
+                    "SELECT id,workspace,blocks FROM documents WHERE role='source'"
+                ):
+                    self._index_source(conn, row["workspace"], row["id"], json.loads(row["blocks"]))
+                conn.execute("INSERT INTO search_migrations VALUES (1)")
 
     @contextmanager
     def connect(self):
@@ -185,6 +209,43 @@ class Store:
         item["blocks"] = json.loads(item["blocks"])
         return item
 
+    def _index_source(self, conn, workspace, document, blocks):
+        first_id = conn.execute("SELECT coalesce(max(id),0)+1 FROM search_blocks").fetchone()[0]
+        rows = [
+            (first_id + i, document, i, block["address"], block["text"])
+            for i, block in enumerate(blocks)
+            if block["text"]
+        ]
+        conn.executemany("INSERT INTO search_blocks VALUES (?,?,?,?,?)", rows)
+        conn.executemany(
+            "INSERT INTO search_fts (rowid,scope,tokens) VALUES (?,?,?)",
+            ((row[0], workspace, _search_tokens(row[4])) for row in rows),
+        )
+
+    def search_sources(self, workspace: str, terms: list[str], limit: int):
+        if not terms:
+            return []
+        scope = _fts_phrase(workspace)
+        candidates = {}
+        with self.connect() as conn:
+            for term in terms:
+                phrase = _fts_phrase(_search_tokens(term))
+                rows = conn.execute(
+                    "SELECT b.id,d.id AS document_id,d.name,b.address,b.text "
+                    "FROM search_fts JOIN search_blocks b ON b.id=search_fts.rowid "
+                    "JOIN documents d ON d.id=b.document_id "
+                    "WHERE search_fts MATCH ? AND d.workspace=? AND d.role='source' LIMIT ?",
+                    (f"scope:{scope} AND tokens:{phrase}", workspace, limit * 2),
+                )
+                candidates.update((row["id"], row) for row in rows)
+        results = []
+        for row in candidates.values():
+            item = dict(row)
+            item.pop("id")
+            text = item["text"].casefold()
+            results.append({**item, "score": sum(term in text for term in terms)})
+        return sorted(results, key=lambda hit: hit["score"], reverse=True)[:limit]
+
     def add_document(self, workspace: str, name: str, role: str, content: bytes):
         from folio.documents import parse
 
@@ -198,7 +259,8 @@ class Store:
             blocks = parse(path)
             with self.connect() as conn:
                 conn.execute(
-                    "INSERT INTO documents VALUES (?,?,?,?,?,?)",
+                    "INSERT INTO documents (id,workspace,name,role,path,blocks) "
+                    "VALUES (?,?,?,?,?,?)",
                     (
                         document,
                         workspace,
@@ -208,6 +270,8 @@ class Store:
                         json.dumps(blocks, ensure_ascii=False),
                     ),
                 )
+                if role == "source":
+                    self._index_source(conn, workspace, document, blocks)
         except BaseException:
             path.unlink(missing_ok=True)
             raise

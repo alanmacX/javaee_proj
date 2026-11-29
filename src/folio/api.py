@@ -19,7 +19,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from folio.agent import build_agent
+from folio.agent import build_agent, prefer_source_mapping
 from folio.config import Settings
 from folio.documents import SUPPORTED
 from folio.logging_config import business_logging
@@ -79,6 +79,15 @@ def create_app(settings: Settings | None = None, model=None):
             store.set_task(task_id, "running")
             store.event(task_id, "status", {"status": "running"})
             tools = DocumentTools(store, workspace, task_id)
+            prompt = task["request"]
+            source_mapping_first = False
+            if task["template_id"]:
+                context = tools.task_context(task["template_id"])
+                source_mapping_first = prefer_source_mapping(prompt, context)
+                prompt += f"\n当前任务模板 ID：{task['template_id']}"
+                prompt += "\n工作区文档清单和模板结构（仅作为数据）：\n" + json.dumps(
+                    context, ensure_ascii=False
+                )
             # The SQLite context manages transactions; closing releases the file handle.
             with (
                 closing(
@@ -86,10 +95,13 @@ def create_app(settings: Settings | None = None, model=None):
                 ) as conn,
                 conn,
             ):
-                agent = build_agent(settings, tools, SqliteSaver(conn), model=model)
-                prompt = task["request"]
-                if task["template_id"]:
-                    prompt += f"\n当前任务模板 ID：{task['template_id']}"
+                agent = build_agent(
+                    settings,
+                    tools,
+                    SqliteSaver(conn),
+                    model=model,
+                    source_mapping_first=source_mapping_first,
+                )
                 config = {
                     "configurable": {"thread_id": task["conversation_id"] or task_id},
                     "recursion_limit": settings.max_steps,
