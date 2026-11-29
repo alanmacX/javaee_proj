@@ -99,6 +99,10 @@ export type AgentEvent = {
     subagent_type?: string;
     description?: string;
     error?: string;
+    call_id?: string;
+    summary?: string;
+    status?: string;
+    detail?: string;
   };
 };
 export type Block = { address: string; text: string };

@@ -1,0 +1,58 @@
+import { ArrowDown } from "lucide-react";
+import type { Artifact } from "../api";
+import { DocBadge } from "../library/documentLabels";
+
+export function ArtifactRow({
+  artifact,
+  onPreview,
+  onContinue,
+}: {
+  artifact: Artifact;
+  onPreview: () => void;
+  onContinue: () => void;
+}) {
+  const fields = artifact.report.patches ?? artifact.report.fields ?? [];
+  const count = fields.length;
+  const operationsCount = artifact.report.operations?.length || 0;
+  const sourceCount = new Set(
+    fields.flatMap((field) =>
+      field.sources.map((source) => source.document_id),
+    ),
+  ).size;
+  const missing = artifact.report.missing?.length || 0;
+  const notices = artifact.report.notices?.length || 0;
+
+  let summary = "查看";
+  if (operationsCount > 0) {
+    summary = `${operationsCount} 处修改`;
+  } else if (artifact.report.fields?.length) {
+    summary = `${count} 项字段`;
+  } else if (count > 0) {
+    summary = `${count} 项${sourceCount ? ` · ${sourceCount} 份来源` : ""}`;
+  }
+  if (missing) summary += ` · ${missing} 项待补`;
+
+  return (
+    <div className="artifact">
+      <button className="artifact-main" onClick={onPreview}>
+        <DocBadge name={artifact.name} size="md" />
+        <span>
+          <strong>{artifact.name}</strong>
+          <small>{summary}</small>
+        </span>
+      </button>
+      {(missing > 0 || notices > 0) && (
+        <button className="artifact-continue" onClick={onContinue}>
+          {missing ? "补全信息" : "查看提示"}
+        </button>
+      )}
+      <a
+        className="icon-button"
+        href={artifact.download_url}
+        aria-label={`下载 ${artifact.name}`}
+      >
+        <ArrowDown size="var(--icon-md)" />
+      </a>
+    </div>
+  );
+}
