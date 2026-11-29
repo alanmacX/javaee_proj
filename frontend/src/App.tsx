@@ -30,6 +30,7 @@ import {
   Search,
   RefreshCw,
   Settings,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
@@ -53,7 +54,7 @@ import {
 type Page = "agent" | "documents" | "memories" | "settings";
 type Target = { kind: "document" | "artifact"; id: string; address?: string };
 type TaskEvent = AgentEvent & {
-  payload: { call_id?: string; summary?: string };
+  payload: { call_id?: string; summary?: string; status?: string };
 };
 type TaskEventHistory = { rows: TaskEvent[]; complete: boolean };
 const eventPageSize = 200;
@@ -62,7 +63,12 @@ const toolNames: Record<string, string> = {
   list_documents: "获取资料列表",
   read_document: "读取文档",
   search_sources: "检索资料",
-  fill_template: "填写并核对表格",
+  fill_template: "填写并核对表单",
+  fill_word_from_workbook: "将 Excel 数据填入 Word",
+  fill_table_rows: "批量填写 Excel",
+  fill_table_from_source: "按来源批量填写 Excel",
+  inspect_form: "查看表单结构",
+  inspect_data_merge: "核对数据类型、口径与覆盖范围",
   save_extraction: "保存提取结果",
   edit_document: "修改文档",
   list_memories: "读取常用信息",
@@ -132,7 +138,6 @@ export default function App() {
   const [eventHistory, setEventHistory] = useState<
     Record<string, TaskEventHistory>
   >({});
-  const [submittedTaskId, setSubmittedTaskId] = useState("");
   const [templateId, setTemplateId] = useState("");
   const [draft, setDraft] = useState("");
   const [query, setQuery] = useState("");
@@ -140,6 +145,7 @@ export default function App() {
   const [docFilter, setDocFilter] = useState("all");
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [deleting, setDeleting] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -198,6 +204,7 @@ export default function App() {
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const focusComposerNext = useRef(false);
   const workspaceRef = useRef("");
+  const freshConversation = useRef("");
   const active = tasks.find(running);
   const latestTask = tasks.at(-1);
   const outputs = tasks.flatMap((t) => t.artifacts || []);
@@ -287,17 +294,24 @@ export default function App() {
   function fail(e: unknown) {
     setError(e instanceof Error ? e.message : "操作失败，请重试");
   }
-  async function refreshResources(w = workspace, signal?: AbortSignal) {
+  async function refreshResources(
+    w = workspace,
+    signal?: AbortSignal,
+    includeConversations = false,
+  ) {
     const [documents, facts, sessions] = await Promise.all([
       api<Doc[]>(`/api/workspaces/${w}/documents`, { signal }),
       api<Memory[]>(`/api/workspaces/${w}/memories`, { signal }),
-      api<Conversation[]>(`/api/workspaces/${w}/conversations`, { signal }),
+      includeConversations
+        ? api<Conversation[]>(`/api/workspaces/${w}/conversations`, { signal })
+        : Promise.resolve(null),
     ]);
     if (!signal?.aborted && workspaceRef.current === w) {
       setDocs(documents);
       setMemories(facts);
-      setConversations(sessions);
+      if (sessions) setConversations(sessions);
     }
+    return sessions ?? [];
   }
 
   useEffect(() => {
@@ -343,96 +357,125 @@ export default function App() {
     setDocs([]);
     setMemories([]);
     setConversations([]);
-    refreshResources(workspace)
-      .then(async () => {
+    freshConversation.current = "";
+    const controller = new AbortController();
+    refreshResources(workspace, controller.signal, true)
+      .then((sessions) => {
+        if (controller.signal.aborted) return;
         const remembered = localStorage.getItem(
           `folio.conversation.${workspace}`,
         );
-        if (!remembered) return;
-        const sessions = await api<Conversation[]>(
-          `/api/workspaces/${workspace}/conversations`,
-        );
         const found = sessions.find((c) => c.id === remembered);
-        if (found && workspaceRef.current === workspace) {
+        if (found) {
           setSelected(found.id);
           setTemplateId(found.template_id || "");
         }
       })
-      .catch(fail);
+      .catch((e) => {
+        if (!controller.signal.aborted) fail(e);
+      });
+    return () => controller.abort();
   }, [workspace]);
 
   useEffect(() => {
     if (!selected || !workspace) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let cursor = 0;
-    let eventTask = "";
-    let refreshedTask = "";
-
-    async function poll() {
-      try {
-        const conversation = await api<Conversation>(
-          `${base}/conversations/${selected}`,
-          { signal },
-        );
-        if (signal.aborted) return;
-        const turns = conversation.tasks || [];
-        const last = turns.at(-1);
-        if (!last) {
-          setTasks(turns);
-          return;
-        }
-        if (eventTask !== last.id) {
-          cursor = 0;
-          eventTask = last.id;
-        }
-        const pending = running(last);
-        if (pending) setTasks(turns);
-        if (last.status === "completed" && refreshedTask !== last.id) {
-          refreshedTask = last.id;
-          await refreshResources(workspace, signal).catch((e) => {
-            if (!signal.aborted) fail(e);
-          });
-          if (signal.aborted) return;
-        }
-        let complete = false;
-        do {
-          const after = cursor;
-          const next = await api<TaskEvent[]>(
-            `${base}/tasks/${last.id}/events?after=${after}`,
-            { signal },
-          );
-          if (signal.aborted) return;
-          cursor = next.at(-1)?.seq ?? after;
-          complete = !pending && next.length < eventPageSize;
-          if (next.length || complete) {
-            const pageComplete = complete;
-            setEventHistory((old) => ({
-              ...old,
-              [last.id]: {
-                rows: after ? [...(old[last.id]?.rows ?? []), ...next] : next,
-                complete: pageComplete,
-              },
-            }));
-          }
-        } while (!pending && !complete);
-
-        if (pending) timer = setTimeout(poll, 650);
-        else setTasks(turns);
-      } catch (e) {
-        if (!signal.aborted) {
-          fail(e);
-          timer = setTimeout(poll, 4000);
-        }
-      }
+    if (freshConversation.current === selected) {
+      freshConversation.current = "";
+      return;
     }
-    poll();
+    const controller = new AbortController();
+    api<Conversation>(`${base}/conversations/${selected}`, {
+      signal: controller.signal,
+    })
+      .then((conversation) => {
+        if (!controller.signal.aborted) setTasks(conversation.tasks || []);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) fail(e);
+      });
+    return () => controller.abort();
+  }, [selected, workspace]);
+
+  const latestTaskId = latestTask?.id;
+  useEffect(() => {
+    if (!latestTaskId || !selected || !workspace) return;
+    const taskId = latestTaskId;
+    const controller = new AbortController();
+    const stream = new EventSource(`${base}/tasks/${taskId}/stream`);
+    let cursor = 0;
+    let changedResources = false;
+    stream.addEventListener("events", (event) => {
+      const page = (JSON.parse(event.data) as TaskEvent[]).filter(
+        (event) => event.seq > cursor,
+      );
+      if (!page.length) return;
+      cursor = page.at(-1)!.seq;
+      setEventHistory((old) => ({
+        ...old,
+        [taskId]: {
+          rows: [...(old[taskId]?.rows ?? []), ...page],
+          complete: false,
+        },
+      }));
+      if (
+        page.some(
+          (event) =>
+            event.kind === "tool_end" &&
+            event.payload.name === "remember_user_fact",
+        )
+      ) {
+        changedResources = true;
+      }
+      if (
+        page.some(
+          (event) =>
+            event.kind === "status" && event.payload.status === "running",
+        )
+      ) {
+        setTasks((old) =>
+          old.map((task) =>
+            task.id === taskId && running(task)
+              ? { ...task, status: "running" }
+              : task,
+          ),
+        );
+      }
+    });
+    stream.addEventListener("task", (event) => {
+      const updated = JSON.parse(event.data) as Task;
+      setTasks((old) =>
+        old.map((task) => (task.id === updated.id ? updated : task)),
+      );
+      setEventHistory((old) => ({
+        ...old,
+        [taskId]: { rows: old[taskId]?.rows ?? [], complete: true },
+      }));
+      if (changedResources) {
+        changedResources = false;
+        refreshResources(workspace, controller.signal).catch((e) => {
+          if (!controller.signal.aborted) fail(e);
+        });
+      }
+    });
+    stream.addEventListener("title", (event) => {
+      const updated = JSON.parse(event.data) as Pick<
+        Conversation,
+        "id" | "title"
+      >;
+      setConversations((old) =>
+        old.map((session) =>
+          session.id === updated.id
+            ? { ...session, title: updated.title }
+            : session,
+        ),
+      );
+    });
+    stream.addEventListener("done", () => stream.close());
     return () => {
       controller.abort();
-      clearTimeout(timer);
+      stream.close();
     };
-  }, [selected, workspace, submittedTaskId]);
+  }, [latestTaskId, selected, workspace]);
 
   const lastStatus = latestTask?.status;
   useEffect(() => {
@@ -596,6 +639,7 @@ export default function App() {
           json("POST", { name: "新建对话" }),
         );
         id = conversation.id;
+        freshConversation.current = id;
         localStorage.setItem(`folio.conversation.${workspace}`, id);
         setSelected(id);
         setConversations((old) => [conversation, ...old]);
@@ -613,9 +657,16 @@ export default function App() {
         ...old.filter((t) => t.id !== task.id),
         { ...task, artifacts: [] },
       ]);
-      setSubmittedTaskId(task.id);
+      if (task.conversation_title) {
+        setConversations((old) =>
+          old.map((conversation) =>
+            conversation.id === id
+              ? { ...conversation, title: task.conversation_title! }
+              : conversation,
+          ),
+        );
+      }
       setDraft("");
-      await refreshResources();
     } catch (e) {
       fail(e);
     } finally {
@@ -653,6 +704,31 @@ export default function App() {
       setUploading(false);
       if (sourceInput.current) sourceInput.current.value = "";
       if (templateInput.current) templateInput.current.value = "";
+    }
+  }
+
+  async function deleteDocument(doc: Doc) {
+    if (deleting || !window.confirm(`从资料库删除《${doc.name}》？`)) return;
+    setDeleting(doc.id);
+    setError("");
+    try {
+      await api(`${base}/documents/${doc.id}`, { method: "DELETE" });
+      if (workspaceRef.current === workspace) {
+        setDocs((old) => old.filter((item) => item.id !== doc.id));
+        setTemplateId((old) => (old === doc.id ? "" : old));
+        setConversations((old) =>
+          old.map((session) =>
+            session.template_id === doc.id
+              ? { ...session, template_id: null }
+              : session,
+          ),
+        );
+        setNotice("已从资料库删除");
+      }
+    } catch (e) {
+      fail(e);
+    } finally {
+      setDeleting("");
     }
   }
 
@@ -766,7 +842,7 @@ export default function App() {
         hidden
         type="file"
         ref={templateInput}
-        accept=".docx,.xlsx"
+        accept=".docx,.xlsx,.txt,.md"
         onChange={(e) => e.target.files && upload(e.target.files, "template")}
       />
       <div className={`app page-${page}`}>
@@ -1006,7 +1082,7 @@ export default function App() {
                         </div>
                       ) : (
                         <div className="desk-empty">
-                          <p>上传需要填写的 Word 或 Excel 表格</p>
+                          <p>可选模板，也可直接在对话里描述要填写的文件</p>
                           <button
                             className="secondary"
                             onClick={() => templateInput.current?.click()}
@@ -1223,8 +1299,8 @@ export default function App() {
                         aria-label="输入指令"
                         placeholder={
                           templateId
-                            ? "补充本次填表的特殊要求（如字数、日期格式），或直接发送…"
-                            : "输入填表、整理文档指令，或直接发送要保存的个人信息…"
+                            ? "描述填表要求，也可以在这里点名其他表单…"
+                            : "描述要填写的文件和要求，可同时填写多份表单…"
                         }
                         value={draft}
                         onChange={(e) => setDraft(e.target.value)}
@@ -1367,23 +1443,33 @@ export default function App() {
                   <span />
                 </div>
                 {filteredDocs.map((doc) => (
-                  <button
-                    className="file-table-row"
-                    key={doc.id}
-                    onClick={() =>
-                      openPreview({ kind: "document", id: doc.id })
-                    }
-                  >
-                    <span>
-                      <DocIcon name={doc.name} />
-                      <strong>{doc.name}</strong>
-                    </span>
-                    <span>
-                      {doc.role === "template" ? "待填表格" : "个人资料"}
-                    </span>
-                    <span>{doc.name.split(".").at(-1)?.toUpperCase()}</span>
-                    <ChevronRight size="var(--icon-md)" />
-                  </button>
+                  <div className="file-table-entry" key={doc.id}>
+                    <button
+                      className="file-table-row"
+                      onClick={() =>
+                        openPreview({ kind: "document", id: doc.id })
+                      }
+                    >
+                      <span>
+                        <DocIcon name={doc.name} />
+                        <strong>{doc.name}</strong>
+                      </span>
+                      <span>
+                        {doc.role === "template" ? "待填表格" : "个人资料"}
+                      </span>
+                      <span>{doc.name.split(".").at(-1)?.toUpperCase()}</span>
+                      <ChevronRight size="var(--icon-md)" />
+                    </button>
+                    <button
+                      className="icon-button file-delete"
+                      aria-label={`删除 ${doc.name}`}
+                      title="删除资料"
+                      disabled={!!deleting}
+                      onClick={() => deleteDocument(doc)}
+                    >
+                      <Trash2 size="var(--icon-md)" />
+                    </button>
+                  </div>
                 ))}
                 {!filteredDocs.length && (
                   <div className="table-empty">
@@ -1398,7 +1484,7 @@ export default function App() {
                 onClick={() => templateInput.current?.click()}
               >
                 <FilePlus2 size="var(--icon-md)" />
-                上传待填表格（Word / Excel）
+                上传模板（Word / Excel / 文本）
               </button>
             </section>
           ) : (
@@ -1488,21 +1574,36 @@ export default function App() {
               </div>
               <div className="sheet-body">
                 <p className="sheet-context">{supplement.name}</p>
-                <label>
-                  待补字段
-                  <textarea
-                    data-autofocus
-                    rows={5}
-                    required
-                    disabled={supplementSaving}
-                    maxLength={12000}
-                    value={supplementText}
-                    onChange={(e) => setSupplementText(e.target.value)}
-                  />
-                </label>
-                <p className="form-intro">
-                  保存为参考资料，返回对话后可发送续填指令
-                </p>
+                {!!supplement.report.missing?.length && (
+                  <>
+                    <label>
+                      待补数据
+                      <textarea
+                        data-autofocus
+                        rows={5}
+                        required
+                        disabled={supplementSaving}
+                        maxLength={12000}
+                        value={supplementText}
+                        onChange={(e) => setSupplementText(e.target.value)}
+                      />
+                    </label>
+                    <p className="form-intro">
+                      保存为参考资料，返回对话后可发送续填指令
+                    </p>
+                  </>
+                )}
+                {!!supplement.report.notices?.length && (
+                  <section
+                    className="missing-fields"
+                    aria-label="口径与风险提示"
+                  >
+                    <h3>口径与风险提示</h3>
+                    {supplement.report.notices.map((notice) => (
+                      <p key={notice}>{notice}</p>
+                    ))}
+                  </section>
+                )}
                 {supplementError && (
                   <p className="task-error" role="alert">
                     {supplementError}
@@ -1516,15 +1617,17 @@ export default function App() {
                   disabled={supplementSaving}
                   onClick={cancelSupplement}
                 >
-                  取消
+                  {supplement.report.missing?.length ? "取消" : "关闭"}
                 </button>
-                <button
-                  type="submit"
-                  className="primary"
-                  disabled={supplementSaving || !supplementText.trim()}
-                >
-                  {supplementSaving ? "保存中…" : "保存并返回对话"}
-                </button>
+                {!!supplement.report.missing?.length && (
+                  <button
+                    type="submit"
+                    className="primary"
+                    disabled={supplementSaving || !supplementText.trim()}
+                  >
+                    {supplementSaving ? "保存中…" : "保存并返回对话"}
+                  </button>
+                )}
               </div>
             </form>
           </Sheet>
@@ -1832,36 +1935,46 @@ export default function App() {
                             {patch.explanation && (
                               <small>{patch.explanation}</small>
                             )}
-                            {patch.sources.map((source, si) => (
-                              <button
-                                key={si}
-                                className="citation"
-                                onClick={() =>
-                                  openPreview(
-                                    {
-                                      kind: "document",
-                                      id: source.document_id,
-                                      address: source.address,
-                                    },
-                                    target,
-                                  )
-                                }
-                              >
-                                <FileText size="var(--icon-sm)" />
-                                <span>
-                                  {docs.find((d) => d.id === source.document_id)
-                                    ?.name || "未知资料"}
-                                  <q>{source.quote}</q>
-                                </span>
-                                <ChevronRight size="var(--icon-sm)" />
-                              </button>
-                            ))}
+                            {patch.sources.map((source, si) =>
+                              source.document_id === "task_input" ? (
+                                <div className="citation" key={si}>
+                                  <MessageSquare size="var(--icon-sm)" />
+                                  <span>
+                                    本次指令<q>{source.quote}</q>
+                                  </span>
+                                </div>
+                              ) : (
+                                <button
+                                  key={si}
+                                  className="citation"
+                                  onClick={() =>
+                                    openPreview(
+                                      {
+                                        kind: "document",
+                                        id: source.document_id,
+                                        address: source.address,
+                                      },
+                                      target,
+                                    )
+                                  }
+                                >
+                                  <FileText size="var(--icon-sm)" />
+                                  <span>
+                                    {docs.find(
+                                      (d) => d.id === source.document_id,
+                                    )?.name || "未知资料"}
+                                    <q>{source.quote}</q>
+                                  </span>
+                                  <ChevronRight size="var(--icon-sm)" />
+                                </button>
+                              ),
+                            )}
                           </div>
                         ))}
                         {!!preview.report.missing?.length && (
                           <div className="missing-fields">
                             <div className="desk-heading">
-                              <h3>待补项</h3>
+                              <h3>待补数据</h3>
                               <button
                                 onClick={() =>
                                   continueArtifact({
@@ -1877,6 +1990,17 @@ export default function App() {
                               <p key={m}>{m}</p>
                             ))}
                           </div>
+                        )}
+                        {!!preview.report.notices?.length && (
+                          <section
+                            className="missing-fields"
+                            aria-label="口径与风险提示"
+                          >
+                            <h3>口径与风险提示</h3>
+                            {preview.report.notices.map((notice) => (
+                              <p key={notice}>{notice}</p>
+                            ))}
+                          </section>
                         )}
                       </div>
                     )}
@@ -1991,6 +2115,7 @@ function ArtifactRow({
     ),
   ).size;
   const missing = artifact.report.missing?.length || 0;
+  const notices = artifact.report.notices?.length || 0;
   return (
     <div className="artifact">
       <button className="artifact-main" onClick={onPreview}>
@@ -2007,9 +2132,9 @@ function ArtifactRow({
           </small>
         </span>
       </button>
-      {missing > 0 && (
+      {(missing > 0 || notices > 0) && (
         <button className="artifact-continue" onClick={onContinue}>
-          补全信息
+          {missing ? "补全信息" : "查看提示"}
         </button>
       )}
       <a

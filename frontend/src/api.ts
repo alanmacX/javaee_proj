@@ -16,6 +16,7 @@ export type Artifact = {
     patches?: Patch[];
     fields?: Patch[];
     missing?: string[];
+    notices?: string[];
   };
 };
 export type Task = {
@@ -26,6 +27,7 @@ export type Task = {
   error: string | null;
   artifacts: Artifact[];
   created_at: string;
+  conversation_title?: string;
 };
 export type Conversation = {
   id: string;

@@ -1,4 +1,5 @@
 import json
+import re
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -16,6 +17,22 @@ def _search_tokens(text: str) -> str:
 
 def _fts_phrase(text: str) -> str:
     return '"' + text.replace('"', '""') + '"'
+
+
+def fill_reference(request: str):
+    return re.fullmatch(
+        r"\s*(?:请\s*)?(?:帮我\s*)?(?:智能\s*)?(?:填写|填充|填表|填一下|填好)\s*"
+        r"([^，,。；;！!？?\r\n]{0,150})[。！!\s]*",
+        request,
+    )
+
+
+def _file_key(name: str) -> str:
+    return re.sub(r"[\W_]+", "", name.casefold())
+
+
+def title_preview(request: str) -> str:
+    return " ".join(request.split())[:32]
 
 
 class Store:
@@ -44,6 +61,7 @@ class Store:
                     kind TEXT NOT NULL, payload TEXT NOT NULL,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
+                CREATE INDEX IF NOT EXISTS task_events ON events(task,seq);
                 CREATE TABLE IF NOT EXISTS artifacts (
                     id TEXT PRIMARY KEY, workspace TEXT NOT NULL, task TEXT NOT NULL,
                     name TEXT NOT NULL, path TEXT NOT NULL, report TEXT NOT NULL
@@ -152,6 +170,31 @@ class Store:
             ]
         return [self.task(workspace, task) for task in ids]
 
+    def title_request(self, workspace: str, conversation: str):
+        session = self.conversation(workspace, conversation)
+        with self.connect() as conn:
+            first = conn.execute(
+                "SELECT request FROM tasks WHERE workspace=? AND conversation_id=? "
+                "ORDER BY rowid LIMIT 1",
+                (workspace, conversation),
+            ).fetchone()
+        if not first:
+            return session, None
+        request = first["request"]
+        return session, request if session["title"] in {
+            "新建对话",
+            "新对话",
+            title_preview(request),
+        } else None
+
+    def save_generated_title(self, workspace: str, conversation: str, old: str, title: str):
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE conversations SET title=? WHERE workspace=? AND id=? AND title=?",
+                (title, workspace, conversation, old),
+            )
+        return self.conversation(workspace, conversation)
+
     def memories(self, workspace: str):
         self.workspace(workspace)
         with self.connect() as conn:
@@ -198,16 +241,46 @@ class Store:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def document(self, workspace: str, document: str):
+    def document(self, workspace: str, document: str, *, with_blocks: bool = True):
+        columns = "*" if with_blocks else "id,workspace,name,role,path"
         with self.connect() as conn:
             row = conn.execute(
-                "SELECT * FROM documents WHERE workspace=? AND id=?", (workspace, document)
+                f"SELECT {columns} FROM documents WHERE workspace=? AND id=?", (workspace, document)
             ).fetchone()
         if row is None:
             raise KeyError("未找到该文档")
         item = dict(row)
-        item["blocks"] = json.loads(item["blocks"])
+        if with_blocks:
+            item["blocks"] = json.loads(item["blocks"])
         return item
+
+    def archive_document(self, workspace: str, document: str):
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT role FROM documents WHERE workspace=? AND id=?", (workspace, document)
+            ).fetchone()
+            if row is None:
+                raise KeyError("未找到该文档")
+            if row["role"] == "archived":
+                return
+            if conn.execute(
+                "SELECT 1 FROM tasks WHERE workspace=? AND status IN ('queued','running') LIMIT 1",
+                (workspace,),
+            ).fetchone():
+                raise ConversationBusy("当前有任务在使用资料库，请等任务结束后再删除")
+            if conn.execute(
+                "SELECT 1 FROM memories WHERE workspace=? AND document_id=?", (workspace, document)
+            ).fetchone():
+                raise ValueError("该文档属于常用信息，请在常用信息中管理")
+            conn.execute(
+                "UPDATE documents SET role='archived' WHERE workspace=? AND id=?",
+                (workspace, document),
+            )
+            conn.execute(
+                "UPDATE conversations SET template_id=NULL WHERE workspace=? AND template_id=?",
+                (workspace, document),
+            )
 
     def _index_source(self, conn, workspace, document, blocks):
         first_id = conn.execute("SELECT coalesce(max(id),0)+1 FROM search_blocks").fetchone()[0]
@@ -305,10 +378,10 @@ class Store:
                 if active:
                     raise ConversationBusy("请等待当前回复生成完毕")
                 conn.execute(
-                    "UPDATE conversations SET title=CASE WHEN title='新对话' "
+                    "UPDATE conversations SET title=CASE WHEN title IN ('新对话','新建对话') "
                     "THEN ? ELSE title END, "
                     "template_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
-                    (request[:32], template, conversation),
+                    (title_preview(request), template, conversation),
                 )
             conn.execute(
                 "INSERT INTO tasks (id,workspace,request,template_id,conversation_id) "
@@ -316,6 +389,55 @@ class Store:
                 (task, workspace, request, template, conversation),
             )
         return self.task(workspace, task)
+
+    def named_fill_targets(self, workspace: str, request: str) -> list[str]:
+        match = fill_reference(request)
+        if not match:
+            return []
+        documents = self.documents(workspace)
+        reference = match[1].strip()
+        whole = self._match_fill_target(documents, reference)
+        if whole:
+            return whole
+        parts = re.split(r"、|以及|和|与", reference)
+        if len(parts) <= 1:
+            return []
+        choices = [self._match_fill_target(documents, part) for part in parts]
+        return list(dict.fromkeys(choice[0] for choice in choices)) if all(choices) else []
+
+    @staticmethod
+    def _match_fill_target(documents, reference):
+        target = reference.strip(' 《》“”"')
+        suffix = re.search(r"\.?(docx|xlsx|txt|md)\s*$", target, re.IGNORECASE)
+        if suffix:
+            target = target[: suffix.start()]
+        fragments = [
+            part for item in re.split(r"这个|那个|这份|那份", target) if (part := _file_key(item))
+        ]
+        target = re.sub(r"^(?:这份|那份|这个|那个|一下)\s*|\s*(?:这份|那份|这个|那个)$", "", target)
+        key = _file_key(target)
+        if len(key) < 3 or key in {"待填表格", "当前表格", "这张表格"}:
+            return []
+        matches = []
+        exact = []
+        partial = []
+        parts = re.findall(r"[a-z0-9]+|[^\W\da-z_]+", key)
+        ordered = re.compile(".*".join(map(re.escape, parts))) if len(parts) > 1 else None
+        for doc in documents:
+            path = Path(doc["name"])
+            if path.suffix.lower() not in {".docx", ".xlsx", ".txt", ".md"}:
+                continue
+            if suffix and path.suffix.lower()[1:] != suffix[1].lower():
+                continue
+            name = _file_key(path.stem)
+            if key in name or (len(fragments) > 1 and all(part in name for part in fragments)):
+                matches.append(doc["id"])
+                if key == name:
+                    exact.append(doc["id"])
+            elif ordered and ordered.search(name):
+                partial.append(doc["id"])
+        choices = exact or matches or partial
+        return choices if len(choices) == 1 else []
 
     def task(self, workspace: str, task: str):
         with self.connect() as conn:
@@ -328,6 +450,26 @@ class Store:
         item["result"] = json.loads(item["result"]) if item["result"] else None
         return item
 
+    def task_history(self, workspace: str, task: str):
+        with self.connect() as conn:
+            current = conn.execute(
+                "SELECT rowid,id,request,conversation_id,template_id FROM tasks "
+                "WHERE id=? AND workspace=?",
+                (task, workspace),
+            ).fetchone()
+            if current is None:
+                raise KeyError("未找到该任务")
+            if current["conversation_id"] is None:
+                return [dict(current, has_output=False, has_reply=False)]
+            rows = conn.execute(
+                "SELECT id,request,template_id,result IS NOT NULL AS has_reply, "
+                "EXISTS(SELECT 1 FROM artifacts WHERE artifacts.task=tasks.id) AS has_output "
+                "FROM tasks WHERE workspace=? AND conversation_id=? AND rowid<=? "
+                "ORDER BY rowid DESC LIMIT 20",
+                (workspace, current["conversation_id"], current["rowid"]),
+            ).fetchall()
+        return [dict(row) for row in reversed(rows)]
+
     def set_task(self, task: str, status: str, result=None, error=None):
         with self.connect() as conn:
             conn.execute(
@@ -338,6 +480,25 @@ class Store:
                     error,
                     task,
                 ),
+            )
+
+    def finish_task(self, task: str, status: str, result=None, error=None):
+        payload = {"status": status}
+        if error:
+            payload["error"] = error
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE tasks SET status=?,result=?,error=? WHERE id=?",
+                (
+                    status,
+                    json.dumps(result, ensure_ascii=False) if result is not None else None,
+                    error,
+                    task,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO events (task,kind,payload) VALUES (?,'status',?)",
+                (task, json.dumps(payload, ensure_ascii=False)),
             )
 
     def event(self, task: str, kind: str, payload):

@@ -4,25 +4,28 @@ import os
 import sqlite3
 import urllib.error
 import urllib.request
+from asyncio import sleep
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
 from time import perf_counter
 from typing import Literal
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.errors import GraphRecursionError
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from folio.agent import build_agent, prefer_source_mapping
+from folio.agent import build_agent, draft_conversation_title, prefer_source_mapping
 from folio.config import Settings
 from folio.documents import SUPPORTED
 from folio.logging_config import business_logging
+from folio.reconciliation import split_notes
 from folio.store import ConversationBusy, Store
 from folio.tools import DocumentTools
 
@@ -65,6 +68,47 @@ def create_app(settings: Settings | None = None, model=None):
         settings.model = saved["model"]
         settings.base_url = saved["base_url"]
         settings.api_key = saved["api_key"]
+    title_jobs = {}
+    title_lock = Lock()
+
+    def schedule_title(workspace, conversation_id):
+        if not conversation_id or not settings.api_key:
+            return None
+        key = workspace, conversation_id
+        with title_lock:
+            if key in title_jobs:
+                return title_jobs[key]
+            _, first = store.title_request(workspace, conversation_id)
+            if not first:
+                return None
+            job = app.state.title_executor.submit(make_title, workspace, conversation_id)
+            title_jobs[key] = job
+            return job
+
+    def make_title(workspace, conversation_id):
+        session, request = store.title_request(workspace, conversation_id)
+        if not request or not (settings.api_key or model):
+            return session
+        try:
+            title = draft_conversation_title(settings, request, model=model)
+        except Exception:
+            logger.exception(
+                "Conversation title generation failed conversation_id=%s", conversation_id
+            )
+            return session
+        if not title or title == session["title"]:
+            logger.info("Conversation title kept its preview conversation_id=%s", conversation_id)
+            return session
+        updated = store.save_generated_title(workspace, conversation_id, session["title"], title)
+        logger.info("Conversation title generated conversation_id=%s", conversation_id)
+        return updated
+
+    def normalize_report(report):
+        if "missing" in report or "notices" in report:
+            report["missing"], report["notices"] = split_notes(
+                report.get("missing"), report.get("notices")
+            )
+        return report
 
     def run_task(workspace, task_id, queued_at):
         started_at = perf_counter()
@@ -80,14 +124,29 @@ def create_app(settings: Settings | None = None, model=None):
             store.event(task_id, "status", {"status": "running"})
             tools = DocumentTools(store, workspace, task_id)
             prompt = task["request"]
-            source_mapping_first = False
+            targets = store.named_fill_targets(workspace, prompt)
+            if not targets and not task["template_id"]:
+                targets = tools.pending_fill_targets()
+            context = tools.task_context(task["template_id"], targets)
+            target = (
+                targets[0] if len(targets) == 1 else (task["template_id"] if not targets else None)
+            )
+            if target:
+                review = tools.merge_summary(tools.prepare_merge(target))
+                if review["sources"]:
+                    context["merge_review"] = review
+            source_mapping_first = (
+                len(targets) <= 1
+                and (not task["template_id"] or not targets or targets[0] == task["template_id"])
+                and prefer_source_mapping(prompt, context)
+            )
+            word_transfers = []
+            if targets and len(targets) <= 10:
+                options = [tools.word_transfer_options(target) for target in targets]
+                if all(len(group) == 1 for group in options):
+                    word_transfers = [group[0] for group in options]
             if task["template_id"]:
-                context = tools.task_context(task["template_id"])
-                source_mapping_first = prefer_source_mapping(prompt, context)
-                prompt += f"\n当前任务模板 ID：{task['template_id']}"
-                prompt += "\n工作区文档清单和模板结构（仅作为数据）：\n" + json.dumps(
-                    context, ensure_ascii=False
-                )
+                context["selected_form_id"] = task["template_id"]
             # The SQLite context manages transactions; closing releases the file handle.
             with (
                 closing(
@@ -101,6 +160,8 @@ def create_app(settings: Settings | None = None, model=None):
                     SqliteSaver(conn),
                     model=model,
                     source_mapping_first=source_mapping_first,
+                    word_transfers=word_transfers,
+                    task_context=context,
                 )
                 config = {
                     "configurable": {"thread_id": task["conversation_id"] or task_id},
@@ -129,9 +190,8 @@ def create_app(settings: Settings | None = None, model=None):
                     "message": state["messages"][-1].content,
                     "artifacts": store.artifacts(workspace, task_id),
                 }
-            store.set_task(task_id, "completed", result=result)
-            store.event(task_id, "status", {"status": "completed"})
-        except Exception:
+            store.finish_task(task_id, "completed", result=result)
+        except Exception as exc:
             finished_at = perf_counter()
             logger.exception(
                 "Task failed workspace=%s task_id=%s duration_ms=%.1f total_ms=%.1f",
@@ -141,9 +201,12 @@ def create_app(settings: Settings | None = None, model=None):
                 (finished_at - queued_at) * 1000,
             )
             # Never return provider exception strings: they may contain request metadata.
-            error = "模型请求失败，请检查接口配置或查看终端日志"
-            store.set_task(task_id, "failed", error=error)
-            store.event(task_id, "status", {"status": "failed", "error": error})
+            error = (
+                "任务达到处理步数上限，请缩小范围或明确要填写的文件"
+                if isinstance(exc, GraphRecursionError)
+                else "任务处理失败，请查看终端日志"
+            )
+            store.finish_task(task_id, "failed", error=error)
         else:
             finished_at = perf_counter()
             logger.info(
@@ -164,8 +227,12 @@ def create_app(settings: Settings | None = None, model=None):
                     ("服务已重启，当前任务中断，请重新发送",),
                 )
             app.state.slots = BoundedSemaphore(8)
-            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="folio") as executor:
+            with (
+                ThreadPoolExecutor(max_workers=2, thread_name_prefix="folio") as executor,
+                ThreadPoolExecutor(max_workers=2, thread_name_prefix="folio-title") as titles,
+            ):
                 app.state.executor = executor
+                app.state.title_executor = titles
                 yield
 
     app = FastAPI(title="Folio Document Agent", version="0.2.0", lifespan=lifespan)
@@ -304,13 +371,20 @@ def create_app(settings: Settings | None = None, model=None):
 
     @app.get("/api/workspaces/{workspace}/conversations/{conversation_id}")
     def conversation_detail(workspace: str, conversation_id: str):
+        session = store.conversation(workspace, conversation_id)
+        schedule_title(workspace, conversation_id)
         return {
-            **store.conversation(workspace, conversation_id),
+            **session,
             "tasks": [
                 get_task(workspace, t["id"])
                 for t in store.conversation_tasks(workspace, conversation_id)
             ],
         }
+
+    @app.post("/api/workspaces/{workspace}/conversations/{conversation_id}/title")
+    def generate_conversation_title(workspace: str, conversation_id: str):
+        job = schedule_title(workspace, conversation_id)
+        return job.result() if job else make_title(workspace, conversation_id)
 
     @app.get("/api/workspaces/{workspace}/memories")
     def memories(workspace: str):
@@ -338,8 +412,6 @@ def create_app(settings: Settings | None = None, model=None):
         suffix = Path(name).suffix.lower()
         if suffix not in SUPPORTED:
             raise HTTPException(415, "仅支持上传 .docx、.xlsx、.md、.txt 文件")
-        if role == "template" and suffix not in {".docx", ".xlsx"}:
-            raise HTTPException(415, "待填表格仅支持 .docx 和 .xlsx 格式")
         content = await file.read(settings.max_upload_bytes + 1)
         if len(content) > settings.max_upload_bytes:
             raise HTTPException(413, "文件体积超出限制")
@@ -391,6 +463,11 @@ def create_app(settings: Settings | None = None, model=None):
         document = store.document(workspace, document_id)
         return FileResponse(document["path"], filename=document["name"])
 
+    @app.delete("/api/workspaces/{workspace}/documents/{document_id}")
+    def delete_document(workspace: str, document_id: str):
+        store.archive_document(workspace, document_id)
+        return {"id": document_id}
+
     @app.post("/api/workspaces/{workspace}/tasks", status_code=202)
     def submit_task(workspace: str, body: TaskInput):
         if not settings.api_key and model is None:
@@ -419,6 +496,11 @@ def create_app(settings: Settings | None = None, model=None):
         except BaseException:
             app.state.slots.release()
             raise
+        if task["conversation_id"]:
+            schedule_title(workspace, task["conversation_id"])
+            task["conversation_title"] = store.conversation(workspace, task["conversation_id"])[
+                "title"
+            ]
         return task
 
     @app.get("/api/workspaces/{workspace}/tasks/{task_id}")
@@ -426,10 +508,74 @@ def create_app(settings: Settings | None = None, model=None):
         task = store.task(workspace, task_id)
         task["artifacts"] = store.artifacts(workspace, task_id)
         for artifact in task["artifacts"]:
+            normalize_report(artifact["report"])
             artifact["download_url"] = (
                 f"/api/workspaces/{workspace}/artifacts/{artifact['id']}/download"
             )
         return task
+
+    @app.get("/api/workspaces/{workspace}/tasks/{task_id}/stream")
+    async def stream_task(workspace: str, task_id: str, request: Request, after: int = 0):
+        task = await run_in_threadpool(store.task, workspace, task_id)
+        conversation_id = task["conversation_id"]
+        job = await run_in_threadpool(schedule_title, workspace, conversation_id)
+        resume = request.headers.get("last-event-id", "")
+        cursor = max(after, int(resume) if resume.isdecimal() and len(resume) < 19 else 0)
+
+        def message(kind, payload, sequence=None):
+            prefix = f"id: {sequence}\n" if sequence is not None else ""
+            return f"{prefix}event: {kind}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+        async def stream():
+            nonlocal cursor
+            status_sent = False
+            title = None
+            idle = 0
+            while True:
+                current = await run_in_threadpool(store.task, workspace, task_id)
+                rows = await run_in_threadpool(store.events, task_id, cursor)
+                if rows:
+                    cursor = rows[-1]["seq"]
+                    yield message("events", rows, cursor)
+                    idle = 0
+                    if len(rows) == 200:
+                        continue
+                if conversation_id:
+                    session = await run_in_threadpool(
+                        store.conversation, workspace, conversation_id
+                    )
+                    if title != session["title"]:
+                        title = session["title"]
+                        yield message("title", {"id": conversation_id, "title": title})
+                if current["status"] not in {"queued", "running"}:
+                    if not status_sent:
+                        result = await run_in_threadpool(get_task, workspace, task_id)
+                        if result["result"]:
+                            result["result"].pop("artifacts", None)
+                        yield message("task", result)
+                        status_sent = True
+                    if job is None or job.done():
+                        if conversation_id:
+                            session = await run_in_threadpool(
+                                store.conversation, workspace, conversation_id
+                            )
+                            if title != session["title"]:
+                                yield message(
+                                    "title", {"id": conversation_id, "title": session["title"]}
+                                )
+                        yield message("done", {})
+                        return
+                idle += 1
+                if idle >= 16:
+                    yield ": heartbeat\n\n"
+                    idle = 0
+                await sleep(0.75)
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @app.get("/api/workspaces/{workspace}/tasks/{task_id}/events")
     def events(workspace: str, task_id: str, after: int = 0):
@@ -452,7 +598,7 @@ def create_app(settings: Settings | None = None, model=None):
         blocks = parse(Path(artifact["path"])) if Path(artifact["path"]).suffix != ".json" else []
         return {
             "name": artifact["name"],
-            "report": json.loads(artifact["report"]),
+            "report": normalize_report(json.loads(artifact["report"])),
             "total": len(blocks),
             "blocks": blocks[offset : offset + limit],
         }

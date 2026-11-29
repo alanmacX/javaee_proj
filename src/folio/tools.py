@@ -1,16 +1,38 @@
 import json
 import logging
 import re
+from collections import defaultdict
 from collections.abc import Iterable
+from datetime import date
 from pathlib import Path
 from time import perf_counter
-from typing import Annotated
+from typing import Annotated, Literal
 
+from docx import Document
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
-from folio.documents import parse, write_patches, xlsx_structure
-from folio.store import Store, uid
+from folio.documents import SUPPORTED, parse, text_form_structure, write_patches, xlsx_structure
+from folio.reconciliation import (
+    ReconciliationRequired,
+    as_date,
+    column_authorized,
+    column_basis,
+    enum_value,
+    key,
+    numeric,
+    policy_from_requests,
+    prose_profile,
+    quantity,
+    quantity_in_record,
+    review_merge,
+    split_notes,
+    unit_parts,
+    workbook_header_matches,
+    workbook_profiles,
+)
+from folio.store import Store, fill_reference, uid
+from folio.table_transfer import match_word_rows, matching_sheets, word_tables, write_word_rows
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +44,7 @@ class Citation(BaseModel):
 
 
 CellValue = str | int | float | bool
+ColumnKind = Literal["text", "number", "date", "boolean"]
 Marker = Annotated[str, Field(min_length=1, max_length=80)]
 
 
@@ -94,7 +117,24 @@ class SourceRows(BaseModel):
     document_id: str
     expected_rows: int = Field(ge=1, le=5000)
     record_markers: list[Marker] = Field(min_length=1, max_length=8)
-    columns: list[ColumnRule] = Field(min_length=1, max_length=100)
+    columns: list[ColumnRule | None] = Field(min_length=1, max_length=100)
+    allow_incomplete: bool = False
+
+
+class WorkbookRows(BaseModel):
+    document_id: str
+    sheet: str
+    columns: list[str | None] = Field(min_length=1, max_length=100)
+    start_date: date | None = None
+    end_date: date | None = None
+    expected_rows: int | None = Field(default=None, ge=1, le=5000)
+
+
+class ColumnContract(BaseModel):
+    enum_aliases: dict[str, str] = Field(default_factory=dict, max_length=100)
+    unit: str | None = Field(default=None, max_length=40)
+    unit_aliases: dict[str, str] = Field(default_factory=dict, max_length=20)
+    basis: Literal["daily", "cumulative"] | None = None
 
 
 class RowBatch(BaseModel):
@@ -104,6 +144,14 @@ class RowBatch(BaseModel):
     headers: list[str] = Field(min_length=1, max_length=100)
     rows: list[TableRow] = Field(default_factory=list, max_length=5000)
     source: SourceRows | None = None
+    workbook: WorkbookRows | None = None
+
+
+class WordTableMapping(BaseModel):
+    table: int = Field(ge=0)
+    columns: list[str] = Field(min_length=1, max_length=100)
+    filters: dict[str, CellValue] = Field(default_factory=dict, max_length=20)
+    expected_rows: int | None = Field(default=None, ge=1, le=1000)
 
 
 def short_label(value: str, limit: int = 60) -> str:
@@ -126,10 +174,379 @@ def read_summary(name: str, offset: int, limit: int, total: int | None = None) -
 class DocumentTools:
     def __init__(self, store: Store, workspace: str, task: str):
         self.store, self.workspace, self.task = store, workspace, task
+        self._profiles = {}
+        self._merge = {}
+        self._source_blocks = {}
+        self._citations = {}
+        self._pending_fill = None
 
-    def cite(self, citations: Iterable[Citation]):
+    def _fill_history(self):
+        if self._pending_fill is not None:
+            return self._pending_fill
+        history = self.store.task_history(self.workspace, self.task)
+
+        def targets(turn):
+            named = self.store.named_fill_targets(self.workspace, turn["request"])
+            return named or ([turn["template_id"]] if turn["template_id"] else [])
+
+        current = history[-1]
+        selected = targets(current)
+        requests = [current["request"]]
+        fresh_fill = fill_reference(current["request"]) and not re.search(
+            r"继续|再填|上一[次轮]", current["request"]
+        )
+        if not fresh_fill:
+            for previous in reversed(history[:-1]):
+                if previous["has_output"] or not previous["has_reply"]:
+                    break
+                prior_targets = targets(previous)
+                if prior_targets and selected and prior_targets != selected:
+                    break
+                requests.append(previous["request"])
+                if prior_targets:
+                    selected = prior_targets
+                    if fill_reference(previous["request"]):
+                        break
+        self._pending_fill = (selected, list(reversed(requests)))
+        return self._pending_fill
+
+    def pending_fill_targets(self):
+        return self._fill_history()[0]
+
+    def _fill_requests(self, template_id):
+        targets, requests = self._fill_history()
+        return requests if targets == [template_id] else requests[-1:]
+
+    def _blocks(self, document_id):
+        if document_id not in self._source_blocks:
+            doc = self.store.document(self.workspace, document_id)
+            self._source_blocks[document_id] = {
+                row["address"]: row["text"] for row in doc["blocks"]
+            }
+        return self._source_blocks[document_id]
+
+    def _workbook_profiles(self, source):
+        if source["id"] not in self._profiles:
+            self._profiles[source["id"]] = workbook_profiles(Path(source["path"]))
+        return self._profiles[source["id"]]
+
+    def prepare_merge(self, template_id, reference_id=None, document_ids=None):
+        automatic = reference_id is None and document_ids is None
+        if automatic and template_id in self._merge:
+            return self._merge[template_id]
+        target = self._fill_target(template_id)
+        if Path(target["path"]).suffix != ".xlsx":
+            return None
+        headers = list(
+            dict.fromkeys(
+                header["label"]
+                for sheet in xlsx_structure(Path(target["path"]))
+                for header in sheet["headers"]
+            )
+        )
+        if not headers:
+            return None
+        docs = [
+            doc
+            for doc in self.store.documents(self.workspace)
+            if doc["id"] != template_id
+            and doc["role"] == "source"
+            and (document_ids is None or doc["id"] in {*document_ids, reference_id})
+        ]
+        candidates = []
+        for doc in docs:
+            if not doc["name"].lower().endswith(".xlsx") or (
+                reference_id is not None and doc["id"] != reference_id
+            ):
+                continue
+            source = self.store.document(self.workspace, doc["id"], with_blocks=False)
+            score = workbook_header_matches(Path(source["path"]), headers)
+            if score >= min(len(headers), max(2, (len(headers) + 1) // 2)):
+                candidates.append((score, source))
+        if not candidates:
+            if automatic:
+                self._merge[template_id] = None
+            return None
+        best_score = max(score for score, _ in candidates)
+        candidates = [source for score, source in candidates if score == best_score]
+        if len(candidates) != 1:
+            return None
+        reference = candidates[0]
+        wanted = set(map(key, headers))
+        sheets = [sheet for sheet in self._workbook_profiles(reference) if sheet.rows]
+        if not sheets:
+            return None
+        profile = max(
+            sheets, key=lambda sheet: (len(wanted & sheet.columns.keys()), len(sheet.rows))
+        )
+        numeric_headers = [
+            header
+            for header in headers
+            if profile.kinds.get(profile.columns.get(key(header))) == "number"
+        ]
+        narrative = {}
+        for doc in docs:
+            if not doc["name"].lower().endswith((".docx", ".txt", ".md")):
+                continue
+            blocks = [
+                {"address": address, "text": text}
+                for address, text in self._blocks(doc["id"]).items()
+            ]
+            summary = prose_profile(blocks, numeric_headers)
+            signals = sum(
+                count >= max(1, summary["record_count"] // 3)
+                for count in summary["fields"].values()
+            )
+            if summary["record_count"] and (
+                document_ids is not None or signals >= min(3, len(numeric_headers))
+            ):
+                narrative[doc["id"]] = {**summary, "name": doc["name"]}
+        requests = self._fill_requests(template_id)
+        policy = policy_from_requests(requests)
+        review = review_merge(profile, narrative, headers, policy, requests)
+        if not narrative and document_ids is None:
+            # A single-source fill can select any explicitly requested records.
+            review["issues"] = []
+        info = {
+            "reference_id": reference["id"],
+            "reference_name": reference["name"],
+            "profile": profile,
+            "narrative": narrative,
+            "policy": policy,
+            **review,
+        }
+        if automatic:
+            self._merge[template_id] = info
+        return info
+
+    def merge_summary(self, info):
+        if not info:
+            return {"sources": [], "issues": [], "notices": []}
+        snapshot = info["policy"]["snapshot"]
+        suggested = info["default_snapshot"]
+        return {
+            "reference": {
+                "id": info["reference_id"],
+                "name": info["reference_name"],
+                **info["profile"].summary(),
+            },
+            "sources": [
+                {"id": id_, **{k: v for k, v in row.items() if k not in {"records", "fields"}}}
+                for id_, row in info["narrative"].items()
+            ],
+            "issues": info["issues"],
+            "notices": info["notices"],
+            "suggested_snapshot": str(suggested) if suggested else None,
+            "requested_range": list(map(str, info["policy"]["window"] or ())),
+            "requested_snapshot": str(snapshot) if snapshot else None,
+            "approved_unit_ratios": [
+                {"from": source, "to": target, "factor": str(factor)}
+                for (source, target), factor in info["policy"]["conversions"].items()
+                if source != target
+            ],
+        }
+
+    @staticmethod
+    def _row_number(address, sheet):
+        title, sep, coordinate = address.rpartition("!")
+        if title == sheet and sep and (match := re.match(r"[A-Z]+(\d+)(?::|$)", coordinate)):
+            return int(match[1])
+        return None
+
+    def _row_citations(self, document_id, profile):
+        cache_key = document_id, profile.name
+        if cache_key in self._citations:
+            return self._citations[cache_key]
+        citations = {}
+        for address, text in self._blocks(document_id).items():
+            if text and (row := self._row_number(address, profile.name)) is not None:
+                citations.setdefault(
+                    row,
+                    Citation(
+                        document_id=document_id,
+                        address=address,
+                        quote=text[:2000],
+                    ),
+                )
+        self._citations[cache_key] = citations
+        return citations
+
+    def _workbook_rows(self, source, headers, info):
+        doc = self.store.document(self.workspace, source.document_id, with_blocks=False)
+        if doc["role"] != "source" or not doc["path"].lower().endswith(".xlsx"):
+            raise ValueError("结构化数据须来自 Excel 资料")
+        profile = next(
+            (sheet for sheet in self._workbook_profiles(doc) if sheet.name == source.sheet), None
+        )
+        if profile is None or len(source.columns) != len(headers):
+            raise ValueError("Excel 工作表或列映射无效")
+        if any(name is not None and key(name) not in profile.columns for name in source.columns):
+            raise ValueError("来源列不存在，请先查看结构化数据概要")
+        try:
+            date_column = profile.date_column
+            selected = info["policy"]["snapshot"] if info else None
+            if selected is not None:
+                if (source.start_date and source.start_date != selected) or (
+                    source.end_date and source.end_date != selected
+                ):
+                    raise ValueError("批次日期与用户确认的单日快照不一致")
+            window = info["policy"]["window"] if info else None
+            default = info["default_snapshot"] if info else None
+            if not (selected or window or source.start_date or source.end_date):
+                selected = default
+            start, end = selected or source.start_date, selected or source.end_date
+            if window:
+                start = max(start or window[0], window[0])
+                end = min(end or window[1], window[1])
+            if (start or end) and date_column is None:
+                raise ValueError("来源没有可识别的日期列")
+            columns = [
+                profile.columns.get(key(name)) if name is not None else None
+                for name in source.columns
+            ]
+            citations = self._row_citations(source.document_id, profile)
+            rows = []
+            for index, row in profile.rows.items():
+                day = as_date(row.get(date_column))
+                if (start and (not day or day < start)) or (end and (not day or day > end)):
+                    continue
+                if index not in citations:
+                    raise ValueError(f"无法核对来源行：{profile.name}!{index}")
+                values = [row.get(column) for column in columns]
+                rows.append(
+                    TableRow(
+                        values=[
+                            str(value) if isinstance(value, date) else value for value in values
+                        ],
+                        sources=[citations[index]],
+                    )
+                )
+            if source.expected_rows is not None and len(rows) != source.expected_rows:
+                raise ValueError(f"预期 {source.expected_rows} 行，实际符合条件 {len(rows)} 行")
+            if not 0 < len(rows) <= 5000:
+                raise ValueError("单个批次须有 1–5000 条源记录")
+            return rows
+        except KeyError as exc:
+            raise ValueError("Excel 来源列不存在") from exc
+
+    def _schema_value(self, header, value, sources, info, contract):
+        if value is None or value == "":
+            return value, None, None
+        profile = info["profile"]
+        col = profile.columns.get(key(header))
+        if col is None:
+            return value, None, None
+        kind = profile.kinds[col]
+        if choices := profile.enums.get(col):
+            aliases = ((key(alias), target) for alias, target in contract.enum_aliases.items())
+            normalized = enum_value(value, choices, aliases)
+            if normalized is None:
+                return None, None, f"「{header}」的值 {value!r} 无法对应到主表枚举"
+            return normalized, None, None
+        if kind == "text" and not isinstance(value, str):
+            return None, None, f"「{header}」缺少有效文本"
+        if kind != "number":
+            return value, None, None
+        main_source = next(
+            (source for source in sources if source.document_id == info["reference_id"]), None
+        )
+        basis = column_basis(header) or info["policy"]["basis"] or contract.basis
+        if header in info["basis"] or (basis == "daily" and col in profile.cumulative):
+            if main_source and basis == "daily":
+                row = self._row_number(main_source.address, profile.name)
+                delta = profile.daily_values.get(col, {}).get(row)
+                if delta is None:
+                    return None, f"「{header}」在缺少有效前日记录或累计值回落时留空。", None
+                change, previous = delta
+                citations = self._row_citations(info["reference_id"], profile)
+                if previous not in citations:
+                    raise ValueError(f"无法核对「{header}」差分的前一日原文")
+                if citations[previous] not in sources:
+                    sources.append(citations[previous])
+                return (
+                    float(change) if change % 1 else int(change),
+                    f"「{header}」由同一实体相邻日期的累计值差分得到。",
+                    None,
+                )
+            if basis != "daily" and any(
+                "daily"
+                in info["narrative"].get(source.document_id, {}).get("metrics", {}).get(header, [])
+                for source in sources
+            ):
+                return None, f"「{header}」保留累计口径，只有新增数据的位置留空。", None
+        amount = None
+        if not main_source and header in info["units"]:
+            for citation in sources:
+                if citation.document_id not in info["narrative"]:
+                    continue
+                raw = self._blocks(citation.document_id).get(citation.address, "")
+                if amount := quantity_in_record(header, raw):
+                    break
+        amount = amount or quantity(value)
+        note = None
+        if amount is not None:
+            number, from_unit = amount
+            target_unit = profile.units.get(col) or contract.unit
+            aliases = {key(name): key(alias) for name, alias in contract.unit_aliases.items()}
+            conversions = info["policy"]["conversions"]
+            approved_units = {unit for pair in conversions for unit in pair}
+            target_key, target_scale = unit_parts(target_unit or "")
+            if target_key not in approved_units:
+                target_key = aliases.get(target_key, target_key)
+            source_key = from_unit if from_unit in approved_units else aliases.get(
+                from_unit, from_unit or target_key
+            )
+            if source_key != target_key:
+                factor = conversions.get((source_key, target_key))
+                if factor is None:
+                    return (
+                        None,
+                        f"「{header}」的 {from_unit} 与目标单位 "
+                        f"{target_unit or '（未标注）'} 缺少可验证的换算关系，相应位置留空。",
+                        None,
+                    )
+                number *= factor
+                note = (
+                    f"「{header}」由 {from_unit} 换算为 {target_unit}，按用户确认的系数 {factor}。"
+                )
+            elif target_unit and not profile.units.get(col):
+                note = f"「{header}」以 {target_unit} 对齐，主表原数值保留。"
+            number /= target_scale
+        else:
+            number = numeric(value)
+        if number is None:
+            return None, None, f"「{header}」缺少有效数值"
+        return float(number) if number % 1 else int(number), note, None
+
+    def _validate_date(self, sources, info):
+        snapshot = info["policy"]["snapshot"]
+        window = info["policy"]["window"]
+        profile = info["profile"]
+        days = set()
+        for source in sources:
+            if source.document_id == info["reference_id"]:
+                row = self._row_number(source.address, profile.name)
+                day = as_date(profile.rows.get(row, {}).get(profile.date_column))
+            else:
+                dates = info["narrative"].get(source.document_id, {}).get("dates", [])
+                day = as_date(dates[0]) if len(dates) == 1 else None
+            if day:
+                if snapshot and day != snapshot:
+                    raise ValueError(f"来源日期 {day} 超出单日快照 {snapshot}")
+                if window and not window[0] <= day <= window[1]:
+                    raise ValueError(f"来源日期 {day} 超出所选时段 {window[0]} 至 {window[1]}")
+                days.add(day)
+        return days
+
+    def cite(self, citations: Iterable[Citation], *, target_id: str | None = None):
         documents = {}
         for citation in citations:
+            if citation.document_id == "task_input" and citation.address == "request":
+                if "task_input" not in documents:
+                    task = self.store.task(self.workspace, self.task)
+                    documents["task_input"] = {"request": task["request"]}
+            if citation.document_id == target_id:
+                raise ValueError("填写依据须来自目标表单之外的资料")
             if citation.document_id not in documents:
                 doc = self.store.document(self.workspace, citation.document_id)
                 if doc["role"] != "source":
@@ -160,27 +577,50 @@ class DocumentTools:
             raise ValueError("检索词最多 30 个，每个最多 200 字")
         return self.store.search_sources(self.workspace, terms, limit)
 
-    def task_context(self, template_id: str):
+    def form_structure(self, document_id: str):
+        document = self.store.document(self.workspace, document_id, with_blocks=False)
+        path = Path(document["path"])
+        if document["role"] == "archived" or path.suffix not in SUPPORTED:
+            raise ValueError("表单须为工作区中的 Word、Excel 或纯文本文件")
+        return {
+            "id": document_id,
+            "name": document["name"],
+            "sheets": xlsx_structure(path)[:20] if path.suffix == ".xlsx" else None,
+            "tables": [
+                {**table, "context": table["context"][:300]}
+                for table in word_tables(Document(path))[:20]
+            ]
+            if path.suffix == ".docx"
+            else [],
+            "text_slots": text_form_structure(path) if path.suffix in {".txt", ".md"} else [],
+        }
+
+    def task_context(self, template_id: str | None, target_ids: list[str] | None = None):
         documents = self.store.documents(self.workspace)
         context = {"documents": documents[:50]}
         if len(documents) > 50:
             context["remaining_documents"] = len(documents) - 50
+        alternatives = [id_ for id_ in (target_ids or []) if id_ != template_id]
+        if alternatives and (template_id or len(alternatives) > 1):
+            context["mentioned_forms"] = [self.form_structure(id_) for id_ in alternatives[:10]]
+        if not template_id:
+            if not target_ids or len(target_ids) != 1:
+                return context
+            template_id = target_ids[0]
         template = self.store.document(self.workspace, template_id)
-        path = Path(template["path"])
-        structure = xlsx_structure(path)[:20] if path.suffix == ".xlsx" else None
+        shape = self.form_structure(template_id)
+        structure = shape["sheets"]
         header_only = bool(structure) and all(sheet["append_start"] for sheet in structure)
         context["template"] = {
-            "id": template_id,
-            "name": template["name"],
-            "sheets": structure,
+            **shape,
             "first_blocks": []
-            if header_only
+            if header_only or shape["tables"] or shape["text_slots"]
             else [
                 {"address": block["address"], "text": block["text"][:160]}
                 for block in template["blocks"][:20]
             ],
         }
-        sources = [doc for doc in documents if doc["role"] == "source"]
+        sources = [doc for doc in documents if doc["role"] == "source" and doc["id"] != template_id]
         if header_only and len(sources) == 1:
             source = self.store.document(self.workspace, sources[0]["id"])
             blocks = source["blocks"]
@@ -236,25 +676,67 @@ class DocumentTools:
         artifact = uid()
         return artifact, directory / f"{artifact}{suffix}"
 
-    def fill(self, template_id: str, patches: list[Patch], missing: list[str]):
+    def fill(
+        self, template_id: str, patches: list[Patch], missing: list[str], notices=(), contracts=None
+    ):
         if not patches:
             raise ValueError("未找到可填写的匹配内容，请告知用户需要补充哪些信息")
-        self.cite(citation for patch in patches for citation in patch.sources)
-        return self._fill(template_id, [patch.model_dump() for patch in patches], missing)
+        self.cite(
+            (citation for patch in patches for citation in patch.sources), target_id=template_id
+        )
+        info = self.prepare_merge(template_id)
+        notes = list(notices)
+        holes = list(missing)
+        workbook = {}
+        if info:
+            notes.extend(info["notices"])
+            doc = self._fill_target(template_id)
+            workbook = {
+                sheet["sheet"]: {header["column"]: header["label"] for header in sheet["headers"]}
+                for sheet in xlsx_structure(Path(doc["path"]))
+            }
+        normalized = []
+        for patch in patches:
+            if workbook:
+                title, _, coordinate = patch.address.rpartition("!")
+                column = re.match(r"[A-Z]+", coordinate)
+                label = workbook.get(title, {}).get(column[0]) if column else None
+                if label:
+                    sources = list(patch.sources)
+                    self._validate_date(sources, info)
+                    value, note, hole = self._schema_value(
+                        label,
+                        patch.value,
+                        sources,
+                        info,
+                        (contracts or {}).get(label, ColumnContract()),
+                    )
+                    if note:
+                        notes.append(note)
+                    if hole:
+                        holes.append(f"{patch.address} {hole}")
+                        continue
+                    patch = patch.model_copy(update={"value": value, "sources": sources})
+            normalized.append(patch.model_dump())
+        if not normalized:
+            raise ValueError("没有可写入的已核对值")
+        return self._fill(template_id, normalized, holes, notices=notes)
 
     def _source_rows(self, source: SourceRows, headers: list[str]):
         doc = self.store.document(self.workspace, source.document_id)
         if doc["role"] != "source" or len(source.columns) != len(headers):
             raise ValueError("数据须来自个人资料，且提取规则数量须与表头一致")
-        readers = [rule.reader() for rule in source.columns]
+        readers = [rule.reader() if rule else None for rule in source.columns]
         rows = []
         incomplete = []
         for block in doc["blocks"]:
             text = block["text"][:2000]
             if not any(marker in text for marker in source.record_markers):
                 continue
-            values = [reader(text) for reader in readers]
-            if any(value is None for value in values):
+            values = [reader(text) if reader else None for reader in readers]
+            if all(value is None for value in values) or (
+                not source.allow_incomplete and any(value is None for value in values)
+            ):
                 if len(incomplete) < 8:
                     missing = [header for header, value in zip(headers, values) if value is None]
                     incomplete.append(f"{block['address']}（{'、'.join(missing)}）")
@@ -278,9 +760,26 @@ class DocumentTools:
             )
         return rows
 
-    def fill_rows(self, template_id: str, batches: list[RowBatch], missing: list[str]):
+    def fill_rows(
+        self,
+        template_id: str,
+        batches: list[RowBatch],
+        missing: list[str],
+        notices=(),
+        contracts=None,
+        new_columns=None,
+    ):
         if not batches:
             raise ValueError("至少提供一批行数据")
+        info = self.prepare_merge(template_id)
+        notes = [*notices, *(info["notices"] if info else ())]
+        new_columns = new_columns or {}
+        if new_columns:
+            requests = self._fill_requests(template_id)
+            for label in new_columns:
+                if not column_authorized(requests, label):
+                    raise ValueError(f"新增「{label}」列须由用户明确授权")
+        holes = list(missing)
         cell_count = sum(
             (batch.source.expected_rows if batch.source else len(batch.rows)) * len(batch.headers)
             for batch in batches
@@ -288,16 +787,62 @@ class DocumentTools:
         if cell_count > 50_000:
             raise ValueError("每个工作簿一次最多填写 50000 个单元格")
         prepared = []
+        days_by_sheet = defaultdict(set)
+        undated_sheets = set()
         for batch in batches:
-            if bool(batch.rows) == (batch.source is not None):
-                raise ValueError("每批需指定行数据或来源映射")
+            if sum((bool(batch.rows), batch.source is not None, batch.workbook is not None)) != 1:
+                raise ValueError("每批需指定行数据、文本来源规则或 Excel 来源列")
             if len(set(batch.headers)) != len(batch.headers):
                 raise ValueError("同一批列名不可重复")
-            if batch.source is None:
-                self.cite(citation for row in batch.rows for citation in row.sources)
-                rows = batch.rows
+            if batch.workbook:
+                if batch.workbook.document_id == template_id:
+                    raise ValueError("填写依据须来自目标表单之外的资料")
+                rows = self._workbook_rows(batch.workbook, batch.headers, info)
+            elif batch.source is None:
+                self.cite(
+                    (citation for row in batch.rows for citation in row.sources),
+                    target_id=template_id,
+                )
+                rows = [row.model_copy(deep=True) for row in batch.rows]
             else:
+                if batch.source.document_id == template_id:
+                    raise ValueError("填写依据须来自目标表单之外的资料")
                 rows = self._source_rows(batch.source, batch.headers)
+            if info:
+                schema = [
+                    (header, (contracts or {}).get(header, ColumnContract()))
+                    for header in batch.headers
+                ]
+                date_columns = [
+                    index for index, header in enumerate(batch.headers)
+                    if header == info["date_header"] or new_columns.get(header) == "date"
+                    or re.search(r"日期|时间|\bdate\b", header, re.I)
+                ]
+                for index, row in enumerate(rows, batch.start_row):
+                    days = self._validate_date(row.sources, info)
+                    if len(row.values) != len(schema):
+                        raise ValueError(f"{batch.sheet}!{index} 行数据与表头数量不一致")
+                    if days:
+                        days_by_sheet[batch.sheet].update(days)
+                        if len(days) == 1 and len(date_columns) == 1:
+                            date_column = date_columns[0]
+                            if row.values[date_column] in (None, ""):
+                                row.values[date_column] = str(next(iter(days)))
+                        if not any(as_date(row.values[col]) in days for col in date_columns):
+                            undated_sheets.add(batch.sheet)
+                    for column, (header, contract) in enumerate(schema):
+                        value, note, hole = self._schema_value(
+                            header,
+                            row.values[column],
+                            row.sources,
+                            info,
+                            contract,
+                        )
+                        row.values[column] = value
+                        if note:
+                            notes.append(note)
+                        if hole:
+                            holes.append(f"{batch.sheet}!{index} {hole}")
             prepared.append(
                 {
                     "sheet": batch.sheet,
@@ -307,22 +852,198 @@ class DocumentTools:
                     "rows": [row.model_dump() for row in rows],
                 }
             )
-        result = self._fill(template_id, [], missing, batches=prepared)
+        for sheet, days in days_by_sheet.items():
+            if len(days) > 1 and sheet in undated_sheets:
+                raise ReconciliationRequired(
+                    [f"{sheet} 的多日明细须在现有或已授权新增的日期列中标明日期"]
+                )
+            if len(days) == 1 and sheet in undated_sheets:
+                notes.append(f"{sheet} 按 {next(iter(days))} 单日快照填写，保留原表头。")
+        if sum(len(batch["rows"]) * len(batch["headers"]) for batch in prepared) > 50_000:
+            raise ValueError("每个工作簿一次最多填写 50000 个单元格")
+        if not new_columns.keys() <= {header for batch in batches for header in batch.headers}:
+            raise ValueError("已声明新增的列须出现在输出批次中")
+        result = self._fill(
+            template_id,
+            [],
+            holes,
+            batches=prepared,
+            notices=notes,
+            new_columns=new_columns,
+        )
         return {
             "artifact_id": result["artifact_id"],
             "name": result["name"],
             "validation": result["report"]["validation"],
+            "missing": result["report"]["missing"],
+            "notices": result["report"]["notices"],
         }
 
-    def _fill(self, template_id: str, patches: list[dict], missing: list[str], *, batches=()):
-        task = self.store.task(self.workspace, self.task)
-        if task["template_id"] != template_id:
-            raise ValueError("只能填写当前选中的表格")
-        doc = self.store.document(self.workspace, template_id)
+    def _fill_target(self, template_id: str):
+        doc = self.store.document(self.workspace, template_id, with_blocks=False)
+        if doc["role"] == "archived" or Path(doc["path"]).suffix not in SUPPORTED:
+            raise ValueError("表单须为工作区中的 Word、Excel 或纯文本文件")
+        return doc
+
+    def word_transfer_options(self, template_id: str, document_id: str | None = None):
+        target = self._fill_target(template_id)
+        path = Path(target["path"])
+        if path.suffix != ".docx":
+            return []
+        tables = word_tables(Document(path))
+        if not tables or not all(table["fillable"] for table in tables):
+            return []
+        docs = self.store.documents(self.workspace)
+        options = []
+        for doc in docs:
+            if doc["role"] != "source" or Path(doc["name"]).suffix.lower() != ".xlsx":
+                continue
+            if document_id and doc["id"] != document_id:
+                continue
+            source = self.store.document(self.workspace, doc["id"], with_blocks=False)
+            for sheet in matching_sheets(Path(source["path"]), tables):
+                options.append(
+                    {
+                        "template_id": template_id,
+                        "document_id": doc["id"],
+                        "sheet": sheet,
+                    }
+                )
+        return options
+
+    def fill_word(
+        self,
+        template_id: str,
+        document_id: str,
+        sheet: str,
+        mappings: list[WordTableMapping] | None = None,
+    ):
+        target = self._fill_target(template_id)
+        source = self.store.document(self.workspace, document_id)
+        path = Path(target["path"])
+        if (
+            path.suffix != ".docx"
+            or source["role"] != "source"
+            or Path(source["path"]).suffix != ".xlsx"
+        ):
+            raise ValueError("此工具用于将 Excel 资料写入 Word 表单")
+        tables = word_tables(Document(path))
+        if not tables or (not mappings and not all(table["fillable"] for table in tables)):
+            raise ValueError("Word 表格包含固定数据或合并单元格，请逐格填写")
+        source_path = Path(source["path"])
+        if not mappings and sheet not in matching_sheets(source_path, tables):
+            raise ValueError("Excel 列名与目标 Word 表头不一致")
+        batches = match_word_rows(
+            source_path, sheet, tables, [mapping.model_dump() for mapping in mappings or []]
+        )
+        if batches is None:
+            raise ValueError("无法按表格上下文唯一匹配记录，请明确来源和筛选范围")
+
+        blocks = {}
+        row_blocks = {}
+        for block in source["blocks"]:
+            title, sep, coordinate = block["address"].rpartition("!")
+            if sep and title == sheet:
+                blocks[coordinate] = block
+                if match := re.fullmatch(r"[A-Z]+(\d+):[A-Z]+\d+", coordinate):
+                    row_blocks[int(match[1])] = block
+        patches = []
+        missing = []
+        for batch in batches:
+            ti = batch["table"]
+            for ri, (source_row, values) in enumerate(batch["rows"], 1):
+                for ci, (value, column) in enumerate(zip(values, batch["columns"], strict=True)):
+                    address = f"table:{ti}/row:{ri}/cell:{ci}"
+                    if value is None or value == "":
+                        missing.append(f"第 {ti + 1} 张表第 {ri} 条：{tables[ti]['headers'][ci]}")
+                        continue
+                    block = row_blocks.get(source_row) or blocks.get(f"{column}{source_row}")
+                    text = str(value)
+                    if not block or text not in block["text"] or len(text) > 2000:
+                        raise ValueError(f"无法核对 Excel 来源：{sheet}!{column}{source_row}")
+                    patches.append(
+                        {
+                            "address": address,
+                            "value": text,
+                            "sources": [
+                                {
+                                    "document_id": document_id,
+                                    "address": block["address"],
+                                    "quote": text,
+                                }
+                            ],
+                        }
+                    )
+            for ri in range(len(batch["rows"]) + 1, tables[ti]["data_rows"] + 1):
+                missing.append(f"第 {ti + 1} 张表第 {ri} 行没有对应的源记录")
+        artifact, output = self.output_path(".docx")
+        try:
+            appended = write_word_rows(path, output, batches)
+            validation = {
+                "rows_by_table": [len(batch["rows"]) for batch in batches],
+                "appended_rows": appended,
+                "written_cells": len(patches),
+            }
+            report = {
+                "template_id": template_id,
+                "patches": patches,
+                "missing": missing,
+                "validation": validation,
+            }
+            result = self.publish(
+                output, artifact, report, f"{Path(target['name']).stem} · 已填写.docx"
+            )
+            return {
+                "artifact_id": result["artifact_id"],
+                "name": result["name"],
+                "validation": validation,
+                "missing_count": len(missing),
+            }
+        except BaseException:
+            output.unlink(missing_ok=True)
+            raise
+
+    def _fill(
+        self,
+        template_id: str,
+        patches: list[dict],
+        missing: list[str],
+        *,
+        batches=(),
+        notices=(),
+        new_columns=None,
+    ):
+        doc = self._fill_target(template_id)
         artifact, output = self.output_path(Path(doc["path"]).suffix)
         try:
-            written, validation = write_patches(Path(doc["path"]), output, patches, batches=batches)
-            report = {"template_id": template_id, "patches": written, "missing": missing}
+            info = self._merge.get(template_id)
+            kinds = dict(new_columns or {})
+            if info:
+                profile = info["profile"]
+                kinds.update(
+                    {
+                        label: profile.kinds[column]
+                        for batch in batches
+                        for label in batch["headers"]
+                        if (column := profile.columns.get(key(label))) is not None
+                        and profile.kinds[column] != "unknown"
+                    }
+                )
+            written, validation = write_patches(
+                Path(doc["path"]),
+                output,
+                patches,
+                batches=batches,
+                new_columns=new_columns or {},
+                column_kinds=kinds,
+            )
+            data, notes = split_notes(missing, notices)
+            report = {
+                "template_id": template_id,
+                "patches": written,
+                "missing": data,
+                "notices": notes,
+            }
             if validation is not None:
                 report["validation"] = validation
             display = f"{Path(doc['name']).stem} · 已填写{output.suffix}"
@@ -465,6 +1186,8 @@ class DocumentTools:
                 if not isinstance(exc, (ValueError, KeyError)):
                     raise
                 result = {"error": str(exc)}
+                if isinstance(exc, ReconciliationRequired):
+                    result["clarifications"] = exc.issues
                 self.store.event(self.task, "tool_error", {**call, **result})
                 return result
             logger.info(
@@ -502,14 +1225,41 @@ class DocumentTools:
             return execute("search_sources", self.search, queries, limit, summary=summary)
 
         @tool
+        def inspect_form(document_id: str) -> dict:
+            """Return Excel headers, Word table context, or text slots for a target file."""
+            name, _ = document_info(document_id)
+            return execute("inspect_form", self.form_structure, document_id, summary=name)
+
+        @tool
+        def inspect_data_merge(
+            template_id: str,
+            reference_id: str | None = None,
+            document_ids: list[str] | None = None,
+        ) -> dict:
+            """Scan full sources and return verified counts, schema, and merge conflicts."""
+
+            def inspect():
+                return self.merge_summary(
+                    self.prepare_merge(template_id, reference_id, document_ids)
+                )
+
+            return execute("inspect_data_merge", inspect)
+
+        @tool
         def fill_template(
             template_id: str,
             patches: Annotated[list[Patch], Field(min_length=1, max_length=200)],
             missing: list[str],
+            notices: list[str] | None = None,
+            contracts: dict[str, ColumnContract] | None = None,
         ) -> dict:
-            """Fill blank/placeholder slots in the task template and publish a new file.
+            """Fill blank/placeholder slots in a target Word, Excel or text form.
 
-            Every patch requires exact source citations. Preserve labels and formulas.
+            Every patch requires exact source citations. Use document_id "task_input",
+            address "request" and a verbatim quote for values supplied in the instruction.
+            Preserve labels and formulas.
+            Inspect text form slots first. Text addresses may include a /slot:N suffix.
+            For multiple target files, submit one call per file in the same task.
             Report unfillable fields in missing. Values may be synthesized from cited evidence.
             """
             name, _ = document_info(template_id)
@@ -519,6 +1269,8 @@ class DocumentTools:
                 template_id,
                 patches,
                 missing,
+                notices or [],
+                contracts,
                 summary=f"{name} · {len(patches)} 处填写",
             )
 
@@ -527,10 +1279,14 @@ class DocumentTools:
             template_id: str,
             batches: Annotated[list[RowBatch], Field(min_length=1, max_length=30)],
             missing: list[str] | None = None,
+            notices: list[str] | None = None,
+            contracts: dict[str, ColumnContract] | None = None,
+            new_columns: dict[str, ColumnKind] | None = None,
         ) -> dict:
             """Write one verified XLSX from batches of ordered rows on one or more sheets.
 
-            Use the exact template header labels in headers. Supply either rows with
+            Use the exact template header labels in headers. Use workbook for structured Excel
+            rows, with columns in target order and dates as needed. Otherwise supply rows with
             ordered values and per-row citations, or source to map one document block
             to one row and require expected_rows. record_markers are literal alternatives
             for locating records. Each source column takes either text_before (prefix up
@@ -542,6 +1298,17 @@ class DocumentTools:
             values in explicit rows. Prefer source for dozens of similar records: send rules,
             not literal rows. The backend scans the entire source locally and rejects unexpected
             row counts. On a mismatch, refine the aliases for the reported missing columns.
+            When merging sources, inspect_data_merge first. Put data gaps in missing, and
+            limitations/assumptions in notices. contracts can map observed enum spellings to
+            actual reference enum members. For numeric columns, unit declares the output unit,
+            unit_aliases maps equivalent spellings, and basis can select daily or cumulative.
+            The backend applies known unit prefixes and conversions already given in the
+            conversation. Incompatible values are kept blank and recorded in the report.
+            Use null in source.columns with allow_incomplete to keep partly known rows.
+            In workbook.columns, null leaves a slot for an unmatched field. The backend fills
+            a date slot from a verified source date when one is available.
+            Keep the template structure by default. Use new_columns only if the user
+            explicitly requested those exact column names and give their data types.
             """
             return execute(
                 "fill_table_rows",
@@ -549,6 +1316,9 @@ class DocumentTools:
                 template_id,
                 batches,
                 missing or [],
+                notices or [],
+                contracts,
+                new_columns,
                 summary=f"{len(batches)} 批 · {len({batch.sheet for batch in batches})} 张工作表",
             )
 
@@ -591,6 +1361,32 @@ class DocumentTools:
                 "fill_table_from_source",
                 fill,
                 summary=f"{short_label(sheet)} · 预期 {source.expected_rows} 行",
+            )
+
+        @tool
+        def fill_word_from_workbook(
+            template_id: str,
+            document_id: str,
+            sheet: str,
+            mappings: Annotated[list[WordTableMapping], Field(max_length=20)] | None = None,
+        ) -> dict:
+            """Copy matching Excel records into empty Word tables with matching headers.
+
+            The backend matches exact columns and table context such as record labels and
+            timestamps. For different headers or explicit scope, provide mappings for
+            individual tables with Excel column names in Word column order and exact-value
+            filters. Use zero-based table indexes from inspect_form. Use precise patches
+            for existing data. The backend verifies the generated copy.
+            """
+            name, _ = document_info(template_id)
+            return execute(
+                "fill_word_from_workbook",
+                self.fill_word,
+                template_id,
+                document_id,
+                sheet,
+                mappings,
+                summary=name,
             )
 
         @tool
@@ -672,11 +1468,14 @@ class DocumentTools:
 
         return [
             list_documents,
+            inspect_form,
+            inspect_data_merge,
             read_document,
             search_sources,
             fill_template,
             fill_table_rows,
             fill_table_from_source,
+            fill_word_from_workbook,
             save_extraction,
             edit_document,
             list_memories,
