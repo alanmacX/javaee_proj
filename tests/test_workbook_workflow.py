@@ -154,6 +154,13 @@ def test_fill_template_appends_more_than_100_rows_to_an_immutable_copy(tmp_path)
     )
     assert final["validation"]["append_start"] == {"Entries": 137}
     assert final["validation"]["total_written_cells"] == 135 * 5
+    assert [artifact["id"] for artifact in store.artifacts(workspace, task["id"])] == [
+        first["artifact_id"]
+    ]
+    assert any(
+        event["payload"].get("summary") == "工作表「Entries」 第 2–46 行"
+        for event in store.events(task["id"])
+    )
     assert first_path.read_bytes() == first_bytes
     assert (
         Path(store.document(workspace, template_doc["id"])["path"]).read_bytes() == original_bytes
@@ -215,7 +222,7 @@ def test_append_rejects_gaps_wrong_template_and_structure_changes(tmp_path):
     assert "连续" in tool.invoke({**base, "batches": [{**batch, "start_row": 4}]})["error"]
     assert "禁止覆盖" in tool.invoke({**base, "batches": [batch]})["error"]
     assert (
-        "同一 Excel 模板"
+        "同一模板"
         in tool.invoke({**base, "template_id": second["id"], "batches": [batch]})["error"]
     )
     assert (
@@ -248,3 +255,87 @@ def test_append_rejects_gaps_wrong_template_and_structure_changes(tmp_path):
         )["error"]
     )
     assert len(store.artifacts(workspace, task["id"])) == 1
+
+
+def test_same_task_batch_chain_keeps_only_the_latest_download(tmp_path):
+    app = create_app(Settings(data_dir=tmp_path))
+    store = app.state.store
+    workspace = store.create_workspace("Work")["id"]
+    base_url = f"/api/workspaces/{workspace}"
+    form = Workbook()
+    form.active.append(["Code"])
+    raw = _save_book(form)
+    template = store.add_document(workspace, "form.xlsx", "template", raw)
+    conversation = store.create_conversation(workspace, "Work")["id"]
+    with TestClient(app) as client:
+        task_id = store.create_task(workspace, "Codes A B C D", template["id"], conversation)["id"]
+        ops = DocumentTools(store, workspace, task_id)
+        fill = next(tool for tool in ops.as_tools() if tool.name == "fill_template")
+        ids, before_replacement = [], []
+        for index, code in enumerate("ABCD", 2):
+            result = fill.invoke(
+                {
+                    "template_id": template["id"],
+                    "base_artifact_id": ids[-1] if ids else None,
+                    "batches": [
+                        {
+                            "sheet": "Sheet",
+                            "start_row": index,
+                            "headers": ["Code"],
+                            "rows": [
+                                {
+                                    "values": [code],
+                                    "sources": [
+                                        {
+                                            "document_id": "task_input",
+                                            "address": "request",
+                                            "quote": "Codes A B C D",
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            )
+            ids.append(result["artifact_id"])
+            before_replacement.extend(store.artifacts(workspace, task_id))
+            assert [artifact["id"] for artifact in store.artifacts(workspace, task_id)] == [ids[-1]]
+        assert (
+            "已有更新"
+            in fill.invoke(
+                {
+                    "template_id": template["id"],
+                    "base_artifact_id": ids[0],
+                    "patches": [
+                        {
+                            "address": "Sheet!A3",
+                            "value": "B",
+                            "sources": [
+                                {
+                                    "document_id": "task_input",
+                                    "address": "request",
+                                    "quote": "Codes A B C D",
+                                }
+                            ],
+                        }
+                    ],
+                }
+            )["error"]
+        )
+        assert [artifact["id"] for artifact in store.recent_artifacts(workspace, conversation)] == [
+            ids[-1]
+        ]
+        # A task completed before visibility filtering may still contain the old snapshot.
+        store.finish_task(task_id, "completed", result={"artifacts": before_replacement})
+        detail = client.get(f"{base_url}/tasks/{task_id}").json()
+        assert [item["id"] for item in detail["artifacts"]] == [ids[-1]]
+        assert [item["id"] for item in detail["result"]["artifacts"]] == [ids[-1]]
+        assert client.get(f"{base_url}/artifacts/{ids[0]}/download").status_code == 200
+        workbook = load_workbook(
+            io.BytesIO(client.get(detail["artifacts"][0]["download_url"]).content)
+        )
+        try:
+            assert list(workbook.active.values) == [("Code",), ("A",), ("B",), ("C",), ("D",)]
+        finally:
+            workbook.close()

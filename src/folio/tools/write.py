@@ -64,12 +64,12 @@ class WriteOperations:
             prior = json.loads(base["report"])
             source = Path(base["path"])
             if (
-                original.suffix != ".xlsx"
-                or source.suffix != ".xlsx"
+                original.suffix not in {".xlsx", ".docx"}
+                or source.suffix != original.suffix
                 or prior.get("kind") != "template_fill"
                 or prior.get("template_id") != template_id
             ):
-                raise ValueError("续填须使用同一 Excel 模板的已有填写产物")
+                raise ValueError("续填须使用同一模板的已有填写产物，支持 Excel 和 Word")
 
         row_batches = [
             batch.model_copy(
@@ -101,7 +101,7 @@ class WriteOperations:
             if original.suffix == ".xlsx":
                 written, validation = write_xlsx(source, output, entries, plans, original=original)
             elif original.suffix == ".docx":
-                written, validation = write_docx(source, output, entries, plans)
+                written, validation = write_docx(source, output, entries, plans, original=original)
             else:
                 write_text_form(source, output, entries)
                 written, validation = entries, None

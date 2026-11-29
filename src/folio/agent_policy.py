@@ -24,8 +24,8 @@ include_structure=true。读取生成文件时使用 kind="artifact" 和对应�
 填写调用 fill_template，按目标文件分别提交。小表单用 patches 指定位置。
 表格可用 batches 提交明确的目标表、起始行、表头、行值和依据。
 结构化 Excel 来源也可提供确切的工作表、行范围和列坐标。禁止猜测被省略的数据。
-长表分批提交，每批成功后接着用最新 artifact_id 作为 base_artifact_id，
-并按 validation.append_start 追加到同一 Excel 模板的副本，直至所有可核实的行写完。
+长表分批提交，续填同一 Excel 或 Word 模板时使用最新 artifact_id 作为 base_artifact_id。
+Excel 按 validation.append_start 追加，Word 查看最新生成文件的表格结构和行数，按零起始索引定位。
 批次用 null 跳过缺失值。只填空白或占位符，保留原件、表头、公式及合并区域。
 引用由 document_id、address 和逐字原文 quote 组成。当前用户提供的值可引用
 document_id=task_input、address=request。不能引用目标自身作为填写来源。

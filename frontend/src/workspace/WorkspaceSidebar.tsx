@@ -27,7 +27,7 @@ type SidebarProps = {
   setSidebarCollapsed: (collapsed: boolean) => void;
   newConversation: () => void;
   chooseConversation: (conversation: Conversation) => void;
-  removeConversation: (id: string) => void;
+  requestRemoval: (conversation: Conversation) => void;
   onWorkspaceChange: (id: string) => void;
 };
 
@@ -46,7 +46,7 @@ export function WorkspaceSidebar({
   setSidebarCollapsed,
   newConversation,
   chooseConversation,
-  removeConversation,
+  requestRemoval,
   onWorkspaceChange,
 }: SidebarProps) {
   const [query, setQuery] = useState("");
@@ -121,7 +121,7 @@ export function WorkspaceSidebar({
                 aria-label={`删除 ${c.title}`}
                 title="删除"
                 disabled={sending || (selected === c.id && !!active)}
-                onClick={() => removeConversation(c.id)}
+                onClick={() => requestRemoval(c)}
               >
                 <Trash2 size="var(--icon-sm)" />
               </button>

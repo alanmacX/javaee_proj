@@ -7,7 +7,7 @@ from folio.store import uid
 logger = logging.getLogger(__name__)
 
 
-def record_tool(ops, actor, name, fn, *args, summary="", **kwargs):
+def record_tool(ops, actor, name, fn, *args, summary="", completed_summary=None, **kwargs):
     started_at = perf_counter()
     context = (ops.workspace, ops.task, actor, name)
     logger.info("Tool started workspace=%s task_id=%s actor=%s tool=%s", *context)
@@ -24,6 +24,11 @@ def record_tool(ops, actor, name, fn, *args, summary="", **kwargs):
         ops.store.event(ops.task, "tool_error", {**call, **result})
         logger.warning("Tool rejected workspace=%s task_id=%s actor=%s tool=%s", *context)
         return result
+    except Exception:
+        ops.store.event(ops.task, "tool_error", {**call, "error": "工具执行失败"})
+        raise
+    if completed_summary:
+        call["summary"] = completed_summary(result)
     ops.store.event(ops.task, "tool_end", call)
     logger.info(
         "Tool completed workspace=%s task_id=%s actor=%s tool=%s duration_ms=%.1f",

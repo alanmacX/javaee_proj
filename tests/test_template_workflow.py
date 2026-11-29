@@ -286,3 +286,30 @@ def test_multirow_excel_and_inline_word_placeholder_filling(tmp_path):
     assert out_doc.paragraphs[0].text == "填报学院：金陵科技学院软件工程学院"
     assert len(out_doc.tables[0].rows) == 3
     assert out_doc.tables[0].cell(2, 0).text == "蒋徐杰"
+
+
+def test_read_steps_name_resource_and_use_the_actual_page_range(tmp_path):
+    from folio.store import Store
+
+    store = Store(tmp_path)
+    workspace = store.create_workspace("Read")["id"]
+    document = Document()
+    for index in range(103):
+        document.add_paragraph(f"Entry {index + 1}")
+    buffer = io.BytesIO()
+    document.save(buffer)
+    source = store.add_document(workspace, "Reading notes.docx", "source", buffer.getvalue())
+    task_id = store.create_task(workspace, "Read notes", None)["id"]
+    ops = DocumentTools(store, workspace, task_id)
+    read = next(tool for tool in ops.as_tools() if tool.name == "read_document")
+    read.invoke({"document_id": source["id"], "limit": 100})
+    read.invoke({"document_id": source["id"], "offset": 100, "limit": 100})
+    edited = ops.edit(source["id"], "Entry 1", "Record 1")
+    read.invoke({"document_id": edited["artifact_id"], "kind": "artifact", "limit": 1})
+    events = store.events(task_id)
+    assert [event["payload"]["summary"] for event in events if event["kind"] == "tool_end"] == [
+        "Reading notes.docx · 第 1–100 段",
+        "Reading notes.docx · 第 101–103 段",
+        "Reading notes · 已修改.docx · 第 1 段",
+    ]
+    assert events[0]["payload"]["call_id"] == events[1]["payload"]["call_id"]

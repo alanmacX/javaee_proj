@@ -1,26 +1,131 @@
+import re
 from collections.abc import Iterable
+from contextlib import ExitStack
+from dataclasses import dataclass, field
+from functools import cached_property
+from pathlib import Path
 
+from openpyxl import load_workbook
+from openpyxl.utils.cell import coordinate_to_tuple
+
+from folio.documents.xlsx_read import EXCEL_COLUMNS, EXCEL_ROWS, read_xlsx_rows
 from folio.store import Store
 from folio.tools.models import Citation
+
+_CELL = re.compile(r"\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})")
+_COMPACT_ROW = re.compile(r"A(\d+):[A-Z]{1,3}\1")
+
+
+@dataclass
+class _Evidence:
+    name: str
+    blocks: dict[str, str]
+    files: ExitStack
+    xlsx: Path | None = None
+    sheet_rows: dict = field(default_factory=dict)
+
+    @cached_property
+    def workbook(self):
+        book = load_workbook(self.xlsx, read_only=True)
+        self.files.callback(book.close)
+        return book
+
+    @cached_property
+    def compact_rows(self):
+        indexed = {}
+        for address in self.blocks:
+            sheet, _, coordinate = address.rpartition("!")
+            if match := _COMPACT_ROW.fullmatch(coordinate):
+                indexed[sheet, int(match[1])] = address
+        return indexed
+
+    def resolve(self, address: str):
+        if address in self.blocks:
+            return address, self.blocks[address]
+        if self.xlsx is None:
+            return None
+        sheet, separator, coordinate = address.rpartition("!")
+        match = _CELL.fullmatch(coordinate)
+        if not match:
+            return None
+        if not separator:
+            worksheets = self.workbook.worksheets
+            if len(worksheets) != 1:
+                return None
+            sheet = worksheets[0].title
+
+        column_label = match[1].upper()
+        row, column = coordinate_to_tuple(f"{column_label}{match[2]}")
+        if row > EXCEL_ROWS or column > EXCEL_COLUMNS:
+            return None
+        address = f"{sheet}!{column_label}{row}"
+        if address in self.blocks:
+            return address, self.blocks[address]
+
+        compact = self.compact_rows.get((sheet, row))
+        if compact is None:
+            return None
+        if sheet not in self.sheet_rows:
+            self.sheet_rows[sheet], _ = read_xlsx_rows(self.workbook[sheet])
+        value = self.sheet_rows[sheet].get(row, {}).get(column)
+        if value is None or f"{column_label}: {value}" not in self.blocks[compact]:
+            return None
+        # Verify against the selected cell, but save the indexed address for the preview.
+        return compact, str(value)
+
+    def address_hint(self):
+        if self.xlsx:
+            return "请注明工作表名，如「工作表名!A1」，或复制工具返回的完整 address"
+        if example := next(iter(self.blocks), None):
+            return f"请使用工具返回的 address，例如「{example}」"
+        return "请使用 read_document 或 search_sources 返回的 address"
+
+
+def _load_evidence(store, workspace, task_id, document_id, files):
+    if document_id == "task_input":
+        task = store.task(workspace, task_id)
+        return _Evidence("本次指令", {"request": task["request"]}, files)
+    doc = store.document(workspace, document_id)
+    if doc["role"] != "source":
+        raise ValueError("仅可引用个人资料中的内容")
+    path = Path(doc["path"])
+    return _Evidence(
+        doc["name"],
+        {block["address"]: block["text"] for block in doc["blocks"]},
+        files,
+        xlsx=path if path.suffix == ".xlsx" else None,
+    )
 
 
 def verify_citations(
     store: Store, workspace: str, task_id: str, citations: Iterable[Citation], *, target_id=None
 ):
     documents = {}
-    for citation in citations:
-        document_id = citation.document_id
-        if document_id == target_id:
-            raise ValueError("填写依据须来自目标表单之外的资料")
-        if document_id not in documents:
-            if document_id == "task_input":
-                task = store.task(workspace, task_id)
-                documents[document_id] = {"request": task["request"]}
-            else:
-                doc = store.document(workspace, document_id)
-                if doc["role"] != "source":
-                    raise ValueError("仅可引用个人资料中的内容")
-                documents[document_id] = {b["address"]: b["text"] for b in doc["blocks"]}
-        text = documents[document_id].get(citation.address)
-        if text is None or citation.quote not in text:
-            raise ValueError(f"引用原文不匹配：{document_id}/{citation.address}")
+    normalized = []
+    with ExitStack() as files:
+        for citation in citations:
+            document_id = citation.document_id
+            if document_id == target_id:
+                raise ValueError("填写依据须来自目标表单之外的资料")
+            if document_id not in documents:
+                documents[document_id] = _load_evidence(
+                    store, workspace, task_id, document_id, files
+                )
+            document = documents[document_id]
+            resolved = document.resolve(citation.address)
+            if resolved is None:
+                raise ValueError(
+                    f"引用地址不存在：{document.name} · {citation.address}。"
+                    f"{document.address_hint()}。"
+                )
+            address, text = resolved
+            if citation.quote not in text:
+                raise ValueError(
+                    f"引用原文不匹配：{document.name} · {citation.address}，"
+                    "原文片段不在该地址中。"
+                    f"该位置的内容开头：{text[:120]!r}"
+                )
+            if address != citation.address:
+                normalized.append((citation, address))
+    for citation, address in normalized:
+        citation.address = address

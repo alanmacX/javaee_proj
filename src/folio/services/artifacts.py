@@ -11,6 +11,8 @@ from folio.store import Store
 def task_detail(store: Store, workspace: str, task_id: str):
     task = store.task(workspace, task_id)
     task["artifacts"] = store.artifacts(workspace, task_id)
+    if task["result"] and "artifacts" in task["result"]:
+        task["result"]["artifacts"] = [artifact.copy() for artifact in task["artifacts"]]
     for artifact in task["artifacts"]:
         artifact["download_url"] = (
             f"/api/workspaces/{workspace}/artifacts/{artifact['id']}/download"
@@ -20,8 +22,9 @@ def task_detail(store: Store, workspace: str, task_id: str):
 
 def read_artifact(store: Store, workspace: str, artifact_id: str, offset: int, limit: int):
     artifact = store.artifact(workspace, artifact_id)
-    if offset < 0 or not 1 <= limit <= 100:
-        raise ValueError("分页参数无效")
+    if offset < 0:
+        raise ValueError("offset 须大于或等于 0")
+    limit = max(1, min(100, limit))
     path = Path(artifact["path"])
     report = json.loads(artifact["report"])
     if path.suffix == ".json":

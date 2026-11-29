@@ -2,6 +2,7 @@ import { Check } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Conversation, Provider } from "../api";
 import { ConversationPage } from "../conversation/ConversationPage";
+import { DeleteConversationDialog } from "../conversation/DeleteConversationDialog";
 import { useConversation } from "../conversation/useConversation";
 import { LibraryPage } from "../library/LibraryPage";
 import { useLibraryActions } from "../library/useLibraryActions";
@@ -93,6 +94,7 @@ export function WorkspaceView({
     clearError: () => setError(""),
     refreshResources: resources.refresh,
   });
+  const { removal } = conversation;
   const { target, hasBack, openPreview, goBack, closePreview, forgetDocument } =
     usePreview();
   const memory = useMemoryEditor(scope, resources.refresh, setNotice);
@@ -153,8 +155,12 @@ export function WorkspaceView({
   }, [lastStatus]);
 
   const modalOpen =
-    !!(target || supplement.supplement || memory.memoryEdit) ||
-    workspaceCreating !== null;
+    !!(
+      target ||
+      supplement.supplement ||
+      memory.memoryEdit ||
+      removal.target
+    ) || workspaceCreating !== null;
   useEffect(() => {
     if (
       focusRequest === handledFocus.current ||
@@ -202,7 +208,7 @@ export function WorkspaceView({
       setSidebarCollapsed={setSidebarCollapsed}
       newConversation={() => openConversation()}
       chooseConversation={openConversation}
-      removeConversation={conversation.removeConversation}
+      requestRemoval={removal.requestRemoval}
       onWorkspaceChange={(id) => {
         setSidebarOpen(false);
         changeWorkspace(id);
@@ -232,7 +238,8 @@ export function WorkspaceView({
         }
       />
       {narrowScreen
-        ? sidebarOpen && (
+        ? sidebarOpen &&
+          !removal.target && (
             <Sheet kind="navigation" onDismiss={() => setSidebarOpen(false)}>
               {sidebar}
             </Sheet>
@@ -313,6 +320,15 @@ export function WorkspaceView({
         )}
       </main>
 
+      {removal.target && (
+        <DeleteConversationDialog
+          title={removal.target.title}
+          busy={removal.busy}
+          error={removal.error}
+          onCancel={removal.cancelRemoval}
+          onConfirm={removal.confirmRemoval}
+        />
+      )}
       {supplement.supplement && (
         <SupplementDialog {...supplement} supplement={supplement.supplement} />
       )}

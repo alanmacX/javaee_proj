@@ -41,6 +41,9 @@ export function useConversation({
   const [templateId, setTemplateId] = useState("");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [removalTarget, setRemovalTarget] = useState<Conversation | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removalError, setRemovalError] = useState("");
   const restored = useRef(false);
   const currentConversation = useRef("");
   const freshConversation = useRef("");
@@ -134,8 +137,20 @@ export function useConversation({
     clearError();
   }
 
-  async function removeConversation(id: string) {
-    if (sending || scope.signal.aborted) return;
+  function requestRemoval(conversation: Conversation) {
+    setRemovalTarget(conversation);
+    setRemovalError("");
+  }
+
+  function cancelRemoval() {
+    if (!removing) setRemovalTarget(null);
+  }
+
+  async function confirmRemoval() {
+    if (!removalTarget || removing || sending || scope.signal.aborted) return;
+    const { id } = removalTarget;
+    setRemoving(true);
+    setRemovalError("");
     try {
       await workspaceRequest(scope, `/conversations/${id}`, {
         method: "DELETE",
@@ -143,8 +158,13 @@ export function useConversation({
       if (scope.signal.aborted) return;
       if (currentConversation.current === id) selectConversation();
       setConversations((old) => old.filter((item) => item.id !== id));
+      setRemovalTarget(null);
     } catch (error) {
-      fail(error);
+      if (!scope.signal.aborted) {
+        setRemovalError(error instanceof Error ? error.message : "删除失败");
+      }
+    } finally {
+      if (!scope.signal.aborted) setRemoving(false);
     }
   }
 
@@ -225,7 +245,14 @@ export function useConversation({
     setDraft,
     setTemplateId,
     selectConversation,
-    removeConversation,
+    removal: {
+      target: removalTarget,
+      busy: removing,
+      error: removalError,
+      requestRemoval,
+      cancelRemoval,
+      confirmRemoval,
+    },
     forgetTemplate,
     send,
   };

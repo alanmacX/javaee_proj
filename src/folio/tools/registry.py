@@ -6,6 +6,7 @@ from pydantic import Field
 
 from folio.tools.events import record_tool
 from folio.tools.models import Patch, ReplacementPair, RowBatch, SummaryRow
+from folio.tools.summaries import fill_summary, read_request_summary, read_result_summary
 
 
 def _receipt(result):
@@ -35,7 +36,7 @@ def register_tools(ops, actor: str):
         kind: Literal["document", "artifact"] = "document",
         include_structure: bool = False,
     ) -> dict:
-        """Read paginated blocks and addresses. Request structure to inspect a form.
+        """Read paginated blocks and addresses. Limit is clamped to 1–100. Request form structure.
 
         For an existing output, set kind="artifact" and use its ID as document_id.
         Artifact reports include provenance and missing fields. Report items use the same offset.
@@ -48,12 +49,15 @@ def register_tools(ops, actor: str):
             limit,
             kind=kind,
             include_structure=include_structure,
-            summary=f"位置 {offset} 起",
+            summary=read_request_summary(
+                ops.store, ops.workspace, document_id, kind, offset, limit
+            ),
+            completed_summary=read_result_summary,
         )
 
     @tool
     def search_sources(queries: list[str], limit: int = 20) -> list[dict]:
-        """Search workspace sources for verbatim quotable evidence."""
+        """Search workspace sources for verbatim quotable evidence. Limit is clamped to 1–50."""
         return execute(
             "search_sources",
             ops.search,
@@ -78,8 +82,9 @@ def register_tools(ops, actor: str):
         Batches name an Excel sheet (one-based rows) or Word table index (zero-based rows)
         and exact target header labels. Use explicit rows with citations or a source region
         with an Excel sheet, inclusive row bounds, and column letters in target order.
-        Null skips a value. Future batches for the same Excel template use base_artifact_id
-        from the last success and the returned validation.append_start for each sheet.
+        Null skips a value. Continue the same Excel or Word template with base_artifact_id
+        from the latest successful fill. For Excel, use validation.append_start. For Word,
+        read the latest artifact's table structure for row counts and use zero-based indexes.
         Report unfilled data in missing and limitations in notices.
         """
         return _receipt(
@@ -92,7 +97,7 @@ def register_tools(ops, actor: str):
                 notices,
                 batches=batches or [],
                 base_artifact_id=base_artifact_id,
-                summary=f"{len(patches or [])} 个位置 · {len(batches or [])} 个批次",
+                summary=fill_summary(len(patches or []), batches or []),
             )
         )
 

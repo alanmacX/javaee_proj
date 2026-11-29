@@ -3,10 +3,25 @@ import json
 from folio.errors import NotFoundError
 from folio.storage.common import uid
 
+_SUPERSEDED = """EXISTS (
+    SELECT 1 FROM artifacts AS successor
+    WHERE successor.task=a.task AND successor.workspace=a.workspace
+    AND json_extract(successor.report,'$.base_artifact_id')=a.id
+)"""
+
 
 class ResultRecords:
     def save_artifact(self, workspace, task, artifact, path, report, name, records=()):
         with self.connect() as conn:
+            if base_id := report.get("base_artifact_id"):
+                # Serialize competing continuations before publishing a new artifact.
+                conn.execute("BEGIN IMMEDIATE")
+                if conn.execute(
+                    "SELECT 1 FROM artifacts AS a WHERE a.id=? AND a.workspace=? AND a.task=? "
+                    f"AND {_SUPERSEDED}",
+                    (base_id, workspace, task),
+                ).fetchone():
+                    raise ValueError("该基础产物在本任务中已有更新，请使用最新产物继续填写")
             conn.execute(
                 "INSERT INTO artifacts (id,workspace,task,name,path,report) VALUES (?,?,?,?,?,?)",
                 (
@@ -26,7 +41,8 @@ class ResultRecords:
                 "SELECT a.id,a.name,json_extract(a.report,'$.kind') AS kind,"
                 "json_extract(a.report,'$.template_id') AS template_id "
                 "FROM artifacts a JOIN tasks t ON t.id=a.task AND t.workspace=a.workspace "
-                "WHERE a.workspace=? AND t.conversation_id=? ORDER BY a.rowid DESC LIMIT 20",
+                "WHERE a.workspace=? AND t.conversation_id=? "
+                f"AND NOT {_SUPERSEDED} ORDER BY a.rowid DESC LIMIT 20",
                 (workspace, conversation_id),
             ).fetchall()
         return [dict(row) for row in rows]
@@ -117,7 +133,8 @@ class ResultRecords:
     def artifacts(self, workspace: str, task: str):
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT id,name,report FROM artifacts WHERE workspace=? AND task=? ORDER BY rowid",
+                "SELECT a.id,a.name,a.report FROM artifacts AS a "
+                f"WHERE a.workspace=? AND a.task=? AND NOT {_SUPERSEDED} ORDER BY a.rowid",
                 (workspace, task),
             ).fetchall()
         return [{**dict(r), "report": json.loads(r["report"])} for r in rows]

@@ -6,6 +6,10 @@ from folio.services.artifacts import read_artifact
 from folio.tools.search import search_sources
 
 
+def clamp_read_limit(limit: int) -> int:
+    return max(1, min(100, limit))
+
+
 class ReadOperations:
     def read(
         self,
@@ -16,8 +20,9 @@ class ReadOperations:
         kind: Literal["document", "artifact"] = "document",
         include_structure: bool = False,
     ):
-        if offset < 0 or not 1 <= limit <= 100:
-            raise ValueError("offset >= 0，limit 在 1 到 100 之间")
+        if offset < 0:
+            raise ValueError("offset 须大于或等于 0")
+        limit = clamp_read_limit(limit)
         if kind == "artifact":
             result = read_artifact(self.store, self.workspace, document_id, offset, limit)
             report = result["report"]

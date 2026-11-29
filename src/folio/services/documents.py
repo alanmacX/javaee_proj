@@ -46,4 +46,7 @@ def read_document_page(
     if address:
         blocks = store.document(workspace, document_id)["blocks"]
         offset = next((i for i, b in enumerate(blocks) if b["address"] == address), offset)
+    if offset < 0:
+        raise ValueError("offset 须大于或等于 0")
+    limit = max(1, min(100, limit))
     return DocumentTools(store, workspace, "").read(document_id, offset, limit)

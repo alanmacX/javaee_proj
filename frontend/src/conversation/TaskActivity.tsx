@@ -28,7 +28,36 @@ const agentNames: Record<string, string> = {
   "template-reviewer": "表格检查",
 };
 
-function eventLabel(event: AgentEvent) {
+type Step = { event: AgentEvent; outcome?: AgentEvent };
+
+function activitySteps(rows: AgentEvent[]) {
+  const steps: Step[] = [];
+  const calls = new Map<string, Step>();
+  const legacyCalls = new Map<string, Step>();
+  for (const event of rows) {
+    const { call_id, actor, name } = event.payload;
+    const legacyKey = JSON.stringify([actor, name]);
+    if (event.kind === "tool_start" || event.kind === "delegation") {
+      const step = { event };
+      steps.push(step);
+      if (event.kind === "tool_start") {
+        if (call_id) calls.set(call_id, step);
+        else legacyCalls.set(legacyKey, step);
+      }
+    } else if (event.kind === "tool_end" || event.kind === "tool_error") {
+      const start = call_id
+        ? calls.get(call_id)
+        : event.kind === "tool_end"
+          ? legacyCalls.get(legacyKey)
+          : undefined;
+      if (start) start.outcome = event;
+      else steps.push({ event, outcome: event });
+    }
+  }
+  return steps;
+}
+
+function eventLabel({ event, outcome }: Step) {
   const { subagent_type, name, summary, description, detail, error } =
     event.payload;
   if (event.kind === "delegation") {
@@ -41,14 +70,17 @@ function eventLabel(event: AgentEvent) {
       .filter(Boolean)
       .join(" · ");
   }
-  return [
-    toolNames[name || ""] || name,
-    summary,
-    detail,
-    event.kind === "tool_error" && error,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  return Array.from(
+    new Set(
+      [
+        toolNames[name || ""] || name,
+        outcome?.payload.summary || summary,
+        detail,
+        outcome?.payload.detail,
+        outcome?.payload.error ?? error,
+      ].filter(Boolean),
+    ),
+  ).join(" · ");
 }
 
 export function TaskActivity({
@@ -66,6 +98,7 @@ export function TaskActivity({
     running(task),
     live,
   );
+  const steps = activitySteps(rows);
   return (
     <details
       className="activity"
@@ -75,46 +108,37 @@ export function TaskActivity({
       <summary>
         {running(task) ? "处理中…" : "执行记录"}
         {rows.length > 0 && (
-          <span>{rows.filter((e) => e.kind === "tool_end").length} 步</span>
+          <span>{steps.filter((step) => step.outcome).length} 步</span>
         )}
       </summary>
       <div>
-        {rows
-          .filter((e) =>
-            ["tool_start", "tool_error", "delegation"].includes(e.kind),
-          )
-          .map((e) => (
+        {steps.map((step) => {
+          const { event, outcome } = step;
+          const failed = outcome?.kind === "tool_error";
+          return (
             <div
-              key={e.seq}
-              className={`activity-row ${e.kind === "tool_error" ? "activity-error" : ""}`}
+              key={event.seq}
+              className={`activity-row ${failed ? "activity-error" : ""}`}
             >
-              {e.kind === "delegation" ? (
+              {event.kind === "delegation" ? (
                 <BrainCircuit size="var(--icon-sm)" />
-              ) : e.kind === "tool_error" ? (
+              ) : failed ? (
                 <X size="var(--icon-sm)" />
-              ) : rows.some(
-                  (done) =>
-                    done.kind === "tool_end" &&
-                    done.seq > e.seq &&
-                    (e.payload.call_id
-                      ? done.payload.call_id === e.payload.call_id
-                      : done.payload.name === e.payload.name &&
-                        done.payload.actor === e.payload.actor),
-                ) ? (
+              ) : outcome ? (
                 <Check size="var(--icon-sm)" />
               ) : (
                 <Circle size="var(--icon-sm)" />
               )}
-              <span>{eventLabel(e)}</span>
-              {e.payload.actor && e.payload.actor !== "folio" && (
-                <small>{agentNames[e.payload.actor] || e.payload.actor}</small>
+              <span>{eventLabel(step)}</span>
+              {event.payload.actor && event.payload.actor !== "folio" && (
+                <small>
+                  {agentNames[event.payload.actor] || event.payload.actor}
+                </small>
               )}
             </div>
-          ))}
-        {loaded &&
-          !rows.some((e) => ["tool_start", "delegation"].includes(e.kind)) && (
-            <p>未调用工具</p>
-          )}
+          );
+        })}
+        {loaded && steps.length === 0 && <p>未调用工具</p>}
         {error && <p className="inline-error">{error}</p>}
       </div>
     </details>

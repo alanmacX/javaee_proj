@@ -43,29 +43,34 @@ def batch_patches(doc, batches):
     return patches
 
 
-def _expand_tables(doc, patches):
+def _expand_tables(doc, template, patches):
     requested = defaultdict(set)
+    tables = doc.tables
     for patch in patches:
         match = _TABLE_CELL.fullmatch(patch["address"])
         if not match:
             continue
         index, row, col = map(int, match.groups())
-        if index < len(doc.tables) and row >= len(doc.tables[index].rows):
-            if col >= len(doc.tables[index].columns):
+        if index < len(tables) and row >= len(tables[index].rows):
+            if col >= len(tables[index].columns):
                 raise ValueError(f"不存在的位置：{patch['address']}")
             requested[index].add(row)
     for index, rows in requested.items():
-        table = doc.tables[index]
+        table = tables[index]
         matrix = regular_grid(table)
         count = len(table.rows)
-        blank_row = matrix and all(writable(cell.text) for cell in matrix[-1])
-        header_only = matrix and count == 1 and header_labels(matrix[0])
+        original_table = template.tables[index]
+        original_grid = matrix if template is doc else regular_grid(original_table)
+        if not matrix or not original_grid or len(matrix[0]) != len(original_grid[0]):
+            raise ValueError(f"Word 表格与原模板的规则网格不一致：table:{index}")
+        blank_row = all(writable(cell.text) for cell in original_grid[-1])
+        header_only = len(original_grid) == 1 and header_labels(original_grid[0])
         if not (blank_row or header_only):
             raise ValueError(f"Word 表格没有可安全扩展的空白行或表头：table:{index}")
         if min(rows) != count or len(rows) != max(rows) - count + 1 or len(rows) > 1000:
             raise ValueError(f"追加行须紧接表格且连续：table:{index}")
         if blank_row:
-            prototype = table.rows[-1]._tr
+            prototype = original_table.rows[-1]._tr
             if any(node.tag in _CLONE_UNSAFE for node in prototype.iter()):
                 raise ValueError(f"含嵌套表格或文档对象的行不能复制：table:{index}")
             for _ in rows:
@@ -94,10 +99,13 @@ def _paragraph_slot(target, placeholder):
     return candidates[0]
 
 
-def write_docx(source, target, patches, batches):
+def write_docx(source, target, patches, batches, *, original):
     doc = Document(source)
+    template = doc if source == original else Document(original)
+    if len(doc.tables) != len(template.tables):
+        raise ValueError("续填 Word 产物的表格数量与原模板不一致")
     patches = [*patches, *batch_patches(doc, batches)]
-    _expand_tables(doc, patches)
+    _expand_tables(doc, template, patches)
     targets = dict(word_targets(doc))
     expected = {}
     for patch in patches:

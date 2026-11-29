@@ -16,6 +16,9 @@ INDEXES = (
     "CREATE INDEX IF NOT EXISTS active_tasks_by_workspace_conversation "
     "ON tasks(workspace,conversation_id) WHERE status IN ('queued','running')",
     "CREATE INDEX IF NOT EXISTS artifacts_by_task ON artifacts(task,workspace)",
+    "CREATE INDEX IF NOT EXISTS artifact_continuations "
+    "ON artifacts(task,workspace,json_extract(report,'$.base_artifact_id')) "
+    "WHERE json_extract(report,'$.base_artifact_id') IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS extractions_by_workspace ON extractions(workspace)",
     "CREATE INDEX IF NOT EXISTS memories_by_document ON memories(workspace,document_id)",
 )

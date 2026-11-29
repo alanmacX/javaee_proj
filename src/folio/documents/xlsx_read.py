@@ -26,7 +26,7 @@ def populated_rows(sheet):
     return rows
 
 
-def _read_xlsx_rows(sheet):
+def read_xlsx_rows(sheet):
     book = sheet.parent
     rows = {}
     # Read the XML rows directly rather than padding to the declared worksheet bounds.
@@ -66,7 +66,7 @@ def read_xlsx(path, add):
     book = load_workbook(path, read_only=True, data_only=False)
     try:
         for sheet in book:
-            rows, merges = _read_xlsx_rows(sheet)
+            rows, merges = read_xlsx_rows(sheet)
             width = max((max(cells) for cells in rows.values()), default=0)
             compact = len(rows) * width > CELL_BLOCK_LIMIT
             for row, values in sorted(rows.items()):

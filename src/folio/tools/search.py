@@ -39,8 +39,7 @@ def _row_context_map(blocks: list[dict]) -> dict[str, str]:
 
 
 def search_sources(store: Store, workspace: str, queries: list[str], limit: int):
-    if not queries or not 1 <= limit <= 50:
-        raise ValueError("提供至少一个关键词，limit 在 1 到 50 之间")
+    limit = max(1, min(50, limit))
     terms = list(dict.fromkeys(q.casefold().strip() for q in queries if q.strip()))
     if len(terms) > 30 or any(len(term) > 200 or "\0" in term for term in terms):
         raise ValueError("检索词最多 30 个，每个最多 200 字")
