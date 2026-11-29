@@ -1,36 +1,25 @@
-# Folio · 个人文档 Agent
+# Folio · 基于大语言模型的文档理解与多源数据融合系统
 
-基于 **Deep Agents** 的个人文档工作台。上传个人资料与企业表格，用自然语言要求 Agent 查找信息、填写模板、提取数据或修改文档，生成可下载的文件和来源报告。持续对话、个人记忆和来源审阅都接入真实后端。
+面向校园申报与多源材料复用场景的个人文档工作台（金陵科技学院软件工程综合课设）。基于 **Deep Agents** 编排架构构建，支持上传 `DOCX / XLSX / MD / TXT` 多源非结构化与半结构化资料，通过自然语言完成**文档智能编辑排版**、**非结构化关键信息提取入库**以及**Word/Excel 模板填写与自定义汇总制表**。
 
-个人使用场景及演示见 [personal-agent.md](docs/personal-agent.md)。
+## 三大核心模块与已实现能力
 
-选型依据见 [harness-selection.md](docs/harness-selection.md)，界面参考见 [DESIGN-REFERENCES.md](DESIGN-REFERENCES.md)。前端参考 Student-Agent 的组织方式重新实现。
+1. **文档智能操作交互模块**
+   - 自然语言驱动 `.docx / .md / .txt` 批量文本替换、段落插入与文末续写。
+   - 支持 Word 中文字体（含 `w:eastAsia` 东亚字体映射，如黑体/宋体）、字号（二号至五号/磅值）、加粗/斜体/下划线、左/中/右/两端对齐、多倍行距与首行缩进排版。
+   - 工作台首页内置三大核心能力快捷引导与一键校园演示样本导入，生成文件保留完整操作记录与前后对比预览。
+2. **非结构化文档信息提取与分类入库模块**
+   - 导入文档时自动识别文档类别（项目课题记录、竞赛成果、课程成绩、申报登记模板等）及包含的数据类型（表格结构、日期时间、数值指标、编号标识、联系方式）。
+   - 提供异步智能分类识别接口 `POST /api/workspaces/{w}/classify`，支持结合大模型细化文档类别与结构摘要。
+   - 提取结果经原文逐字引用核查后持久化至 SQLite `extractions` 数据表，支持按字段检索、回跳高亮原文位置及一键导出标准 `提取数据台账.xlsx`。
+3. **表格自定义数据填写与汇总生成模块**
+   - 支持 Word 表格/行内占位符与 Excel 单元格填写，支持 `{{字段}}`、`____` 占位符及多行动态续写，严格保护原有表头标签、合并区域与公式（如 `=SUM`、`=AVERAGE`）。
+   - 支持在无预设模板时按用户要求直接从多源资料生成格式严谨、列宽自适应的 `.xlsx` 或 `.docx` 汇总表格（`generate_table`）。
+   - 每项填写值强制校验 `document_id + address + quote` 原文依据并在写入后回读核对；缺失或冲突项列入待补项，支持弹窗补全并在同一会话续填。
 
-## 已实现
+## 快速启动
 
-- 按工作区保存资料，支持 `docx/xlsx/md/txt`，每个内容块有稳定地址。
-- 九个领域工具：列资料、分页阅读、搜索资料、填写模板、保存提取、编辑文档、读取记忆、保存用户明确要求记住的信息、查看上次产物。
-- 主 Agent 按需委派资料查证与模板审查两类只读子 Agent，工具记录标明执行者。
-- 同一会话复用 SQLite checkpoint，连续追问承接历史；前端刷新后恢复选中的会话。
-- 个人信息与偏好可以直接编辑，也可通过对话明确要求记住；更新后旧版本归档。
-- Word 表格/段落占位符和 Excel 空白/占位符填写，保留基础格式、合并单元格及原有公式。
-- 填写项记录原文位置和引用，校验引用确实存在；生成后重新读取并核对写入值。
-- 文本替换，Word 指定段落加粗、左/中/右对齐。
-- 提取结果以带来源的 JSON 产物保存，字段同时记录在 SQLite 产物表的 report 中。
-- 异步任务、增量执行事件、产物下载、SQLite graph checkpoint。
-- 两个执行线程，最多八项运行或排队任务；重启后将未结束任务标为 interrupted。
-
-这是单用户本地开发版本。工作区负责资料分组；API 尚未加入账号认证。资料和确认过的记忆跨会话复用，每个会话保留独立上下文。
-
-## 课设汇报
-
-[23 组前期汇报 HTML](presentation/%EF%BC%88%E5%B7%A6%E5%8F%B3%E9%94%AE%E5%88%87%E6%8D%A2%EF%BC%8923%E7%BB%84%E9%AB%98%E7%84%B1%2B%E8%92%8B%E5%BE%90%E6%9D%B0.html) 为单文件幻灯片，下载后可直接用浏览器打开。共 14 页，包含校园需求分析、业务流程与用例、Personal Agent 与文档专精方案、真实前端演示、技术架构、成员分工和开发进度。
-
-右方向键、空格或点击推进，左方向键回退，支持触摸滑动；`F` 全屏、`O` 目录、`N` 逐页讲稿。手机资料汇入动画按阶段推进；Demo 复用真实 React 界面，以固定资料逐步演示填写、来源核对与补充续填，每次点击只推进一步，`R` 重置 Demo。
-
-## 启动
-
-需要 Python 3.12+ 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。
+需要 Python 3.12+ 与 Node.js 20+。
 
 ```bash
 uv sync
@@ -39,102 +28,65 @@ npm --prefix frontend run build
 uv run uvicorn folio.api:app --host 127.0.0.1 --port 8000
 ```
 
-打开 [Folio 工作台](http://127.0.0.1:8000)，在设置中填写模型服务地址、模型名与 API Key，保存后立即生效。默认 DeepSeek。设置保存在本机 `data/provider.json`，接口不会返回密钥。
+（若本机已生成 `.venv`，也可直接运行 `.venv/bin/uvicorn folio.api:app --host 127.0.0.1 --port 8000`。）
 
-外观跟随系统，也可以在设置中切换浅色或深色；支持选择两种本地实拍办公背景，刷新后保留。照片来源见 [办公环境资源](docs/office-environments.md)。桌面采用悬浮胶囊导航和圆角主面板，工作资料按需展开；移动端保留悬浮输入框和底部导航。
+1. 打开 [Folio 工作台](http://127.0.0.1:8000)，点击左侧导航 **设置 → 模型接口**，填写服务商地址（默认 `https://api.deepseek.com`）、API Key，可点击“获取模型列表”选择 `deepseek-chat` 并保存。密钥仅保存在本机 `data/provider.json`。
+2. 回到 **工作台**，点击 **载入校园演示资料**，一键导入四格式校园样本集（大创阶段报告 `.docx`、课程成绩与学时 `.xlsx`、竞赛获奖清单 `.md`、团队通讯录 `.txt`）及两份 Word/Excel 申报模板。
+3. 可直接选用模板填表，或点击下方三张引导卡片体验**生成多源汇总表**、**提取关键信息入库**与**指令化文档排版**。
 
-也可复制 `.env.example` 为 `.env`，配置 `FOLIO_MODEL/FOLIO_BASE_URL/FOLIO_API_KEY`。网页保存的配置优先于环境配置。[API 调试页](http://127.0.0.1:8000/docs) 继续可用。
-
-未填密钥也能启动、上传和查看文件；提交 Agent 任务时返回明确的 503 配置提示。
-
-前端开发模式：后端运行时执行 `npm --prefix frontend run dev`，访问 Vite 输出的本地地址。API 请求代理至 8000 端口。正式预览由 FastAPI 直接提供构建后的前端，只需要一个端口。
-
-### 演示流程
+### 命令行演示与验收脚本
 
 ```bash
-# 创建个人工作区，上传四种格式的虚构员工资料和 Excel 模板，运行并下载结果
-uv run python scripts/demo.py
+# 导入校园样本集并执行一次多源填表，结果保存至 data/
+.venv/bin/python scripts/demo.py
 
-# 只上传演示资料并打印后续任务的请求参数
-uv run python scripts/demo.py --prepare-only
+# 连接真实在线大模型执行三大模块 + 异步分类全流程验收（输出准确率与耗时）
+.venv/bin/python scripts/verify_acceptance.py --url http://127.0.0.1:8000
 ```
 
-默认下载至 `data/demo-result.xlsx`。演示资料为虚构数据。
+## 核心 API 接口说明
 
-## API
-
-路径中的 `w` 是工作区 ID。
+完整交互文档可在服务启动后访问 [OpenAPI 调试页](http://127.0.0.1:8000/docs)。路径中的 `w` 为工作区 ID。
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
 | GET | `/health` | 服务与模型配置状态 |
-| GET / PUT | `/api/settings` | 读取 / 保存模型配置，密钥只写 |
-| POST | `/api/settings/models` | 使用当前填写的 Base URL / API Key 获取 OpenAI 兼容模型列表，不保存配置 |
-| GET | `/api/workspaces` | 个人空间列表 |
-| POST | `/api/workspaces` | 创建工作区，JSON：`{"name":"我的资料"}` |
-| GET / POST | `/api/workspaces/{w}/conversations` | 列出 / 创建会话，创建时传 `{"name":"新对话"}` |
-| GET | `/api/workspaces/{w}/conversations/{id}` | 完整会话与每轮产物 |
-| GET / PUT | `/api/workspaces/{w}/memories` | 列出 / 更新个人记忆，更新时传 `{"label":"专业","value":"软件工程"}` |
-| POST | `/api/workspaces/{w}/documents` | multipart：`file`、`role=source或template` |
-| GET | `/api/workspaces/{w}/documents` | 文件列表 |
-| GET | `/api/workspaces/{w}/documents/{id}?offset=0&limit=60` | 查看内容及地址 |
-| GET | `/api/workspaces/{w}/documents/{id}/download` | 下载原始文件 |
-| POST | `/api/workspaces/{w}/tasks` | 提交任务，返回 202 |
-| GET | `/api/workspaces/{w}/tasks/{id}` | 状态、最终回复、产物及下载地址 |
-| GET | `/api/workspaces/{w}/tasks/{id}/events?after=0` | 按 seq 增量读取工具执行记录 |
-| GET | `/api/workspaces/{w}/artifacts/{id}/download` | 下载产物 |
-| GET | `/api/workspaces/{w}/artifacts/{id}` | 分页查看产物及来源报告 |
+| GET / PUT | `/api/settings` | 读取 / 保存模型配置（密钥只写不回显） |
+| POST | `/api/settings/models` | 获取 OpenAI 兼容接口可用模型列表 |
+| GET / POST | `/api/workspaces` | 列出 / 创建独立个人空间 |
+| POST | `/api/workspaces/{w}/seed` | 一键导入纯校园场景四格式演示资料与模板 |
+| POST | `/api/workspaces/{w}/classify` | **异步智能识别分类接口**（返回 202 任务 ID） |
+| GET | `/api/workspaces/{w}/classify/{id}` | 查询异步文档分类与数据类型识别结果 |
+| GET / POST / DELETE | `/api/workspaces/{w}/documents[/{id}]` | 上传、查看、下载或移除源文档与表格模板 |
+| GET / DELETE | `/api/workspaces/{w}/extractions[/{id}]` | 查询或删除 SQLite 结构化提取入库记录 |
+| GET | `/api/workspaces/{w}/extractions/export` | 将已入库的提取数据导出为格式规范的 `.xlsx` 台账 |
+| GET / PUT / DELETE | `/api/workspaces/{w}/memories[/{id}]` | 管理跨对话生效的个人常用信息与填表偏好 |
+| GET / POST / DELETE | `/api/workspaces/{w}/conversations[/{id}]` | 管理持久化多轮会话与历史记录 |
+| POST | `/api/workspaces/{w}/tasks` | 异步提交填表、制表、提取或文档编辑任务（返回 202） |
+| GET | `/api/workspaces/{w}/tasks/{id}` | 查询任务状态、耗时（`duration_ms`）、回复与生成文件 |
+| GET | `/api/workspaces/{w}/tasks/{id}/events?after=0` | 按序号增量获取主/子 Agent 工具调用轨迹 |
+| GET | `/api/workspaces/{w}/artifacts/{id}[/download]` | 预览生成文件与原文依据报告 / 下载生成文件 |
 
-填表任务请求：
-
-```json
-{
-  "instruction": "按我的资料填表，项目经历控制在100字以内，找不到的内容留空。",
-  "template_id": "上传模板得到的id",
-  "conversation_id": "创建会话得到的id"
-}
-```
-
-信息提取或文档编辑任务可省略 `template_id`，在指令中给出文件名称或 ID。
-同一会话默认沿用上次模板；传 `clear_template: true` 清除模板。省略 `conversation_id` 可继续使用独立任务模式。
-
-状态：`queued → running → completed/failed`，服务重启可能变为 `interrupted`。
-任务结束只表示 Agent 执行结束；具体生成的文件与缺项在 `artifacts[].report` 中。
-
-## 结构
+## 代码结构
 
 ```text
 src/folio/
-  agent.py       Deep Agents 精简配置、系统指令、模型适配
-  tools.py       文档与记忆工具、引用验证、产物报告
-  documents.py   四种格式解析、稳定地址、模板局部写回
-  store.py       SQLite 和本地资料持久化
-  api.py         FastAPI、后台任务、执行事件与下载
-  config.py      环境配置
-scripts/demo.py  四格式演示资料及完整 API 客户端
-frontend/        React + TypeScript + Vite 工作台
-tests/           真实 harness 调度与文档读写测试
+  agent.py         Deep Agents 编排配置、子 Agent 边界与高效执行提示词
+  tools.py         十大领域工具、混合检索、逐字引用校验与入库落盘
+  documents.py     四格式结构化解析、类型识别、模板写回、汇总制表与中文排版
+  campus_seed.py   纯校园场景（大创/竞赛/成绩/通讯录）四格式样本与双模板生成
+  store.py         SQLite 持久化（资料、记忆、提取台账、异步分类、会话与事件）
+  api.py           FastAPI 异步服务、智能分类接口、台账导出与静态前端托管
+  config.py        环境变量与默认配置
+frontend/          React 19 + TypeScript + Vite visionOS 分层玻璃工作台
+scripts/           命令行演示脚本与全流程准确率/响应时间验收脚本
+tests/             Deep Agents 调度闭环、文档读写与界面隔离验收测试
 ```
 
-## 当前支持边界
-
-- Word 读取正文段落和顶层表格；复杂嵌套表格、文本框和页眉页脚需扩展解析器。
-- 模板写入只覆盖空白或完整的 `{{字段名}}` 占位符，保护标签和公式。编辑工具可按用户指令替换文字。
-- Excel 使用结构化地址，没有视觉模型；暂不计算新公式或渲染图表。
-- 搜索采用关键词与同义词多次查询，模型可以分页阅读；未引入向量库或 OCR。
-- Word 填写/替换保留首个 run 的格式；跨 run 混合样式会归并为首个 run 的格式。
-- checkpoint 落盘保存，服务重启后不会自动恢复正在执行的任务。
-
-## 验证
+## 自动化验证
 
 ```bash
-uv run pytest -q
-uv run ruff check src tests scripts
+.venv/bin/pytest -q
+.venv/bin/ruff check src tests scripts
 npm --prefix frontend run build
 ```
-
-测试使用脚本模型驱动真实 Deep Agents graph 和工具调用，覆盖上传、检索、Word/Excel 填写、下载、来源校验、模板保护、格式保留、跨工作区访问隔离、提取及编辑。测试不向外部模型发送请求；真实模型运行使用上述演示脚本。
-
-还覆盖连续对话、重启后历史与记忆恢复、子 Agent 的只读工具边界、并发会话保护、模板清除和模型配置持久化。
-
-浏览器验收使用 `uv run python tests/ui_server.py` 启动独立的 8001 端口临时环境，模型明确标记为 `scripted-ui-test`。数据放在临时目录，与正常工作台隔离；`/__qa/mobile` 提供 390px iframe 预览。验收记录见 [docs/verification.md](docs/verification.md)。

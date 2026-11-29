@@ -15,7 +15,6 @@ import {
   ChevronRight,
   Circle,
   Download,
-  FilePlus2,
   Files,
   FileSpreadsheet,
   FileText,
@@ -23,13 +22,16 @@ import {
   LoaderCircle,
   Menu,
   MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   Paperclip,
+  PenLine,
   Plus,
   Search,
-  RefreshCw,
   Settings,
+  Sparkles,
   Trash2,
   Upload,
   X,
@@ -43,10 +45,12 @@ import {
   type Artifact,
   type Conversation,
   type Doc,
+  type ExtractionRecord,
   type Memory,
   type ModelList,
   type Preview,
   type Provider,
+  type SeedResult,
   type Task,
   type Workspace,
 } from "./api";
@@ -59,8 +63,9 @@ type TaskEvent = AgentEvent & {
 type TaskEventHistory = { rows: TaskEvent[]; complete: boolean };
 const eventPageSize = 200;
 const running = (t: Task) => ["queued", "running"].includes(t.status);
+
 const toolNames: Record<string, string> = {
-  list_documents: "获取资料列表",
+  list_documents: "查看资料列表",
   read_document: "读取文档",
   search_sources: "检索资料",
   fill_template: "填写并核对表单",
@@ -69,21 +74,36 @@ const toolNames: Record<string, string> = {
   fill_table_from_source: "按来源批量填写 Excel",
   inspect_form: "查看表单结构",
   inspect_data_merge: "核对数据类型、口径与覆盖范围",
+  generate_table: "生成表格",
   save_extraction: "保存提取结果",
   edit_document: "修改文档",
   list_memories: "读取常用信息",
-  remember_user_fact: "更新常用信息",
-  read_output: "读取上一步结果",
+  remember_user_fact: "保存常用信息",
+  read_output: "读取上次结果",
 };
+
 const agentNames: Record<string, string> = {
   folio: "Folio",
-  "evidence-reader": "核对资料来源",
-  "template-reviewer": "检查表格结构",
+  "evidence-reader": "资料查证",
+  "template-reviewer": "表格检查",
+};
+
+const dataTypeNames: Record<string, string> = {
+  text: "文本",
+  number: "数值",
+  date: "日期",
+  contact: "联系方式",
+  identifier: "编号",
+  boolean: "布尔",
 };
 
 function addressLabel(address: string) {
   const paragraph = address.match(/^paragraph:(\d+)$/);
   if (paragraph) return `第 ${Number(paragraph[1]) + 1} 段`;
+  const header = address.match(/^header:(\d+)\/paragraph:(\d+)$/);
+  if (header) return `页眉 · 第 ${Number(header[2]) + 1} 段`;
+  const footer = address.match(/^footer:(\d+)\/paragraph:(\d+)$/);
+  if (footer) return `页脚 · 第 ${Number(footer[2]) + 1} 段`;
   const line = address.match(/^line:(\d+)\/offset:(\d+)$/);
   if (line)
     return `第 ${Number(line[1]) + 1} 行${Number(line[2]) ? "（续）" : ""}`;
@@ -93,6 +113,19 @@ function addressLabel(address: string) {
   return address.replace("!", " · ");
 }
 
+function formatDuration(ms?: number | null) {
+  if (!ms || ms <= 0) return "";
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+function docTone(name: string) {
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".xlsx")) return "sheet";
+  if (lower.endsWith(".docx")) return "word";
+  if (lower.endsWith(".md")) return "note";
+  return "text";
+}
+
 function DocIcon({
   name,
   size = "var(--icon-md)",
@@ -100,10 +133,27 @@ function DocIcon({
   name: string;
   size?: number | string;
 }) {
-  return name.endsWith(".xlsx") ? (
+  return name.toLowerCase().endsWith(".xlsx") ? (
     <FileSpreadsheet size={size} />
   ) : (
     <FileText size={size} />
+  );
+}
+
+function DocBadge({
+  name,
+  size = "sm",
+}: {
+  name: string;
+  size?: "sm" | "md";
+}) {
+  return (
+    <span className={`doc-badge doc-badge-${size} tone-${docTone(name)}`}>
+      <DocIcon
+        name={name}
+        size={size === "md" ? "var(--icon-md)" : "var(--icon-sm)"}
+      />
+    </span>
   );
 }
 
@@ -129,9 +179,15 @@ function Markdown({ children }: { children: string }) {
 export default function App() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspace, setWorkspace] = useState("");
+  const [workspaceCreating, setWorkspaceCreating] = useState<string | null>(
+    null,
+  );
+  const [workspaceSaving, setWorkspaceSaving] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState("");
   const [page, setPage] = useState<Page>("agent");
   const [docs, setDocs] = useState<Doc[]>([]);
   const [memories, setMemories] = useState<Memory[]>([]);
+  const [extractions, setExtractions] = useState<ExtractionRecord[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [selected, setSelected] = useState("");
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -146,6 +202,7 @@ export default function App() {
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [deleting, setDeleting] = useState("");
+  const [seeding, setSeeding] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -153,12 +210,15 @@ export default function App() {
   const [settingsSection, setSettingsSection] = useState<
     "appearance" | "model"
   >("appearance");
+
   function showSettings(section: "appearance" | "model") {
     setSettingsSection(section);
     setPage("settings");
     setSidebarOpen(false);
   }
+
   const [memoryEdit, setMemoryEdit] = useState<{
+    id?: string;
     label: string;
     value: string;
     original?: string;
@@ -174,7 +234,6 @@ export default function App() {
   const [memoryError, setMemoryError] = useState("");
   const [memorySaving, setMemorySaving] = useState(false);
   const [inspector, setInspector] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [theme, setTheme] = useState(
     () => localStorage.getItem("folio.theme") || "system",
   );
@@ -185,6 +244,9 @@ export default function App() {
   );
   const [inspectorTab, setInspectorTab] = useState("sources");
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    () => localStorage.getItem("folio.sidebarCollapsed") === "true",
+  );
   const [narrowScreen, setNarrowScreen] = useState(
     () => window.matchMedia("(max-width: 700px)").matches,
   );
@@ -214,7 +276,7 @@ export default function App() {
     (d) => d.role === "source" && !memoryDocuments.has(d.id),
   );
   const currentTitle =
-    conversations.find((c) => c.id === selected)?.title || "新建对话";
+    conversations.find((c) => c.id === selected)?.title || "新对话";
   const base = `/api/workspaces/${workspace}`;
 
   useEffect(() => {
@@ -223,12 +285,13 @@ export default function App() {
       !target &&
       !supplement &&
       !sidebarOpen &&
-      !inspector
+      !inspector &&
+      workspaceCreating === null
     ) {
       focusComposerNext.current = false;
       composerRef.current?.focus();
     }
-  }, [target, supplement, sidebarOpen, inspector, page]);
+  }, [target, supplement, sidebarOpen, inspector, workspaceCreating, page]);
 
   useEffect(() => {
     const input = composerRef.current;
@@ -278,38 +341,31 @@ export default function App() {
     document.documentElement.dataset.environment = environment;
   }, [environment]);
 
-  async function refresh() {
-    if (refreshing || !workspace) return;
-    setRefreshing(true);
-    try {
-      await refreshResources();
-      setNotice("资料与常用信息已更新");
-    } catch (e) {
-      fail(e);
-    } finally {
-      setRefreshing(false);
-    }
-  }
+  useEffect(() => {
+    localStorage.setItem("folio.sidebarCollapsed", String(sidebarCollapsed));
+  }, [sidebarCollapsed]);
 
   function fail(e: unknown) {
-    setError(e instanceof Error ? e.message : "操作失败，请重试");
+    setError(e instanceof Error ? e.message : "操作失败");
   }
   async function refreshResources(
     w = workspace,
     signal?: AbortSignal,
     includeConversations = false,
   ) {
-    const [documents, facts, sessions] = await Promise.all([
+    const [documents, facts, sessions, extracted] = await Promise.all([
       api<Doc[]>(`/api/workspaces/${w}/documents`, { signal }),
       api<Memory[]>(`/api/workspaces/${w}/memories`, { signal }),
       includeConversations
         ? api<Conversation[]>(`/api/workspaces/${w}/conversations`, { signal })
         : Promise.resolve(null),
+      api<ExtractionRecord[]>(`/api/workspaces/${w}/extractions`, { signal }),
     ]);
     if (!signal?.aborted && workspaceRef.current === w) {
       setDocs(documents);
       setMemories(facts);
       if (sessions) setConversations(sessions);
+      setExtractions(extracted);
     }
     return sessions ?? [];
   }
@@ -356,6 +412,7 @@ export default function App() {
     setTemplateId("");
     setDocs([]);
     setMemories([]);
+    setExtractions([]);
     setConversations([]);
     freshConversation.current = "";
     const controller = new AbortController();
@@ -558,6 +615,76 @@ export default function App() {
     composerRef.current?.focus();
   }
 
+  async function removeConversation(conversationId: string) {
+    if (sending || !workspace) return;
+    try {
+      await api(`${base}/conversations/${conversationId}`, {
+        method: "DELETE",
+      });
+      if (workspaceRef.current !== workspace) return;
+      if (selected === conversationId) {
+        localStorage.removeItem(`folio.conversation.${workspace}`);
+        setSelected("");
+        setTasks([]);
+        setEventHistory({});
+        setTemplateId("");
+      }
+      setConversations((old) => old.filter((item) => item.id !== conversationId));
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  async function createWorkspaceSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!workspaceCreating?.trim() || workspaceSaving) return;
+    setWorkspaceSaving(true);
+    setWorkspaceError("");
+    try {
+      const created = await api<Workspace>(
+        "/api/workspaces",
+        json("POST", { name: workspaceCreating.trim() }),
+      );
+      setWorkspaces((old) => [...old, created]);
+      setWorkspace(created.id);
+      setWorkspaceCreating(null);
+      setPage("agent");
+    } catch (e) {
+      setWorkspaceError(e instanceof Error ? e.message : "创建失败");
+    } finally {
+      setWorkspaceSaving(false);
+    }
+  }
+
+  async function seedCampusSamples() {
+    if (!workspace || seeding) return;
+    setSeeding(true);
+    setError("");
+    try {
+      const result = await api<SeedResult>(`${base}/seed`, { method: "POST" });
+      await refreshResources();
+      if (result.default_template_id && !templateId) {
+        setTemplateId(result.default_template_id);
+      }
+      const totalAdded = result.added_sources + result.added_templates;
+      setNotice(totalAdded ? "已导入示例资料" : "示例资料已存在");
+    } catch (e) {
+      fail(e);
+    } finally {
+      setSeeding(false);
+    }
+  }
+
+  async function removeExtraction(id: string) {
+    if (!workspace) return;
+    try {
+      await api(`${base}/extractions/${id}`, { method: "DELETE" });
+      await refreshResources();
+    } catch (e) {
+      fail(e);
+    }
+  }
+
   function continueArtifact(artifact: Pick<Artifact, "name" | "report">) {
     setSupplementReturn(target);
     setTarget(null);
@@ -589,7 +716,7 @@ export default function App() {
         .join("\n")
         .trim()
     ) {
-      setSupplementError("至少填写一项内容");
+      setSupplementError("请填写至少一项");
       return;
     }
     setSupplementSaving(true);
@@ -617,7 +744,7 @@ export default function App() {
       setPage("agent");
       composerRef.current?.focus();
     } catch (e) {
-      setSupplementError(e instanceof Error ? e.message : "保存失败，请重试");
+      setSupplementError(e instanceof Error ? e.message : "保存失败");
     } finally {
       setSupplementSaving(false);
     }
@@ -636,7 +763,7 @@ export default function App() {
       if (!id) {
         const conversation = await api<Conversation>(
           `${base}/conversations`,
-          json("POST", { name: "新建对话" }),
+          json("POST", { name: "新对话" }),
         );
         id = conversation.id;
         freshConversation.current = id;
@@ -716,6 +843,9 @@ export default function App() {
       if (workspaceRef.current === workspace) {
         setDocs((old) => old.filter((item) => item.id !== doc.id));
         setTemplateId((old) => (old === doc.id ? "" : old));
+        setTarget((old) =>
+          old?.kind === "document" && old.id === doc.id ? null : old,
+        );
         setConversations((old) =>
           old.map((session) =>
             session.template_id === doc.id
@@ -738,7 +868,10 @@ export default function App() {
     setMemoryError("");
     setMemorySaving(true);
     try {
-      await api(`${base}/memories`, json("PUT", memoryEdit));
+      await api(
+        `${base}/memories`,
+        json("PUT", { label: memoryEdit.label, value: memoryEdit.value }),
+      );
       await refreshResources();
       setMemoryEdit(null);
       setNotice("已保存");
@@ -749,75 +882,131 @@ export default function App() {
     }
   }
 
+  async function removeMemory() {
+    if (!memoryEdit?.id || memorySaving) return;
+    setMemorySaving(true);
+    setMemoryError("");
+    try {
+      await api(`${base}/memories/${memoryEdit.id}`, { method: "DELETE" });
+      await refreshResources();
+      setMemoryEdit(null);
+    } catch (e) {
+      setMemoryError(e instanceof Error ? e.message : "删除失败");
+    } finally {
+      setMemorySaving(false);
+    }
+  }
+
+  const editableDoc =
+    sources.find((d) => d.name.endsWith(".docx")) ||
+    sources.find((d) => d.name.endsWith(".md") || d.name.endsWith(".txt"));
+
+  const currentWorkspaceName =
+    workspaces.find((w) => w.id === workspace)?.name || "空间";
+
   const sidebarContent = (
     <aside
-      className="sidebar"
+      className={`sidebar ${!narrowScreen && sidebarCollapsed ? "collapsed" : ""}`}
       role={narrowScreen ? "dialog" : undefined}
       aria-modal={narrowScreen || undefined}
-      aria-label="对话列表"
+      aria-hidden={!narrowScreen && sidebarCollapsed ? true : undefined}
+      aria-label="对话"
     >
       <div className="sidebar-heading">
-        <span>对话列表</span>
-        {narrowScreen && (
-          <button
-            className="icon-button"
-            aria-label="收起侧栏"
-            onClick={() => setSidebarOpen(false)}
-          >
-            <X size="var(--icon-md)" />
-          </button>
-        )}
-        <button
-          className="icon-button"
-          aria-label="新建对话"
-          onClick={newConversation}
-        >
-          <Plus size="var(--icon-md)" />
-        </button>
+        <span>对话</span>
+        <div className="sidebar-heading-actions">
+          {(Boolean(selected) || tasks.length > 0) && (
+            <button
+              className="icon-button"
+              aria-label="新建对话"
+              title="新建对话"
+              onClick={newConversation}
+            >
+              <Plus size="var(--icon-md)" />
+            </button>
+          )}
+          {narrowScreen ? (
+            <button
+              className="icon-button"
+              aria-label="收起侧栏"
+              onClick={() => setSidebarOpen(false)}
+            >
+              <X size="var(--icon-md)" />
+            </button>
+          ) : (
+            <button
+              className="icon-button"
+              aria-label="收起对话侧栏"
+              title="收起侧栏"
+              onClick={() => setSidebarCollapsed(true)}
+            >
+              <PanelLeftClose size="var(--icon-md)" />
+            </button>
+          )}
+        </div>
       </div>
-      <label className="search">
-        <Search size="var(--icon-md)" />
-        <input
-          placeholder="搜索对话列表"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </label>
-      <div className="section-caption">
-        历史对话<span>{conversations.length}</span>
-      </div>
+      {(conversations.length >= 4 || Boolean(query)) && (
+        <label className="search">
+          <Search size="var(--icon-md)" />
+          <input
+            placeholder="搜索对话"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
+      )}
       <div className="conversation-list">
         {conversations
           .filter((c) => c.title.includes(query))
           .map((c) => (
-            <button
+            <div
+              className={`conversation-item ${selected === c.id ? "selected" : ""}`}
               key={c.id}
-              className={`conversation ${selected === c.id ? "selected" : ""}`}
-              onClick={() => chooseConversation(c)}
             >
-              <MessageSquare size="var(--icon-md)" />
-              <span>{c.title}</span>
-            </button>
+              <button
+                className={`conversation ${selected === c.id ? "selected" : ""}`}
+                onClick={() => chooseConversation(c)}
+              >
+                <MessageSquare size="var(--icon-md)" />
+                <span>{c.title}</span>
+              </button>
+              <button
+                className="icon-button conversation-delete"
+                aria-label={`删除 ${c.title}`}
+                title="删除"
+                disabled={sending || (selected === c.id && !!active)}
+                onClick={() => removeConversation(c.id)}
+              >
+                <Trash2 size="var(--icon-sm)" />
+              </button>
+            </div>
           ))}
-        {!conversations.length && <p className="sidebar-empty">暂无历史对话</p>}
+        {!conversations.length && <p className="sidebar-empty">暂无对话</p>}
         {query &&
           conversations.length > 0 &&
           !conversations.some((c) => c.title.includes(query)) && (
-            <p className="sidebar-empty">未找到相关对话</p>
+            <p className="sidebar-empty">无匹配对话</p>
           )}
       </div>
       <div className="sidebar-bottom">
-        <BookOpen size="var(--icon-md)" />
-        <div className="space-info">
-          <strong>Folio</strong>
-          <GlassSelect
-            label="选择个人空间"
-            value={workspace}
-            onChange={setWorkspace}
-            disabled={sending || uploading}
-            options={workspaces.map((w) => ({ value: w.id, label: w.name }))}
-          />
-        </div>
+        <BookOpen size="var(--icon-sm)" />
+        <GlassSelect
+          label="选择空间"
+          value={workspace}
+          onChange={(val) => {
+            if (val === "__create__") {
+              setWorkspaceError("");
+              setWorkspaceCreating("");
+            } else {
+              setWorkspace(val);
+            }
+          }}
+          disabled={sending || uploading}
+          options={[
+            ...workspaces.map((w) => ({ value: w.id, label: w.name })),
+            { value: "__create__", label: "＋ 新建空间" },
+          ]}
+        />
       </div>
     </aside>
   );
@@ -828,6 +1017,18 @@ export default function App() {
       d.name.toLowerCase().includes(docQuery.toLowerCase()) &&
       (docFilter === "all" || d.role === docFilter),
   );
+
+  const filteredExtractions = extractions.filter((item) => {
+    const q = docQuery.toLowerCase();
+    if (!q) return true;
+    return (
+      item.field_name.toLowerCase().includes(q) ||
+      item.field_value.toLowerCase().includes(q) ||
+      item.record_group.toLowerCase().includes(q) ||
+      item.document_name.toLowerCase().includes(q)
+    );
+  });
+
   return (
     <>
       <input
@@ -878,9 +1079,10 @@ export default function App() {
               <button
                 key={id}
                 className={`rail-link ${!(page === "settings") && page === id ? "active" : ""}`}
-                onClick={() => {
+                onClick={(e) => {
                   setPage(id);
                   setSidebarOpen(false);
+                  if (e.detail > 0) e.currentTarget.blur();
                 }}
                 aria-label={label}
                 aria-current={page === id ? "page" : undefined}
@@ -899,7 +1101,10 @@ export default function App() {
           </div>
           <button
             className={`rail-link rail-settings ${page === "settings" ? "active" : ""}`}
-            onClick={() => showSettings("appearance")}
+            onClick={(e) => {
+              showSettings("appearance");
+              if (e.detail > 0) e.currentTarget.blur();
+            }}
             aria-label="设置"
             aria-current={page === "settings" ? "page" : undefined}
           >
@@ -914,19 +1119,6 @@ export default function App() {
             <span>设置</span>
           </button>
         </nav>
-        <button
-          className="refresh-control"
-          aria-label="重新加载资料"
-          title="重新加载资料"
-          onClick={refresh}
-          disabled={refreshing}
-        >
-          <canvas className="ornament-glass" aria-hidden="true" />
-          <RefreshCw
-            size="var(--icon-md)"
-            className={refreshing ? "spin" : ""}
-          />
-        </button>
 
         {narrowScreen
           ? sidebarOpen && (
@@ -946,8 +1138,24 @@ export default function App() {
               >
                 <Menu size="var(--icon-md)" />
               </button>
+              {!narrowScreen && sidebarCollapsed && (
+                <button
+                  className="icon-button sidebar-expand-button"
+                  aria-label="展开对话侧栏"
+                  title="展开侧栏"
+                  onClick={() => setSidebarCollapsed(false)}
+                >
+                  <PanelLeftOpen size="var(--icon-md)" />
+                </button>
+              )}
               <div className="breadcrumb">
-                <h1>{selected ? currentTitle : "工作台"}</h1>
+                <h1>
+                  {selected
+                    ? currentTitle
+                    : sidebarCollapsed && !narrowScreen
+                      ? currentWorkspaceName
+                      : "工作台"}
+                </h1>
                 <button
                   className="model-button"
                   onClick={() => showSettings("model")}
@@ -955,27 +1163,17 @@ export default function App() {
                   <span
                     className={`status-dot ${provider?.configured ? "online" : ""}`}
                   />
-                  {provider?.model || "配置模型"}
-                  <ChevronDown size="var(--icon-sm)" />
+                  {provider?.configured ? provider.model : "连接模型"}
                 </button>
               </div>
-              <div className="topbar-actions">
-                <button
-                  className="icon-button"
-                  aria-label="上传资料"
-                  title="上传资料"
-                  onClick={() => sourceInput.current?.click()}
-                  disabled={uploading}
-                >
-                  <Upload size="var(--icon-md)" />
-                </button>
-                {page === "agent" && (
+              {tasks.length > 0 && (
+                <div className="topbar-actions">
                   <button
                     className="icon-button"
                     aria-label={
                       inspector ? "收起侧边面板" : "展开参考资料与结果"
                     }
-                    title={inspector ? "收起侧边面板" : "参考资料与结果"}
+                    title={inspector ? "收起侧边面板" : "资料与结果"}
                     onClick={() => setInspector(!inspector)}
                   >
                     {inspector ? (
@@ -984,8 +1182,8 @@ export default function App() {
                       <PanelRightOpen size="var(--icon-md)" />
                     )}
                   </button>
-                )}
-              </div>
+                </div>
+              )}
             </header>
           )}
           {error && (
@@ -1025,60 +1223,89 @@ export default function App() {
                     >
                       <div className="desk-heading">
                         <h2 id="forms-title">待填表格</h2>
-                        <button
-                          className="text-button"
-                          disabled={uploading}
-                          onClick={() => templateInput.current?.click()}
-                        >
-                          <Plus size="var(--icon-sm)" /> 上传表格
-                        </button>
+                        {templates.length > 0 && (
+                          <button
+                            className="text-button"
+                            disabled={uploading}
+                            onClick={() => templateInput.current?.click()}
+                          >
+                            <Plus size="var(--icon-sm)" /> 上传表格
+                          </button>
+                        )}
                       </div>
                       {templates.length ? (
-                        <div className="desk-form-list">
-                          {templates.map((form) => (
-                            <div
-                              className={`desk-form ${templateId === form.id ? "chosen" : ""}`}
-                              key={form.id}
-                            >
-                              <button
-                                className="desk-form-select"
-                                aria-pressed={templateId === form.id}
-                                onClick={() => {
-                                  setTemplateId(form.id);
-                                  if (!draft.trim())
-                                    setDraft(`用我的资料填写《${form.name}》`);
-                                  composerRef.current?.focus();
-                                }}
+                        <div
+                          className={`desk-form-list ${templates.length > 1 ? "desk-form-grid" : ""}`}
+                        >
+                          {templates.map((form) => {
+                            const ext = form.name
+                              .split(".")
+                              .at(-1)
+                              ?.toUpperCase();
+                            const stem = form.name.replace(/\.[^.]+$/, "");
+                            return (
+                              <div
+                                className={`desk-form ${templateId === form.id ? "chosen" : ""}`}
+                                key={form.id}
                               >
-                                <DocIcon
-                                  name={form.name}
-                                  size="var(--icon-lg)"
-                                />
-                                <span>
-                                  <strong>{form.name}</strong>
-                                  <small>
-                                    {templateId === form.id
-                                      ? "已选中"
-                                      : "点击选用"}
-                                  </small>
-                                </span>
-                                {templateId === form.id ? (
-                                  <Check size="var(--icon-md)" />
-                                ) : (
-                                  <ChevronRight size="var(--icon-md)" />
-                                )}
-                              </button>
-                              <button
-                                className="desk-original"
-                                onClick={() =>
-                                  openPreview({ kind: "document", id: form.id })
-                                }
-                                aria-label={`预览 ${form.name}`}
-                              >
-                                预览
-                              </button>
-                            </div>
-                          ))}
+                                <button
+                                  className="desk-form-select"
+                                  aria-pressed={templateId === form.id}
+                                  onClick={() => {
+                                    const autoPrompt = `用我的资料填写《${form.name}》`;
+                                    if (templateId === form.id) {
+                                      setTemplateId("");
+                                      if (draft.trim() === autoPrompt) {
+                                        setDraft("");
+                                      }
+                                      return;
+                                    }
+                                    const prevForm = templates.find(
+                                      (t) => t.id === templateId,
+                                    );
+                                    setTemplateId(form.id);
+                                    if (
+                                      !draft.trim() ||
+                                      (prevForm &&
+                                        draft.trim() ===
+                                          `用我的资料填写《${prevForm.name}》`)
+                                    ) {
+                                      setDraft(autoPrompt);
+                                    }
+                                    composerRef.current?.focus();
+                                  }}
+                                >
+                                  <span className="desk-form-top">
+                                    <DocBadge name={form.name} size="md" />
+                                    {templateId === form.id && (
+                                      <span className="chosen-check">
+                                        <Check size="var(--icon-sm)" />
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="desk-form-copy">
+                                    <strong>{stem}</strong>
+                                    <small>
+                                      {form.doc_type || "表格模板"}
+                                      {ext ? ` · ${ext}` : ""}
+                                    </small>
+                                  </span>
+                                </button>
+                                <button
+                                  className="desk-original"
+                                  onClick={() =>
+                                    openPreview({
+                                      kind: "document",
+                                      id: form.id,
+                                    })
+                                  }
+                                  aria-label={`预览 ${form.name}`}
+                                >
+                                  预览
+                                </button>
+                              </div>
+                            );
+                          })}
                         </div>
                       ) : (
                         <div className="desk-empty">
@@ -1096,7 +1323,7 @@ export default function App() {
                       className="desk-context"
                       aria-label="个人资料与常用信息"
                     >
-                      <div className="desk-source-section">
+                      <div className="desk-source-section desk-panel">
                         <div className="desk-heading">
                           <h2>
                             个人资料 <span>{sources.length}</span>
@@ -1107,36 +1334,52 @@ export default function App() {
                         </div>
                         {sources.length ? (
                           <div className="desk-source-list">
-                            {sources.slice(0, 3).map((doc) => (
+                            {sources.slice(0, 4).map((doc) => (
                               <button
                                 key={doc.id}
                                 onClick={() =>
                                   openPreview({ kind: "document", id: doc.id })
                                 }
                               >
-                                <span>{doc.name}</span>
-                                <ChevronRight size="var(--icon-sm)" />
+                                <DocBadge name={doc.name} size="sm" />
+                                <span className="desk-source-name">
+                                  {doc.name.replace(/\.[^.]+$/, "")}
+                                </span>
+                                <small className="desk-source-tag">
+                                  {doc.doc_type ||
+                                    doc.name.split(".").at(-1)?.toUpperCase()}
+                                </small>
                               </button>
                             ))}
-                            {sources.length > 3 && (
+                            {sources.length > 4 && (
                               <button onClick={() => setPage("documents")}>
-                                还有 {sources.length - 3} 份资料
+                                <span>其余 {sources.length - 4} 份</span>
+                                <ChevronRight size="var(--icon-sm)" />
                               </button>
                             )}
                           </div>
                         ) : (
-                          <p className="desk-empty-copy">
-                            上传简历或项目文档，填表时自动调用
-                          </p>
+                          <>
+                            <p className="desk-empty-copy">暂无资料</p>
+                            <div className="desk-source-actions">
+                              <button
+                                className="desk-add"
+                                onClick={() => sourceInput.current?.click()}
+                              >
+                                上传资料
+                              </button>
+                              <button
+                                className="desk-add"
+                                disabled={seeding}
+                                onClick={seedCampusSamples}
+                              >
+                                {seeding ? "导入中…" : "导入示例"}
+                              </button>
+                            </div>
+                          </>
                         )}
-                        <button
-                          className="desk-add"
-                          onClick={() => sourceInput.current?.click()}
-                        >
-                          上传资料
-                        </button>
                       </div>
-                      <div className="desk-memory-section">
+                      <div className="desk-memory-section desk-panel">
                         <div className="desk-heading">
                           <h2>
                             常用信息 <span>{memories.length}</span>
@@ -1146,106 +1389,120 @@ export default function App() {
                           </button>
                         </div>
                         {memories.length ? (
-                          <dl className="desk-memory-list">
+                          <div className="desk-memory-items">
                             {memories.slice(0, 2).map((memory) => (
-                              <div key={memory.id}>
-                                <dt>{memory.label}</dt>
-                                <dd>{memory.value}</dd>
-                              </div>
+                              <button
+                                key={memory.id}
+                                className="desk-memory-item"
+                                onClick={() =>
+                                  setMemoryEdit({
+                                    id: memory.id,
+                                    label: memory.label,
+                                    value: memory.value,
+                                    original: memory.label,
+                                  })
+                                }
+                              >
+                                <strong>{memory.label}</strong>
+                                <span>{memory.value}</span>
+                              </button>
                             ))}
-                          </dl>
+                          </div>
                         ) : (
-                          <p className="desk-empty-copy">暂无常用信息</p>
+                          <>
+                            <p className="desk-empty-copy">暂无常用信息</p>
+                            <button
+                              className="desk-add"
+                              onClick={() =>
+                                setMemoryEdit({ label: "填表偏好", value: "" })
+                              }
+                            >
+                              添加信息
+                            </button>
+                          </>
                         )}
-                        <button
-                          className="desk-add"
-                          onClick={() =>
-                            setMemoryEdit({ label: "填表要求", value: "" })
-                          }
-                        >
-                          添加常用信息
-                        </button>
                       </div>
                     </section>
-                    <button
-                      className="desk-other"
-                      onClick={() => {
-                        setDraft("根据我的资料整理一份项目经历，并标注来源");
-                        composerRef.current?.focus();
-                      }}
-                    >
-                      整理项目经历 <ChevronRight size="var(--icon-sm)" />
-                    </button>
                   </div>
                 ) : (
                   <div className="turns">
-                    {tasks.map((task) => (
-                      <article className="turn" key={task.id}>
-                        <div className="user-message">{task.request}</div>
-                        <div className="assistant-header">
-                          <BookOpen size="var(--icon-md)" />
-                          <strong>Folio</strong>
-                          {running(task) && (
-                            <span>
-                              <LoaderCircle
-                                size="var(--icon-sm)"
-                                className="spin"
-                              />
-                              {task.status === "queued" ? "排队中" : "处理中"}
-                            </span>
-                          )}
-                        </div>
-                        <TaskActivity
-                          task={task}
-                          base={base}
-                          live={eventHistory[task.id]}
-                          isLatest={task.id === latestTask?.id}
-                        />
-                        {task.result?.message ? (
-                          <Markdown>
-                            {typeof task.result.message === "string"
-                              ? task.result.message
-                              : JSON.stringify(task.result.message)}
-                          </Markdown>
-                        ) : running(task) ? (
-                          <div className="working-message">
-                            {task.id === latestTask?.id
-                              ? eventHistory[task.id]?.rows
-                                  .filter((e) => e.kind === "assistant_message")
-                                  .map((e) =>
-                                    typeof e.payload.text === "string"
-                                      ? e.payload.text
-                                      : "",
-                                  )
-                                  .join("\n") || "正在检索资料并生成内容…"
-                              : "处理中…"}
+                    {tasks.map((task) => {
+                      const durationLabel = formatDuration(
+                        task.duration_ms ?? task.result?.duration_ms,
+                      );
+                      return (
+                        <article className="turn" key={task.id}>
+                          <div className="user-message">{task.request}</div>
+                          <div className="assistant-header">
+                            <BookOpen size="var(--icon-md)" />
+                            <strong>Folio</strong>
+                            {running(task) ? (
+                              <span>
+                                <LoaderCircle
+                                  size="var(--icon-sm)"
+                                  className="spin"
+                                />
+                                {task.status === "queued" ? "排队中" : "处理中"}
+                              </span>
+                            ) : (
+                              durationLabel && <span>{durationLabel}</span>
+                            )}
                           </div>
-                        ) : (
-                          <div className="task-error">
-                            {task.error || "未能生成回复"}
-                            <button
-                              className="text-button"
-                              onClick={() => {
-                                setDraft(task.request);
-                                composerRef.current?.focus();
-                              }}
-                            >
-                              修改并重发
-                            </button>
-                          </div>
-                        )}
-                        {task.artifacts?.map((artifact) => (
-                          <ArtifactRow
-                            key={artifact.id}
-                            artifact={artifact}
-                            onPreview={() =>
-                              openPreview({ kind: "artifact", id: artifact.id })
-                            }
-                            onContinue={() => continueArtifact(artifact)}
+                          <TaskActivity
+                            task={task}
+                            base={base}
+                            live={eventHistory[task.id]}
+                            isLatest={task.id === latestTask?.id}
                           />
-                        ))}
-                      </article>
-                    ))}
+                          {task.result?.message ? (
+                            <Markdown>
+                              {typeof task.result.message === "string"
+                                ? task.result.message
+                                : JSON.stringify(task.result.message)}
+                            </Markdown>
+                          ) : running(task) ? (
+                            <div className="working-message">
+                              {task.id === latestTask?.id
+                                ? eventHistory[task.id]?.rows
+                                    .filter((e) => e.kind === "assistant_message")
+                                    .map((e) =>
+                                      typeof e.payload.text === "string"
+                                        ? e.payload.text
+                                        : "",
+                                    )
+                                    .join("\n") || "正在检索资料并生成内容…"
+                                : "处理中…"}
+                            </div>
+                          ) : (
+                            <div className="task-error">
+                              {task.error || "未能生成回复"}
+                              <button
+                                className="text-button"
+                                onClick={() => {
+                                  setDraft(task.request);
+                                  composerRef.current?.focus();
+                                }}
+                              >
+                                重试
+                              </button>
+                            </div>
+                          )}
+                          {task.artifacts?.map((artifact) => (
+                            <ArtifactRow
+                              key={artifact.id}
+                              artifact={artifact}
+                              onPreview={() =>
+                                openPreview({
+                                  kind: "artifact",
+                                  id: artifact.id,
+                                })
+                              }
+                              onContinue={() => continueArtifact(artifact)}
+                            />
+                          ))}
+                        </article>
+                      );
+                    })}
                     <div ref={bottomRef} />
                   </div>
                 )}
@@ -1259,9 +1516,66 @@ export default function App() {
                     upload(e.dataTransfer.files, "source");
                   }}
                 >
-                  {templateId && (
+                  {!tasks.length && (
+                    <div className="desk-quick-links">
+                      <button
+                        className="desk-other"
+                        onClick={() => {
+                          setTemplateId("");
+                          setDraft(
+                            "汇总团队成员的学号、班级、核心课成绩、竞赛奖项和电话，生成一张 Excel 表",
+                          );
+                          composerRef.current?.focus();
+                        }}
+                      >
+                        <span className="chip-icon tone-sheet">
+                          <FileSpreadsheet size="var(--icon-sm)" />
+                        </span>
+                        汇总成绩与奖项
+                      </button>
+                      <button
+                        className="desk-other"
+                        onClick={() => {
+                          setTemplateId("");
+                          setDraft(
+                            "提取大创项目的名称、编号、级别、指导教师、经费和获奖证书编号",
+                          );
+                          composerRef.current?.focus();
+                        }}
+                      >
+                        <span className="chip-icon tone-note">
+                          <Sparkles size="var(--icon-sm)" />
+                        </span>
+                        提取项目信息
+                      </button>
+                      <button
+                        className="desk-other"
+                        onClick={() => {
+                          setTemplateId("");
+                          const docLabel =
+                            editableDoc?.name ||
+                            "大创项目立项与阶段进展报告.docx";
+                          setDraft(
+                            `把《${docLabel}》里的“文档助手原型”改成“Folio”，标题黑体三号居中，正文宋体小四、1.5倍行距、首行缩进2字符`,
+                          );
+                          composerRef.current?.focus();
+                        }}
+                      >
+                        <span className="chip-icon tone-word">
+                          <PenLine size="var(--icon-sm)" />
+                        </span>
+                        排版报告格式
+                      </button>
+                    </div>
+                  )}
+                  {tasks.length > 0 && templateId && (
                     <div className="attached-template">
-                      <FileSpreadsheet size="var(--icon-md)" />
+                      <DocIcon
+                        name={
+                          templates.find((t) => t.id === templateId)?.name || ""
+                        }
+                        size="var(--icon-md)"
+                      />
                       <span>
                         {templates.find((t) => t.id === templateId)?.name ||
                           "当前表格"}
@@ -1317,26 +1631,28 @@ export default function App() {
                         }}
                         rows={1}
                       />
-                      <div className="template-select">
-                        <FileSpreadsheet size="var(--icon-md)" />
-                        <GlassSelect
-                          label="选择待填表格"
-                          value={templateId}
-                          onChange={(value) =>
-                            value === "upload"
-                              ? templateInput.current?.click()
-                              : setTemplateId(value)
-                          }
-                          options={[
-                            { value: "", label: "选择表格" },
-                            ...templates.map((t) => ({
-                              value: t.id,
-                              label: t.name,
-                            })),
-                            { value: "upload", label: "＋ 上传新表格" },
-                          ]}
-                        />
-                      </div>
+                      {tasks.length > 0 && !templateId && (
+                        <div className="template-select">
+                          <FileSpreadsheet size="var(--icon-md)" />
+                          <GlassSelect
+                            label="选择表格"
+                            value={templateId}
+                            onChange={(value) =>
+                              value === "upload"
+                                ? templateInput.current?.click()
+                                : setTemplateId(value)
+                            }
+                            options={[
+                              { value: "", label: "选择表格" },
+                              ...templates.map((t) => ({
+                                value: t.id,
+                                label: t.name,
+                              })),
+                              { value: "upload", label: "＋ 上传表格" },
+                            ]}
+                          />
+                        </div>
+                      )}
                     </div>
                     <button
                       className="send-button"
@@ -1355,29 +1671,6 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-                <div className="composer-footer">
-                  {provider?.configured ? (
-                    <>
-                      <button
-                        onClick={() => {
-                          setInspector(true);
-                          setInspectorTab("sources");
-                        }}
-                      >
-                        已关联 {sources.length} 份资料 · {memories.length}{" "}
-                        条常用信息
-                      </button>
-                      <span>Enter 发送 · Shift Enter 换行</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>请先配置大模型接口</span>
-                      <button onClick={() => showSettings("model")}>
-                        配置模型 <ChevronRight size="var(--icon-sm)" />
-                      </button>
-                    </>
-                  )}
-                </div>
               </div>
             </>
           ) : page === "settings" ? (
@@ -1391,31 +1684,62 @@ export default function App() {
               provider={provider}
               onSaved={(config) => {
                 setProvider(config);
-                setNotice("模型配置已保存");
+                setNotice("已保存");
               }}
             />
           ) : page === "documents" ? (
             <section className="library page-scroll">
               <div className="page-heading">
-                <div>
-                  <h1>资料库</h1>
-                  <p>管理个人背景文档与待填表格，所有对话均可直接调用</p>
+                <h1>资料库</h1>
+                <div className="heading-actions">
+                  {docFilter === "extractions" ? (
+                    extractions.length > 0 && (
+                      <a
+                        className="primary"
+                        href={`${base}/extractions/export`}
+                      >
+                        <Download size="var(--icon-md)" />
+                        导出 Excel
+                      </a>
+                    )
+                  ) : (
+                    <>
+                      {!sources.length && !templates.length && (
+                        <button
+                          className="secondary"
+                          disabled={seeding || uploading}
+                          onClick={seedCampusSamples}
+                        >
+                          {seeding ? "导入中…" : "导入示例"}
+                        </button>
+                      )}
+                      <button
+                        className="primary"
+                        disabled={uploading}
+                        onClick={() =>
+                          docFilter === "template"
+                            ? templateInput.current?.click()
+                            : sourceInput.current?.click()
+                        }
+                      >
+                        <Upload size="var(--icon-md)" />
+                        {uploading
+                          ? "上传中…"
+                          : docFilter === "template"
+                            ? "上传表格"
+                            : "上传资料"}
+                      </button>
+                    </>
+                  )}
                 </div>
-                <button
-                  className="primary"
-                  disabled={uploading}
-                  onClick={() => sourceInput.current?.click()}
-                >
-                  <Upload size="var(--icon-md)" />
-                  {uploading ? "上传中…" : "上传资料"}
-                </button>
               </div>
               <div className="library-toolbar">
                 <div className="tabs">
                   {[
                     ["all", "全部"],
-                    ["source", "个人资料"],
-                    ["template", "待填表格"],
+                    ["source", "资料"],
+                    ["template", "表格"],
+                    ["extractions", "提取记录"],
                   ].map(([id, label]) => (
                     <button
                       key={id}
@@ -1426,80 +1750,157 @@ export default function App() {
                     </button>
                   ))}
                 </div>
-                <label className="search">
-                  <Search size="var(--icon-md)" />
-                  <input
-                    placeholder="搜索文件"
-                    value={docQuery}
-                    onChange={(e) => setDocQuery(e.target.value)}
-                  />
-                </label>
-              </div>
-              <div className="file-table">
-                <div className="file-table-head">
-                  <span>文件名</span>
-                  <span>类型</span>
-                  <span>格式</span>
-                  <span />
-                </div>
-                {filteredDocs.map((doc) => (
-                  <div className="file-table-entry" key={doc.id}>
-                    <button
-                      className="file-table-row"
-                      onClick={() =>
-                        openPreview({ kind: "document", id: doc.id })
-                      }
-                    >
-                      <span>
-                        <DocIcon name={doc.name} />
-                        <strong>{doc.name}</strong>
-                      </span>
-                      <span>
-                        {doc.role === "template" ? "待填表格" : "个人资料"}
-                      </span>
-                      <span>{doc.name.split(".").at(-1)?.toUpperCase()}</span>
-                      <ChevronRight size="var(--icon-md)" />
-                    </button>
-                    <button
-                      className="icon-button file-delete"
-                      aria-label={`删除 ${doc.name}`}
-                      title="删除资料"
-                      disabled={!!deleting}
-                      onClick={() => deleteDocument(doc)}
-                    >
-                      <Trash2 size="var(--icon-md)" />
-                    </button>
-                  </div>
-                ))}
-                {!filteredDocs.length && (
-                  <div className="table-empty">
-                    {docs.length
-                      ? "未找到相关文件"
-                      : "暂无文件，可上传简历、项目记录或待填表格"}
-                  </div>
+                {(Boolean(docQuery) ||
+                  (docFilter === "extractions"
+                    ? extractions.length > 0
+                    : docs.some(
+                        (d) =>
+                          !memoryDocuments.has(d.id) &&
+                          (docFilter === "all" || d.role === docFilter),
+                      ))) && (
+                  <label className="search">
+                    <Search size="var(--icon-md)" />
+                    <input
+                      placeholder="搜索"
+                      value={docQuery}
+                      onChange={(e) => setDocQuery(e.target.value)}
+                    />
+                  </label>
                 )}
               </div>
-              <button
-                className="text-button"
-                onClick={() => templateInput.current?.click()}
-              >
-                <FilePlus2 size="var(--icon-md)" />
-                上传模板（Word / Excel / 文本）
-              </button>
+
+              {docFilter === "extractions" ? (
+                <div className="file-table">
+                  {filteredExtractions.length > 0 ? (
+                    <>
+                      <div className="extraction-row extraction-head">
+                        <span>字段</span>
+                        <span>内容</span>
+                        <span>类型</span>
+                        <span>来源</span>
+                        <span />
+                      </div>
+                      {filteredExtractions.map((rec) => (
+                        <div className="extraction-row" key={rec.id}>
+                          <div className="extraction-field">
+                            <strong>{rec.field_name}</strong>
+                            {rec.record_group && (
+                              <small>{rec.record_group}</small>
+                            )}
+                          </div>
+                          <div className="extraction-value">
+                            {rec.field_value}
+                          </div>
+                          <div>
+                            <span className="type-pill">
+                              {dataTypeNames[rec.data_type] || rec.data_type}
+                            </span>
+                          </div>
+                          {rec.document_id === "task_input" ? (
+                            <span className="extraction-source" title={rec.quote}>
+                              <MessageSquare size="var(--icon-sm)" />
+                              本次指令
+                            </span>
+                          ) : (
+                            <button
+                              className="extraction-source"
+                              title={rec.quote}
+                              onClick={() =>
+                                openPreview({
+                                  kind: "document",
+                                  id: rec.document_id,
+                                  address: rec.address,
+                                })
+                              }
+                            >
+                              <FileText size="var(--icon-sm)" />
+                              <span>{rec.document_name}</span>
+                            </button>
+                          )}
+                          <button
+                            className="icon-button row-delete"
+                            aria-label={`删除 ${rec.field_name}`}
+                            title="删除"
+                            onClick={() => removeExtraction(rec.id)}
+                          >
+                            <Trash2 size="var(--icon-sm)" />
+                          </button>
+                        </div>
+                      ))}
+                    </>
+                  ) : (
+                    <div className="table-empty">
+                      {extractions.length ? "无匹配记录" : "暂无提取记录"}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="file-table">
+                  {filteredDocs.length > 0 && (
+                    <div className="file-table-head with-actions">
+                      <span>文件名</span>
+                      <span>类别</span>
+                      <span>格式</span>
+                      <span />
+                    </div>
+                  )}
+                  {filteredDocs.map((doc) => (
+                    <div
+                      className="file-row-entry"
+                      key={doc.id}
+                      onClick={(event) => {
+                        if (!(event.target as Element).closest("button")) {
+                          openPreview({ kind: "document", id: doc.id });
+                        }
+                      }}
+                    >
+                      <button
+                        className="file-row-main"
+                        onClick={() =>
+                          openPreview({ kind: "document", id: doc.id })
+                        }
+                      >
+                        <DocBadge name={doc.name} size="sm" />
+                        <span className="file-row-meta">
+                          <strong>{doc.name}</strong>
+                        </span>
+                      </button>
+                      <span className="doc-category">
+                        {doc.doc_type ||
+                          (doc.role === "template" ? "表格模板" : "资料")}
+                      </span>
+                      <span className="doc-format">
+                        {doc.name.split(".").at(-1)?.toUpperCase()}
+                      </span>
+                      <button
+                        className="icon-button row-delete"
+                        aria-label={`删除 ${doc.name}`}
+                        title="删除"
+                        disabled={!!active || !!deleting}
+                        onClick={() => deleteDocument(doc)}
+                      >
+                        <Trash2 size="var(--icon-sm)" />
+                      </button>
+                    </div>
+                  ))}
+                  {!filteredDocs.length && (
+                    <div className="table-empty">
+                      {docs.length ? "无匹配文件" : "暂无文件"}
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
           ) : (
             <section className="memory-page page-scroll">
               <div className="page-heading">
-                <div>
-                  <h1>常用信息</h1>
-                  <p>保存在这里的零散信息与填表要求，每次任务都会自动生效</p>
-                </div>
+                <h1>常用信息</h1>
                 <button
                   className="primary"
                   onClick={() => setMemoryEdit({ label: "", value: "" })}
                 >
                   <Plus size="var(--icon-md)" />
-                  添加信息
+                  添加
                 </button>
               </div>
               {memories.length ? (
@@ -1510,6 +1911,7 @@ export default function App() {
                       className="memory-row"
                       onClick={() =>
                         setMemoryEdit({
+                          id: memory.id,
                           label: memory.label,
                           value: memory.value,
                           original: memory.label,
@@ -1525,31 +1927,78 @@ export default function App() {
                   ))}
                 </div>
               ) : (
-                <div className="memory-empty">
-                  <BrainCircuit
-                    size="var(--icon-display)"
-                    strokeWidth="var(--icon-stroke)"
-                  />
-                  <h2>暂无常用信息</h2>
-                  <p>
-                    可以保存电话、邮箱，或“项目简介控制在 100 字以内”等长期要求
-                  </p>
-                  <button
-                    className="secondary"
-                    onClick={() => setMemoryEdit({ label: "", value: "" })}
-                  >
-                    添加常用信息
-                  </button>
-                </div>
+                <div className="table-empty">暂无常用信息</div>
               )}
-              <div className="memory-note">
-                <MessageSquare size="var(--icon-md)" />
-                提示：你也可以在对话中直接输入“记住：项目简介控制在 100
-                字以内”来快速添加
-              </div>
             </section>
           )}
         </main>
+
+        {workspaceCreating !== null && (
+          <Sheet
+            onDismiss={() => setWorkspaceCreating(null)}
+            busy={workspaceSaving}
+          >
+            <form
+              className="dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-label="新建空间"
+              onSubmit={createWorkspaceSubmit}
+            >
+              <div className="dialog-heading">
+                <h2>新建空间</h2>
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="关闭"
+                  disabled={workspaceSaving}
+                  onClick={() => setWorkspaceCreating(null)}
+                >
+                  <X size="var(--icon-md)" />
+                </button>
+              </div>
+              <div className="sheet-body">
+                <label>
+                  名称
+                  <input
+                    required
+                    data-autofocus
+                    maxLength={100}
+                    disabled={workspaceSaving}
+                    placeholder="空间名称"
+                    value={workspaceCreating}
+                    onChange={(e) => setWorkspaceCreating(e.target.value)}
+                  />
+                </label>
+                {workspaceError && (
+                  <p className="inline-error" role="alert">
+                    {workspaceError}
+                  </p>
+                )}
+              </div>
+              <div className="dialog-actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={workspaceSaving}
+                  onClick={() => setWorkspaceCreating(null)}
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="primary"
+                  disabled={workspaceSaving || !workspaceCreating.trim()}
+                >
+                  {workspaceSaving && (
+                    <LoaderCircle size="var(--icon-md)" className="spin" />
+                  )}
+                  创建
+                </button>
+              </div>
+            </form>
+          </Sheet>
+        )}
 
         {supplement && (
           <Sheet onDismiss={cancelSupplement} busy={supplementSaving}>
@@ -1637,16 +2086,17 @@ export default function App() {
           inspector &&
           !target &&
           !memoryEdit &&
-          !supplement && (
+          !supplement &&
+          workspaceCreating === null && (
             <Sheet kind="inspector" onDismiss={() => setInspector(false)}>
               <aside
                 className="inspector"
                 role="dialog"
                 aria-modal="true"
-                aria-label="参考资料与结果"
+                aria-label="资料与结果"
               >
                 <div className="inspector-header">
-                  <h2>参考资料与结果</h2>
+                  <h2>资料与结果</h2>
                   <button
                     className="icon-button"
                     aria-label="关闭面板"
@@ -1660,7 +2110,7 @@ export default function App() {
                     className={inspectorTab === "sources" ? "active" : ""}
                     onClick={() => setInspectorTab("sources")}
                   >
-                    参考资料 <span>{sources.length + templates.length}</span>
+                    资料 <span>{sources.length + templates.length}</span>
                   </button>
                   <button
                     className={inspectorTab === "outputs" ? "active" : ""}
@@ -1716,18 +2166,8 @@ export default function App() {
                           </button>
                         ))}
                       {!sources.length && (
-                        <p className="panel-empty">
-                          暂无资料，上传后可用于自动填表
-                        </p>
+                        <p className="panel-empty">暂无资料</p>
                       )}
-                      <button
-                        className="add-source"
-                        onClick={() => sourceInput.current?.click()}
-                        disabled={uploading}
-                      >
-                        <Plus size="var(--icon-md)" />
-                        上传资料
-                      </button>
                     </>
                   ) : outputs.length ? (
                     outputs.map((a) => (
@@ -1746,23 +2186,9 @@ export default function App() {
                         size="var(--icon-xl)"
                         strokeWidth="var(--icon-stroke)"
                       />
-                      <p>当前对话还没有生成文件</p>
+                      <p>暂无生成文件</p>
                     </div>
                   )}
-                </div>
-                <div className="inspector-bottom">
-                  <BrainCircuit size="var(--icon-md)" />
-                  <span>{memories.length} 条常用信息已启用</span>
-                  <button
-                    className="icon-button"
-                    aria-label="管理常用信息"
-                    onClick={() => {
-                      setInspector(false);
-                      setPage("memories");
-                    }}
-                  >
-                    <ChevronRight size="var(--icon-md)" />
-                  </button>
                 </div>
               </aside>
             </Sheet>
@@ -1803,7 +2229,7 @@ export default function App() {
                     disabled={memorySaving}
                     maxLength={80}
                     data-autofocus
-                    placeholder="如：联系电话、通讯地址、填表要求"
+                    placeholder="如：学号、邮箱、填表偏好"
                     value={memoryEdit.label}
                     readOnly={!!memoryEdit.original}
                     onChange={(e) =>
@@ -1822,10 +2248,9 @@ export default function App() {
                     onChange={(e) =>
                       setMemoryEdit({ ...memoryEdit, value: e.target.value })
                     }
-                    placeholder="输入具体信息或要求…"
+                    placeholder="具体内容…"
                   />
                 </label>
-                <p className="form-note">同名条目将直接覆盖原有内容</p>
                 {memoryError && (
                   <p className="inline-error" role="alert">
                     {memoryError}
@@ -1833,6 +2258,17 @@ export default function App() {
                 )}
               </div>
               <div className="dialog-actions">
+                {memoryEdit.id && (
+                  <button
+                    type="button"
+                    className="danger-button"
+                    disabled={memorySaving}
+                    onClick={removeMemory}
+                  >
+                    <Trash2 size="var(--icon-sm)" />
+                    删除
+                  </button>
+                )}
                 <button
                   type="button"
                   className="secondary"
@@ -1861,13 +2297,13 @@ export default function App() {
               className="preview-dialog"
               role="dialog"
               aria-modal="true"
-              aria-label="文档预览"
+              aria-label="预览"
             >
               <div className="dialog-heading">
                 {returnTarget && (
                   <button
                     className="icon-button"
-                    aria-label="返回填写依据"
+                    aria-label="返回"
                     onClick={() => openPreview(returnTarget)}
                   >
                     <ArrowLeft size="var(--icon-md)" />
@@ -1875,11 +2311,6 @@ export default function App() {
                 )}
                 <div>
                   <h2>{preview?.name || "加载中…"}</h2>
-                  <span>
-                    {target.kind === "artifact"
-                      ? "填写结果与来源核对"
-                      : "文档预览"}
-                  </span>
                 </div>
                 <button
                   className="icon-button"
@@ -1899,13 +2330,13 @@ export default function App() {
                     aria-pressed={previewTab === "evidence"}
                     onClick={() => setPreviewTab("evidence")}
                   >
-                    数据来源
+                    {preview.report.operations?.length ? "修改记录" : "来源"}
                   </button>
                   <button
                     aria-pressed={previewTab === "content"}
                     onClick={() => setPreviewTab("content")}
                   >
-                    文档全文
+                    正文
                   </button>
                 </div>
               )}
@@ -1923,54 +2354,76 @@ export default function App() {
                   <>
                     {preview.report && previewTab === "evidence" && (
                       <div className="evidence-report">
-                        <h3>已填字段与来源</h3>
-                        {(
-                          preview.report.patches ||
-                          preview.report.fields ||
-                          []
-                        ).map((patch, i) => (
-                          <div className="evidence-row" key={i}>
-                            <code>{addressLabel(patch.address)}</code>
-                            <p>{String(patch.value)}</p>
-                            {patch.explanation && (
-                              <small>{patch.explanation}</small>
-                            )}
-                            {patch.sources.map((source, si) =>
-                              source.document_id === "task_input" ? (
-                                <div className="citation" key={si}>
-                                  <MessageSquare size="var(--icon-sm)" />
-                                  <span>
-                                    本次指令<q>{source.quote}</q>
-                                  </span>
-                                </div>
-                              ) : (
-                                <button
-                                  key={si}
-                                  className="citation"
-                                  onClick={() =>
-                                    openPreview(
-                                      {
-                                        kind: "document",
-                                        id: source.document_id,
-                                        address: source.address,
-                                      },
-                                      target,
-                                    )
-                                  }
-                                >
-                                  <FileText size="var(--icon-sm)" />
-                                  <span>
-                                    {docs.find(
-                                      (d) => d.id === source.document_id,
-                                    )?.name || "未知资料"}
-                                    <q>{source.quote}</q>
-                                  </span>
-                                  <ChevronRight size="var(--icon-sm)" />
-                                </button>
-                              ),
-                            )}
+                        {preview.report.operations?.length ? (
+                          <div className="operation-list">
+                            {preview.report.operations.map((op, idx) => (
+                              <div className="operation-item" key={idx}>
+                                <Check size="var(--icon-sm)" />
+                                <span>{op}</span>
+                              </div>
+                            ))}
                           </div>
-                        ))}
+                        ) : (
+                          (
+                            preview.report.patches ||
+                            preview.report.fields ||
+                            []
+                          ).map((patch, i) => (
+                            <div className="evidence-row" key={i}>
+                              <div className="evidence-head">
+                                <code>
+                                  {patch.record_group
+                                    ? `${patch.record_group} · ${addressLabel(patch.address)}`
+                                    : addressLabel(patch.address)}
+                                </code>
+                                {patch.data_type && (
+                                  <span className="type-pill">
+                                    {dataTypeNames[patch.data_type] ||
+                                      patch.data_type}
+                                  </span>
+                                )}
+                              </div>
+                              <p>{String(patch.value)}</p>
+                              {patch.explanation && (
+                                <small>{patch.explanation}</small>
+                              )}
+                              {patch.sources.map((source, si) =>
+                                source.document_id === "task_input" ? (
+                                  <div className="citation" key={si}>
+                                    <MessageSquare size="var(--icon-sm)" />
+                                    <span>
+                                      本次指令<q>{source.quote}</q>
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <button
+                                    key={si}
+                                    className="citation"
+                                    onClick={() =>
+                                      openPreview(
+                                        {
+                                          kind: "document",
+                                          id: source.document_id,
+                                          address: source.address,
+                                        },
+                                        target,
+                                      )
+                                    }
+                                  >
+                                    <FileText size="var(--icon-sm)" />
+                                    <span>
+                                      {docs.find(
+                                        (d) => d.id === source.document_id,
+                                      )?.name || "资料"}
+                                      <q>{source.quote}</q>
+                                    </span>
+                                    <ChevronRight size="var(--icon-sm)" />
+                                  </button>
+                                ),
+                              )}
+                            </div>
+                          ))
+                        )}
                         {!!preview.report.missing?.length && (
                           <div className="missing-fields">
                             <div className="desk-heading">
@@ -1983,7 +2436,7 @@ export default function App() {
                                   })
                                 }
                               >
-                                去补全
+                                补全
                               </button>
                             </div>
                             {preview.report.missing.map((m) => (
@@ -2011,7 +2464,7 @@ export default function App() {
                           highlighted={target.address}
                         />
                       ) : (
-                        <p className="panel-empty">文档内容为空</p>
+                        <p className="panel-empty">无内容</p>
                       ))}
                   </>
                 )}
@@ -2065,8 +2518,7 @@ export default function App() {
                       setInspector(false);
                       setPage("agent");
                       setTarget(null);
-                      if (!draft)
-                        setDraft("用我的资料填写这张表，有缺漏的地方请标出来");
+                      if (!draft) setDraft("用我的资料填写这张表");
                       composerRef.current?.focus();
                     }}
                   >
@@ -2078,7 +2530,7 @@ export default function App() {
                     href={`${base}/artifacts/${target.id}/download`}
                   >
                     <Download size="var(--icon-md)" />
-                    下载文件
+                    下载
                   </a>
                 ) : (
                   <a
@@ -2109,6 +2561,7 @@ function ArtifactRow({
 }) {
   const fields = artifact.report.patches ?? artifact.report.fields ?? [];
   const count = fields.length;
+  const operationsCount = artifact.report.operations?.length || 0;
   const sourceCount = new Set(
     fields.flatMap((field) =>
       field.sources.map((source) => source.document_id),
@@ -2116,20 +2569,24 @@ function ArtifactRow({
   ).size;
   const missing = artifact.report.missing?.length || 0;
   const notices = artifact.report.notices?.length || 0;
+
+  let summary = "查看";
+  if (operationsCount > 0) {
+    summary = `${operationsCount} 处修改`;
+  } else if (artifact.report.fields?.length) {
+    summary = `${count} 项字段`;
+  } else if (count > 0) {
+    summary = `${count} 项${sourceCount ? ` · ${sourceCount} 份来源` : ""}`;
+  }
+  if (missing) summary += ` · ${missing} 项待补`;
+
   return (
     <div className="artifact">
       <button className="artifact-main" onClick={onPreview}>
-        <span className="artifact-icon">
-          <DocIcon name={artifact.name} size="var(--icon-lg)" />
-        </span>
+        <DocBadge name={artifact.name} size="md" />
         <span>
           <strong>{artifact.name}</strong>
-          <small>
-            {count
-              ? `已填 ${count} 项${sourceCount ? ` · 引用 ${sourceCount} 份资料` : ""}`
-              : "点击预览"}
-            {missing ? ` · ${missing} 项待补` : ""}
-          </small>
+          <small>{summary}</small>
         </span>
       </button>
       {(missing > 0 || notices > 0) && (
@@ -2195,7 +2652,7 @@ function TaskActivity({
       }}
     >
       <summary>
-        {running(task) ? "正在检索并处理…" : "执行步骤"}
+        {running(task) ? "处理中…" : "执行记录"}
         {rows.length > 0 && (
           <span>{rows.filter((e) => e.kind === "tool_end").length} 步</span>
         )}
@@ -2229,7 +2686,8 @@ function TaskActivity({
               )}
               <span>
                 {e.kind === "delegation"
-                  ? `执行：${agentNames[e.payload.subagent_type || ""] || e.payload.subagent_type}`
+                  ? agentNames[e.payload.subagent_type || ""] ||
+                    e.payload.subagent_type
                   : e.kind === "tool_error"
                     ? e.payload.error
                     : [
@@ -2246,7 +2704,7 @@ function TaskActivity({
           ))}
         {loaded &&
           !rows.some((e) => ["tool_start", "delegation"].includes(e.kind)) && (
-            <p>本次未调用文档工具</p>
+            <p>未调用工具</p>
           )}
         {error && <p className="inline-error">{error}</p>}
       </div>
@@ -2274,7 +2732,7 @@ function SettingsPage({
   onSaved: (p: Provider) => void;
 }) {
   const section = initialSection;
-  const [model, setModel] = useState(provider?.model || "deepseek-flash");
+  const [model, setModel] = useState(provider?.model || "deepseek-chat");
   const [url, setUrl] = useState(
     provider?.base_url || "https://api.deepseek.com",
   );
@@ -2284,7 +2742,6 @@ function SettingsPage({
   const [models, setModels] = useState<string[]>([]);
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelError, setModelError] = useState("");
-  const [modelNotice, setModelNotice] = useState("");
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const modelQuery = model.trim().toLocaleLowerCase();
   const matchingModels = [...models].sort((left, right) => {
@@ -2301,7 +2758,6 @@ function SettingsPage({
   async function fetchModels() {
     setLoadingModels(true);
     setModelError("");
-    setModelNotice("");
     try {
       const result = await api<ModelList>(
         "/api/settings/models",
@@ -2309,13 +2765,12 @@ function SettingsPage({
       );
       setModels(result.models);
       if (result.models.length) {
-        setModelNotice(`已获取 ${result.models.length} 个模型，可点击选择`);
         setModelPickerOpen(true);
       } else {
-        setModelError("接口没有返回可用模型");
+        setModelError("未返回可用模型");
       }
     } catch (e) {
-      setModelError(e instanceof Error ? e.message : "获取模型列表失败");
+      setModelError(e instanceof Error ? e.message : "获取失败");
     } finally {
       setLoadingModels(false);
     }
@@ -2354,7 +2809,7 @@ function SettingsPage({
           aria-pressed={section === "appearance"}
           onClick={() => onSectionChange("appearance")}
         >
-          外观与背景
+          外观
         </button>
         <button
           type="button"
@@ -2362,18 +2817,18 @@ function SettingsPage({
           aria-pressed={section === "model"}
           onClick={() => onSectionChange("model")}
         >
-          模型接口
+          模型
         </button>
       </div>
       {section === "appearance" ? (
         <>
           <div className="settings-fields">
             <div className="appearance-setting">
-              <span>外观</span>
+              <span>主题</span>
               <div
                 className="appearance-segments"
                 role="group"
-                aria-label="外观"
+                aria-label="主题"
               >
                 {[
                   { value: "system", label: "跟随系统" },
@@ -2391,8 +2846,14 @@ function SettingsPage({
                 ))}
               </div>
             </div>
-            <fieldset className="environment-picker">
-              <legend>界面背景</legend>
+            <div
+              className="environment-picker"
+              role="group"
+              aria-labelledby="environment-label"
+            >
+              <span id="environment-label" className="environment-label">
+                背景
+              </span>
               <div className="environment-options">
                 {[
                   {
@@ -2422,14 +2883,14 @@ function SettingsPage({
                   </button>
                 ))}
               </div>
-            </fieldset>
+            </div>
           </div>
         </>
       ) : (
         <>
           <div className="settings-fields">
             <label>
-              接口地址 (Base URL)
+              接口地址
               <input
                 required
                 disabled={saving || loadingModels}
@@ -2438,7 +2899,6 @@ function SettingsPage({
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="https://api.deepseek.com"
               />
-              <p className="form-note">填写服务商 API 根地址，例如 https://api.deepseek.com。</p>
             </label>
             <label>
               API Key
@@ -2449,45 +2909,48 @@ function SettingsPage({
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
                 placeholder={
-                  provider?.configured
-                    ? "已配置（留空则保持不变）"
-                    : "粘贴 API Key (sk-...)"
+                  provider?.configured ? "已保存，留空不变" : "sk-..."
                 }
               />
-              <p className="form-note">
-                支持 OpenAI 兼容接口（如 DeepSeek）。API Key 仅保存在本地。
-              </p>
             </label>
             <label>
-              模型标识 (Model ID)
+              模型
               <div className="model-picker">
                 <div className="model-combobox">
                   <input
                     required
                     disabled={saving || loadingModels}
                     value={model}
-                    aria-haspopup="listbox"
-                    aria-expanded={modelPickerOpen}
-                    onFocus={() => setModelPickerOpen(true)}
-                    onBlur={() => window.setTimeout(() => setModelPickerOpen(false), 120)}
+                    aria-haspopup={models.length ? "listbox" : undefined}
+                    aria-expanded={models.length ? modelPickerOpen : undefined}
+                    onFocus={() => models.length && setModelPickerOpen(true)}
+                    onBlur={() =>
+                      window.setTimeout(() => setModelPickerOpen(false), 120)
+                    }
                     onChange={(e) => {
                       setModel(e.target.value);
                     }}
-                    placeholder="deepseek-flash"
+                    placeholder="deepseek-chat"
                   />
-                  <button
-                    type="button"
-                    className="model-toggle"
-                    aria-label="展开模型列表"
-                    aria-expanded={modelPickerOpen}
-                    disabled={saving || loadingModels || !models.length}
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => setModelPickerOpen((open) => !open)}
-                  >
-                    <ChevronDown size="var(--icon-sm)" />
-                  </button>
+                  {models.length > 0 && (
+                    <button
+                      type="button"
+                      className="model-toggle"
+                      aria-label="展开模型列表"
+                      aria-expanded={modelPickerOpen}
+                      disabled={saving || loadingModels}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => setModelPickerOpen((open) => !open)}
+                    >
+                      <ChevronDown size="var(--icon-sm)" />
+                    </button>
+                  )}
                   {modelPickerOpen && models.length > 0 && (
-                    <div className="model-suggestions" role="listbox" aria-label="可用模型">
+                    <div
+                      className="model-suggestions"
+                      role="listbox"
+                      aria-label="可用模型"
+                    >
                       {matchingModels.map((item) => (
                         <button
                           type="button"
@@ -2512,13 +2975,18 @@ function SettingsPage({
                   disabled={saving || loadingModels || !url.trim()}
                   onClick={fetchModels}
                 >
-                  {loadingModels && <LoaderCircle className="spin" size="var(--icon-sm)" />}
-                  {loadingModels ? "获取中" : "获取模型列表"}
+                  {loadingModels && (
+                    <LoaderCircle className="spin" size="var(--icon-sm)" />
+                  )}
+                  {loadingModels ? "获取中" : "获取列表"}
                 </button>
               </div>
-              {modelNotice && <p className="form-note model-fetch-status">{modelNotice}</p>}
             </label>
-            {modelError && <p className="inline-error" role="alert">{modelError}</p>}
+            {modelError && (
+              <p className="inline-error" role="alert">
+                {modelError}
+              </p>
+            )}
             {error && (
               <p className="inline-error" role="alert">
                 {error}
@@ -2527,23 +2995,14 @@ function SettingsPage({
           </div>
           <div className="dialog-actions">
             <button
-              type="button"
-              className="secondary"
+              type="submit"
+              className="primary"
               disabled={saving || loadingModels}
-              onClick={() => {
-                setModel(provider?.model || "deepseek-flash");
-                setUrl(provider?.base_url || "https://api.deepseek.com");
-                setKey("");
-                setError("");
-              }}
             >
-              重置
-            </button>
-            <button type="submit" className="primary" disabled={saving || loadingModels}>
               {saving && (
-                <LoaderCircle className="spin" size="var(--icon-md)" />
+                <LoaderCircle size="var(--icon-md)" className="spin" />
               )}
-              保存配置
+              保存
             </button>
           </div>
         </>

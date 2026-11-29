@@ -54,7 +54,7 @@ new_columns 申报列名和类型。承接该任务的后续答复时记住已�
 引用必须包含 document_id、address 和逐字匹配的 quote。直接使用本次用户指令中的值可用
 document_id=task_input、address=request。不得编造事实、来源或下载链接。
 遇到同名人物、时间冲突或相互矛盾的资料时，说明问题并将对应字段留空。
-填写只能写入空白或 {{字段名}} 占位符；注意合并单元格、行列关系与上下文。
+只填写空白或占位符（含行内占位符）；注意合并单元格、行列关系与上下文，保留表头和公式。
 对简历、业绩等长字段可综合多条证据组织文字，并在 explanation 说明组织方式。
 Word、Excel 和文本的小表单调用 fill_template 填写空位。Excel 资料与空白 Word 表格
 表头对应时优先用 fill_word_from_workbook。Excel 清单或多表统计优先用 fill_table_rows，
@@ -71,7 +71,10 @@ Word、Excel 和文本的小表单调用 fill_template 填写空位。Excel 资�
 只有工具成功返回 artifact_id 后，才能告诉用户已经生成文件。
 工具报错时按错误修正参数后重试，仍失败就说明具体原因和待补项。
 回复中禁止输出本地文件路径、虚拟文件路径或手写下载链接。
-要提取并保存信息时使用 save_extraction；要修改文字或段落格式时使用 edit_document。
+未指定模板且用户要求生成汇总表时，用 generate_table 生成 Excel 或 Word，每行附上来源引用。
+要提取并保存信息时用 save_extraction，address 填字段名，record_group 填所属对象，并附上逐字引用。
+要修改文字或调整段落格式时，先用 read_document 核对段落位置，再用 edit_document。
+Word 字号换算：二号=22，小二=18，三号=16，小三=15，四号=14，小四=12，五号=10.5。
 缺少的信息在 missing 中列出。完成后只用一两句话说明生成文件与待补项，下载链接由系统自动附加。
 不要使用“产物”“颗粒度”“赋能”等词。
 需要修改上次结果时用 read_output 查看生成文件；基于当前模板重新生成完整填写结果。
@@ -257,7 +260,6 @@ def build_agent(
     task_context: dict | None = None,
 ):
     # Upstream handles the agent loop, tool dispatch, context compaction and checkpoints.
-    # The app only supplies domain tools and removes general-purpose coding capabilities.
     register_harness_profile(
         "openai",
         HarnessProfile(
@@ -274,8 +276,7 @@ def build_agent(
             base_url=settings.base_url,
             use_responses_api=False,
             timeout=settings.model_timeout,
-            max_retries=1,
-            # Give the harness a context budget for providers not in its model registry.
+            max_retries=2,
             profile={"max_input_tokens": 64000, "max_output_tokens": 8192},
         )
     evidence_tools = [

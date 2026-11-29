@@ -1,33 +1,48 @@
 export type Workspace = { id: string; name: string };
-export type Doc = { id: string; name: string; role: "source" | "template" };
+export type Doc = {
+  id: string;
+  name: string;
+  role: "source" | "template";
+  doc_type?: string;
+  data_types?: string[];
+  summary?: string;
+};
 export type Citation = { document_id: string; address: string; quote: string };
 export type Patch = {
   address: string;
   value: string | number | boolean;
   sources: Citation[];
   explanation?: string;
+  placeholder?: string;
+  record_group?: string;
+  data_type?: string;
 };
 export type Artifact = {
   id: string;
   name: string;
   download_url: string;
   report: {
+    kind?: string;
+    title?: string;
     template_id?: string;
     patches?: Patch[];
     fields?: Patch[];
     missing?: string[];
     notices?: string[];
+    operations?: string[];
+    replacements?: number;
   };
 };
 export type Task = {
   id: string;
   request: string;
   status: string;
-  result: { message: string } | null;
+  result: { message: string; duration_ms?: number } | null;
   error: string | null;
   artifacts: Artifact[];
   created_at: string;
   conversation_title?: string;
+  duration_ms?: number | null;
 };
 export type Conversation = {
   id: string;
@@ -40,6 +55,37 @@ export type Memory = {
   label: string;
   value: string;
   document_id: string;
+};
+export type ExtractionRecord = {
+  id: string;
+  record_group: string;
+  field_name: string;
+  field_value: string;
+  data_type: string;
+  document_id: string;
+  document_name: string;
+  address: string;
+  quote: string;
+  created_at: string;
+};
+export type ClassificationJob = {
+  id: string;
+  status: string;
+  error?: string | null;
+  items: {
+    document_id: string;
+    name: string;
+    role: string;
+    doc_type: string;
+    data_types: string[];
+    summary: string;
+  }[];
+};
+export type SeedResult = {
+  added_sources: number;
+  added_templates: number;
+  added_memories: number;
+  default_template_id: string | null;
 };
 export type Provider = { model: string; base_url: string; configured: boolean };
 export type ModelList = { models: string[] };

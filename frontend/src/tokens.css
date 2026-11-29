@@ -179,7 +179,7 @@
   --layout-composer: 768px;
   --layout-thread: 832px;
   --layout-hero: 576px;
-  --layout-personal-desk: 640px;
+  --layout-personal-desk: 768px;
   --layout-hero-copy: 352px;
   --layout-hero-mobile: 400px;
   --layout-hero-copy-mobile: 280px;
@@ -196,7 +196,7 @@
   --layout-memory-min: 256px;
   --layout-small-field: 160px;
   --layout-search: 192px;
-  --layout-template-select: 144px;
+  --layout-template-select: 196px;
   --layout-table-purpose: 104px;
   --layout-table-format: 72px;
   --layout-address-column: 152px;
@@ -337,7 +337,7 @@
   --filter-sheet-scrim: blur(2px);
   --material-document: rgba(255, 255, 253, 0.52);
   --layout-worksheet-min: 440px;
-  --layout-sheet-cell-min: 120px;
+  --layout-sheet-cell-min: 140px;
   --motion-sheet-enter: folio-sheet-in 180ms cubic-bezier(0.2, 0.7, 0.2, 1);
   --transform-sheet-enter: translateY(4px);
 }
@@ -515,4 +515,65 @@
 
 :root {
   --optical-surface-outset: 30px;
+  --layout-table-category: 140px;
+  --layout-extraction-type: 88px;
+  --layout-extraction-source: 176px;
+  --mask-thread-scroll: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 44px,
+    #000 calc(100% - 20px),
+    transparent 100%
+  );
+  --badge-sm: 28px;
+  --badge-md: 38px;
+  --radius-badge-sm: 8px;
+  --radius-badge-md: 11px;
+  --layout-mobile-desk-bottom: 232px;
+  --motion-sidebar:
+    width 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    margin 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 180ms ease,
+    transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --material-sidebar-inset: rgba(34, 44, 58, 0.055);
+  --material-platter: rgba(255, 255, 255, 0.44);
+  --material-platter-hover: rgba(255, 255, 255, 0.62);
+  --material-platter-selected: rgba(52, 120, 246, 0.13);
+  --material-subplatter: rgba(34, 44, 58, 0.045);
+  --elevation-platter:
+    0 2px 10px rgba(20, 30, 44, 0.04),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.55);
+  --material-accent-solid: #2f6fed;
+  --material-accent-hover: #245fd6;
+  --color-on-accent: #ffffff;
+  --tint-doc-word-bg: rgba(47, 111, 237, 0.13);
+  --tint-doc-word-fg: #245fd6;
+  --tint-doc-sheet-bg: rgba(34, 154, 96, 0.13);
+  --tint-doc-sheet-fg: #1b7f4e;
+  --tint-doc-note-bg: rgba(214, 130, 39, 0.14);
+  --tint-doc-note-fg: #b26212;
+  --tint-doc-text-bg: rgba(114, 92, 226, 0.13);
+  --tint-doc-text-fg: #5c46ce;
+}
+
+:root[data-theme="dark"] {
+  --material-sidebar-inset: rgba(10, 15, 24, 0.26);
+  --material-platter: rgba(255, 255, 255, 0.072);
+  --material-platter-hover: rgba(255, 255, 255, 0.115);
+  --material-platter-selected: rgba(88, 154, 255, 0.18);
+  --material-subplatter: rgba(255, 255, 255, 0.048);
+  --elevation-platter:
+    0 4px 16px rgba(0, 0, 0, 0.14),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.09);
+  --material-accent-solid: #4c8bf5;
+  --material-accent-hover: #639bff;
+  --color-on-accent: #ffffff;
+  --tint-doc-word-bg: rgba(86, 152, 255, 0.18);
+  --tint-doc-word-fg: #8ec0ff;
+  --tint-doc-sheet-bg: rgba(64, 198, 130, 0.18);
+  --tint-doc-sheet-fg: #7de2ae;
+  --tint-doc-note-bg: rgba(244, 165, 68, 0.18);
+  --tint-doc-note-fg: #f7c278;
+  --tint-doc-text-bg: rgba(152, 134, 255, 0.18);
+  --tint-doc-text-fg: #c2b6ff;
 }

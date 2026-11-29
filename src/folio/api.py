@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import sqlite3
+import tempfile
 import urllib.error
 import urllib.request
 from asyncio import sleep
@@ -16,14 +17,16 @@ from urllib.parse import urlparse
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.sqlite import SqliteSaver
-from langgraph.errors import GraphRecursionError
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 
 from folio.agent import build_agent, draft_conversation_title, prefer_source_mapping
+from folio.campus_seed import seed_campus_workspace
 from folio.config import Settings
-from folio.documents import SUPPORTED
+from folio.documents import SUPPORTED, classify_document, generate_summary_table, parse
 from folio.logging_config import business_logging
 from folio.reconciliation import split_notes
 from folio.store import ConversationBusy, Store
@@ -57,6 +60,27 @@ class ProviderInput(BaseModel):
 class ModelListInput(BaseModel):
     base_url: str = Field(min_length=1, max_length=1000)
     api_key: str = Field(default="", max_length=2000)
+
+
+class ClassifyInput(BaseModel):
+    document_ids: list[str] | None = None
+
+
+def _friendly_task_error(exc: Exception) -> str:
+    """Map common provider/runtime failures to actionable Chinese hints without leaking secrets."""
+    code = getattr(exc, "status_code", None)
+    name = type(exc).__name__.lower()
+    if code in {401, 403} or "authentication" in name or "permissiondenied" in name:
+        return "模型服务认证失败，请在设置中检查 API Key 是否有效"
+    if code == 404 or "notfound" in name:
+        return "模型名称或接口路径不存在，请在设置中重新获取并选择可用模型"
+    if code == 429 or "ratelimit" in name:
+        return "模型服务请求过于频繁或额度不足，请稍后再试"
+    if "timeout" in name or isinstance(exc, TimeoutError):
+        return "模型服务响应超时，请检查网络或简化单次指令后重试"
+    if "recursion" in name:
+        return "任务执行步骤超出上限，请缩小单次处理范围后重试"
+    return "模型请求失败，请检查接口配置或查看终端日志"
 
 
 def create_app(settings: Settings | None = None, model=None):
@@ -186,11 +210,13 @@ def create_app(settings: Settings | None = None, model=None):
                                     if call["name"] == "task":
                                         store.event(task_id, "delegation", call["args"])
                 state = agent.get_state(config).values
+                elapsed_ms = int((perf_counter() - started_at) * 1000)
                 result = {
                     "message": state["messages"][-1].content,
                     "artifacts": store.artifacts(workspace, task_id),
+                    "duration_ms": elapsed_ms,
                 }
-            store.finish_task(task_id, "completed", result=result)
+            store.finish_task(task_id, "completed", result=result, duration_ms=elapsed_ms)
         except Exception as exc:
             finished_at = perf_counter()
             logger.exception(
@@ -200,13 +226,12 @@ def create_app(settings: Settings | None = None, model=None):
                 (finished_at - started_at) * 1000,
                 (finished_at - queued_at) * 1000,
             )
-            # Never return provider exception strings: they may contain request metadata.
-            error = (
-                "任务达到处理步数上限，请缩小范围或明确要填写的文件"
-                if isinstance(exc, GraphRecursionError)
-                else "任务处理失败，请查看终端日志"
+            store.finish_task(
+                task_id,
+                "failed",
+                error=_friendly_task_error(exc),
+                duration_ms=int((finished_at - started_at) * 1000),
             )
-            store.finish_task(task_id, "failed", error=error)
         else:
             finished_at = perf_counter()
             logger.info(
@@ -217,6 +242,92 @@ def create_app(settings: Settings | None = None, model=None):
                 (finished_at - queued_at) * 1000,
             )
 
+    def run_classification(workspace: str, job_id: str, doc_ids: list[str] | None):
+        store.set_classification(job_id, "running")
+        try:
+            mem_docs = {m["document_id"] for m in store.memories(workspace)}
+            candidates = [
+                d for d in store.documents(workspace) if d["id"] not in mem_docs
+            ]
+            if doc_ids:
+                wanted = set(doc_ids)
+                candidates = [d for d in candidates if d["id"] in wanted]
+
+            llm = None
+            if settings.api_key and model is None:
+                llm = ChatOpenAI(
+                    model=settings.model,
+                    api_key=settings.api_key,
+                    base_url=settings.base_url,
+                    use_responses_api=False,
+                    timeout=min(settings.model_timeout, 25),
+                    max_retries=0,
+                )
+
+            results = []
+            for summary in candidates:
+                doc = store.document(workspace, summary["id"])
+                base_meta = classify_document(doc["name"], doc["role"], doc["blocks"])
+                doc_type = base_meta["doc_type"]
+                data_types = base_meta["data_types"]
+                doc_summary = base_meta["summary"]
+
+                if llm is not None:
+                    sample_text = "\n".join(
+                        b["text"] for b in doc["blocks"] if b["text"].strip()
+                    )[:1600]
+                    prompt = (
+                        "请对以下文档进行智能分类与数据类型识别，仅返回 JSON 对象，"
+                        '格式为 {"doc_type":"简短中文类别(4-8字)","data_types":["类型1","类型2"],'
+                        '"summary":"一句话结构与主题摘要(30字以内)"}。\n'
+                        f"文件名：{doc['name']}\n角色：{doc['role']}\n内容摘录：\n{sample_text}"
+                    )
+                    try:
+                        resp = llm.invoke(prompt)
+                        raw = str(resp.content).strip()
+                        start = raw.find("{")
+                        end = raw.rfind("}")
+                        if start != -1 and end > start:
+                            parsed_json = json.loads(raw[start : end + 1])
+                            if isinstance(parsed_json.get("doc_type"), str) and parsed_json[
+                                "doc_type"
+                            ].strip():
+                                doc_type = parsed_json["doc_type"].strip()[:20]
+                            if isinstance(parsed_json.get("data_types"), list):
+                                merged_types = [
+                                    str(x).strip()[:16]
+                                    for x in parsed_json["data_types"]
+                                    if str(x).strip()
+                                ]
+                                if merged_types:
+                                    data_types = list(
+                                        dict.fromkeys(merged_types + data_types)
+                                    )[:6]
+                            if isinstance(parsed_json.get("summary"), str) and parsed_json[
+                                "summary"
+                            ].strip():
+                                doc_summary = parsed_json["summary"].strip()[:80]
+                    except Exception:
+                        logger.debug("LLM classification fallback for %s", doc["id"])
+
+                store.update_document_classification(
+                    workspace, doc["id"], doc_type, data_types, doc_summary
+                )
+                results.append(
+                    {
+                        "document_id": doc["id"],
+                        "name": doc["name"],
+                        "role": doc["role"],
+                        "doc_type": doc_type,
+                        "data_types": data_types,
+                        "summary": doc_summary,
+                    }
+                )
+            store.set_classification(job_id, "completed", items=results)
+        except Exception:
+            logger.exception("Classification job %s failed", job_id)
+            store.set_classification(job_id, "failed", error="文档分类识别失败，请稍后重试")
+
     @asynccontextmanager
     async def lifespan(app):
         with business_logging(settings):
@@ -225,6 +336,11 @@ def create_app(settings: Settings | None = None, model=None):
                     "UPDATE tasks SET status='interrupted',error=? "
                     "WHERE status IN ('queued','running')",
                     ("服务已重启，当前任务中断，请重新发送",),
+                )
+                conn.execute(
+                    "UPDATE classifications SET status='failed',error=? "
+                    "WHERE status IN ('queued','running')",
+                    ("服务已重启，分类任务中断",),
                 )
             app.state.slots = BoundedSemaphore(8)
             with (
@@ -235,7 +351,7 @@ def create_app(settings: Settings | None = None, model=None):
                 app.state.title_executor = titles
                 yield
 
-    app = FastAPI(title="Folio Document Agent", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Folio Document Agent", version="0.3.0", lifespan=lifespan)
     app.state.store = store
 
     @app.exception_handler(KeyError)
@@ -272,6 +388,11 @@ def create_app(settings: Settings | None = None, model=None):
     @app.get("/api/workspaces")
     def workspaces():
         return store.workspaces()
+
+    @app.post("/api/workspaces/{workspace}/seed", status_code=201)
+    def seed_workspace(workspace: str):
+        store.workspace(workspace)
+        return seed_campus_workspace(store, workspace)
 
     @app.get("/api/settings")
     def get_settings():
@@ -386,6 +507,11 @@ def create_app(settings: Settings | None = None, model=None):
         job = schedule_title(workspace, conversation_id)
         return job.result() if job else make_title(workspace, conversation_id)
 
+    @app.delete("/api/workspaces/{workspace}/conversations/{conversation_id}")
+    def delete_conversation(workspace: str, conversation_id: str):
+        store.delete_conversation(workspace, conversation_id)
+        return {"deleted": conversation_id}
+
     @app.get("/api/workspaces/{workspace}/memories")
     def memories(workspace: str):
         return store.memories(workspace)
@@ -395,6 +521,11 @@ def create_app(settings: Settings | None = None, model=None):
         if not body.label.strip() or not body.value.strip():
             raise ValueError("请填写标题和具体内容")
         return store.remember(workspace, body.label.strip(), body.value.strip())
+
+    @app.delete("/api/workspaces/{workspace}/memories/{memory_id}")
+    def delete_memory(workspace: str, memory_id: str):
+        store.delete_memory(workspace, memory_id)
+        return {"deleted": memory_id}
 
     @app.get("/api/workspaces/{workspace}/documents")
     def list_documents(workspace: str):
@@ -466,7 +597,90 @@ def create_app(settings: Settings | None = None, model=None):
     @app.delete("/api/workspaces/{workspace}/documents/{document_id}")
     def delete_document(workspace: str, document_id: str):
         store.archive_document(workspace, document_id)
-        return {"id": document_id}
+        return {"id": document_id, "deleted": document_id}
+
+    @app.post("/api/workspaces/{workspace}/classify", status_code=202)
+    def submit_classification(workspace: str, body: ClassifyInput | None = None):
+        """Async intelligent document classification and data-type recognition API."""
+        store.workspace(workspace)
+        if not app.state.slots.acquire(blocking=False):
+            raise HTTPException(429, "当前任务较多，请稍后再试")
+        try:
+            job = store.create_classification(workspace)
+            doc_ids = body.document_ids if body else None
+            future = app.state.executor.submit(run_classification, workspace, job["id"], doc_ids)
+            future.add_done_callback(lambda _: app.state.slots.release())
+        except BaseException:
+            app.state.slots.release()
+            raise
+        return job
+
+    @app.get("/api/workspaces/{workspace}/classify/{job_id}")
+    def get_classification(workspace: str, job_id: str):
+        return store.classification(workspace, job_id)
+
+    @app.get("/api/workspaces/{workspace}/extractions")
+    def list_extractions(workspace: str):
+        return store.extractions(workspace)
+
+    @app.delete("/api/workspaces/{workspace}/extractions/{extraction_id}")
+    def delete_extraction(workspace: str, extraction_id: str):
+        store.delete_extraction(workspace, extraction_id)
+        return {"deleted": extraction_id}
+
+    @app.get("/api/workspaces/{workspace}/extractions/export")
+    def export_extractions(workspace: str):
+        records = store.extractions(workspace)
+        if not records:
+            raise HTTPException(404, "当前空间暂无已入库的提取数据")
+        type_labels = {
+            "text": "文本",
+            "number": "数值",
+            "date": "日期时间",
+            "contact": "联系方式",
+            "identifier": "编号标识",
+            "boolean": "布尔值",
+        }
+        columns = [
+            "分组",
+            "字段",
+            "内容",
+            "类型",
+            "来源文件",
+            "位置",
+            "原文",
+        ]
+        rows = [
+            [
+                r["record_group"] or "—",
+                r["field_name"],
+                r["field_value"],
+                type_labels.get(r["data_type"], r["data_type"]),
+                r["document_name"],
+                r["address"],
+                r["quote"],
+            ]
+            for r in records
+        ]
+        fd, tmp_name = tempfile.mkstemp(suffix=".xlsx", prefix="folio-extractions-")
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        try:
+            generate_summary_table(
+                tmp_path,
+                "提取记录汇总",
+                columns,
+                rows,
+                sheet_name="提取记录",
+            )
+        except BaseException:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        return FileResponse(
+            tmp_path,
+            filename="提取记录.xlsx",
+            background=BackgroundTask(lambda: tmp_path.unlink(missing_ok=True)),
+        )
 
     @app.post("/api/workspaces/{workspace}/tasks", status_code=202)
     def submit_task(workspace: str, body: TaskInput):
@@ -589,16 +803,28 @@ def create_app(settings: Settings | None = None, model=None):
 
     @app.get("/api/workspaces/{workspace}/artifacts/{artifact_id}")
     def read_artifact(workspace: str, artifact_id: str, offset: int = 0, limit: int = 60):
-        # The HTTP read does not belong to an agent task, so no tool events are emitted.
         artifact = store.artifact(workspace, artifact_id)
-        from folio.documents import parse
-
         if offset < 0 or not 1 <= limit <= 100:
             raise ValueError("分页参数无效")
-        blocks = parse(Path(artifact["path"])) if Path(artifact["path"]).suffix != ".json" else []
+        path = Path(artifact["path"])
+        report = json.loads(artifact["report"])
+        if path.suffix == ".json":
+            blocks = [
+                {
+                    "address": (
+                        f"{f['record_group']} · {f['address']}"
+                        if f.get("record_group")
+                        else f["address"]
+                    ),
+                    "text": str(f["value"]),
+                }
+                for f in report.get("fields", [])
+            ]
+        else:
+            blocks = parse(path)
         return {
             "name": artifact["name"],
-            "report": normalize_report(json.loads(artifact["report"])),
+            "report": normalize_report(report),
             "total": len(blocks),
             "blocks": blocks[offset : offset + limit],
         }
