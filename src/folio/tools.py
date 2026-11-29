@@ -25,6 +25,7 @@ from folio.documents import (
     write_patches,
     xlsx_structure,
 )
+from folio.errors import NotFoundError
 from folio.reconciliation import (
     ReconciliationRequired,
     as_date,
@@ -1564,7 +1565,7 @@ class DocumentTools:
                     *context,
                     (perf_counter() - started_at) * 1000,
                 )
-                if not isinstance(exc, (ValueError, KeyError)):
+                if not isinstance(exc, (ValueError, NotFoundError)):
                     raise
                 result = {"error": str(exc)}
                 if isinstance(exc, ReconciliationRequired):

@@ -1,5 +1,6 @@
 import io
 import time
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -11,10 +12,10 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_openai import ChatOpenAI
 from openpyxl import Workbook, load_workbook
 
-import folio.api as api_module
 from folio.api import create_app
 from folio.config import Settings
 from folio.documents import parse
+from folio.services import provider, titles
 from folio.tools import Citation, DocumentTools, Patch, SummaryRow
 
 
@@ -25,11 +26,13 @@ class ScriptedModel(ChatOpenAI):
     offered_tools: set[str] = set()
     calls: int = 0
     inputs: list[list[str]] = []
+    system_inputs: list[list[str]] = []
     tools_per_call: list[set[str]] = []
 
     def _generate(self, messages, stop=None, run_manager=None, **kwargs):
         self.offered_tools.update(t["function"]["name"] for t in kwargs.get("tools", []))
         self.inputs.append([str(m.content) for m in messages if m.type == "human"])
+        self.system_inputs.append([str(m.content) for m in messages if m.type == "system"])
         self.tools_per_call.append({t["function"]["name"] for t in kwargs.get("tools", [])})
         response = self.responses[self.calls]
         self.calls += 1
@@ -79,6 +82,12 @@ def test_persistent_conversation_and_confirmed_memory(tmp_path):
         assert "我刚才说的专业是什么？" in model.inputs[-1]
         memory = client.get(base + "/memories").json()[0]
         assert memory["value"] == "软件工程"
+        assert any(
+            '"confirmed_memories"' in content
+            and '"value": "软件工程"' in content
+            and memory["document_id"] in content
+            for content in model.system_inputs[2]
+        )
         client.put(base + "/memories", json={"label": "专业", "value": "计算机科学"})
         assert len(client.get(base + "/memories").json()) == 1
         sources = client.get(base + "/documents").json()
@@ -188,7 +197,7 @@ def test_model_list_uses_draft_credentials_and_normalizes_ids(tmp_path, monkeypa
         captured["timeout"] = timeout
         return Response()
 
-    monkeypatch.setattr(api_module.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(provider._model_list_opener, "open", fake_urlopen)
     with TestClient(create_app(Settings(data_dir=tmp_path, api_key="saved-key"))) as client:
         response = client.post(
             "/api/settings/models",
@@ -206,9 +215,9 @@ def test_model_list_uses_draft_credentials_and_normalizes_ids(tmp_path, monkeypa
 
 def test_model_list_reports_authentication_failure_without_exposing_key(tmp_path, monkeypatch):
     def fake_urlopen(request, timeout):
-        raise api_module.urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, None)
+        raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, None)
 
-    monkeypatch.setattr(api_module.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(provider._model_list_opener, "open", fake_urlopen)
     with TestClient(create_app(Settings(data_dir=tmp_path))) as client:
         response = client.post(
             "/api/settings/models",
@@ -665,13 +674,13 @@ def test_merge_contract_uses_source_types_and_confirmed_transformations(tmp_path
 def test_task_stream_publishes_terminal_state_and_generated_title(tmp_path, monkeypatch):
     model = ScriptedModel(model="deepseek-flash", api_key="test")
     model.responses = [AIMessage(content="任务完成。")]
-    titles = []
+    title_requests = []
 
     def make_title(settings, instruction, model=None):
-        titles.append(instruction)
+        title_requests.append(instruction)
         return "新标题"
 
-    monkeypatch.setattr(api_module, "draft_conversation_title", make_title)
+    monkeypatch.setattr(titles, "draft_conversation_title", make_title)
     with TestClient(create_app(Settings(data_dir=tmp_path, api_key="test"), model=model)) as client:
         workspace = client.post("/api/workspaces", json={"name": "test"}).json()["id"]
         base = f"/api/workspaces/{workspace}"
@@ -689,7 +698,7 @@ def test_task_stream_publishes_terminal_state_and_generated_title(tmp_path, monk
         assert "event: title" in streamed.text and "新标题" in streamed.text
         assert streamed.text.rstrip().endswith("event: done\ndata: {}")
         assert client.get(f"{base}/conversations/{session}").json()["title"] == "新标题"
-        assert titles == ["第一句话需要摘要"]
+        assert title_requests == ["第一句话需要摘要"]
 
 
 def test_added_columns_require_an_explicit_matching_request(tmp_path):

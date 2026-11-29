@@ -1,0 +1,66 @@
+import json
+from asyncio import sleep
+
+from starlette.concurrency import run_in_threadpool
+
+from folio.services.artifacts import task_detail
+from folio.services.runtime import Runtime
+
+
+async def task_event_stream(
+    runtime: Runtime, workspace: str, task_id: str, after: int, resume: str
+):
+    store = runtime.store
+    task = await run_in_threadpool(store.task, workspace, task_id)
+    conversation_id = task["conversation_id"]
+    job = await run_in_threadpool(runtime.titles.schedule, workspace, conversation_id)
+    cursor = max(after, int(resume) if resume.isdecimal() and len(resume) < 19 else 0)
+
+    def message(kind, payload, sequence=None):
+        prefix = f"id: {sequence}\n" if sequence is not None else ""
+        return f"{prefix}event: {kind}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+    async def stream():
+        nonlocal cursor
+        status_sent = False
+        title = None
+        idle = 0
+        while True:
+            current = await run_in_threadpool(store.task, workspace, task_id)
+            rows = await run_in_threadpool(store.events, task_id, cursor)
+            if rows:
+                cursor = rows[-1]["seq"]
+                yield message("events", rows, cursor)
+                idle = 0
+                if len(rows) == 200:
+                    continue
+            if conversation_id:
+                session = await run_in_threadpool(store.conversation, workspace, conversation_id)
+                if title != session["title"]:
+                    title = session["title"]
+                    yield message("title", {"id": conversation_id, "title": title})
+            if current["status"] not in {"queued", "running"}:
+                if not status_sent:
+                    result = await run_in_threadpool(task_detail, store, workspace, task_id)
+                    if result["result"]:
+                        result["result"].pop("artifacts", None)
+                    yield message("task", result)
+                    status_sent = True
+                if job is None or job.done():
+                    if conversation_id:
+                        session = await run_in_threadpool(
+                            store.conversation, workspace, conversation_id
+                        )
+                        if title != session["title"]:
+                            yield message(
+                                "title", {"id": conversation_id, "title": session["title"]}
+                            )
+                    yield message("done", {})
+                    return
+            idle += 1
+            if idle >= 16:
+                yield ": heartbeat\n\n"
+                idle = 0
+            await sleep(0.75)
+
+    return stream()

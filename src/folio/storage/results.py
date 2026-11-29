@@ -1,0 +1,112 @@
+import json
+
+from folio.errors import NotFoundError
+from folio.storage.common import uid
+
+
+class ResultRecords:
+    def save_extractions(
+        self, workspace: str, task_id: str, artifact_id: str, records: list[dict]
+    ) -> list[dict]:
+        self.workspace(workspace)
+        saved = []
+        with self.connect() as conn:
+            for item in records:
+                rec_id = uid()
+                row = {
+                    "id": rec_id,
+                    "workspace": workspace,
+                    "task_id": task_id,
+                    "artifact_id": artifact_id,
+                    "record_group": item.get("record_group", ""),
+                    "field_name": item["field_name"],
+                    "field_value": str(item["field_value"]),
+                    "data_type": item.get("data_type", "text"),
+                    "document_id": item["document_id"],
+                    "document_name": item["document_name"],
+                    "address": item["address"],
+                    "quote": item["quote"],
+                }
+                conn.execute(
+                    "INSERT INTO extractions "
+                    "(id,workspace,task_id,artifact_id,record_group,field_name,field_value,"
+                    "data_type,document_id,document_name,address,quote) "
+                    "VALUES (:id,:workspace,:task_id,:artifact_id,:record_group,:field_name,"
+                    ":field_value,:data_type,:document_id,:document_name,:address,:quote)",
+                    row,
+                )
+                saved.append(row)
+        return saved
+
+    def extractions(self, workspace: str) -> list[dict]:
+        self.workspace(workspace)
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM extractions WHERE workspace=? ORDER BY rowid DESC",
+                (workspace,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_extraction(self, workspace: str, extraction_id: str):
+        self.workspace(workspace)
+        with self.connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM extractions WHERE workspace=? AND id=?",
+                (workspace, extraction_id),
+            )
+            if cur.rowcount == 0:
+                raise NotFoundError("未找到该提取记录")
+
+    def create_classification(self, workspace: str) -> dict:
+        self.workspace(workspace)
+        job_id = uid()
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO classifications (id, workspace, status) VALUES (?, ?, 'queued')",
+                (job_id, workspace),
+            )
+        return self.classification(workspace, job_id)
+
+    def set_classification(
+        self, job_id: str, status: str, items: list[dict] | None = None, error: str | None = None
+    ):
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE classifications SET status=?, items=?, error=? WHERE id=?",
+                (
+                    status,
+                    json.dumps(items or [], ensure_ascii=False),
+                    error,
+                    job_id,
+                ),
+            )
+
+    def classification(self, workspace: str, job_id: str) -> dict:
+        self.workspace(workspace)
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM classifications WHERE workspace=? AND id=?",
+                (workspace, job_id),
+            ).fetchone()
+        if row is None:
+            raise NotFoundError("未找到该分类识别任务")
+        item = dict(row)
+        item["items"] = json.loads(item["items"] or "[]")
+        return item
+
+    def artifacts(self, workspace: str, task: str):
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id,name,report FROM artifacts WHERE workspace=? AND task=? ORDER BY rowid",
+                (workspace, task),
+            ).fetchall()
+        return [{**dict(r), "report": json.loads(r["report"])} for r in rows]
+
+    def artifact(self, workspace: str, artifact: str):
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM artifacts WHERE workspace=? AND id=?", (workspace, artifact)
+            ).fetchone()
+        if row is None:
+            raise NotFoundError("未找到生成的文件")
+        return dict(row)
