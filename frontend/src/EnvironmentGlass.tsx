@@ -42,11 +42,11 @@ void main(){
     +texture2D(frosted,sceneUV(hit-vec2(0.,10.))).rgb)*.25;
   environment=mix(environment,diffuse,edgeScatter*.6);
   float luminance=dot(environment,vec3(.2126,.7152,.0722));
-  // Apple visionOS glass: preserve rich ambient chroma (vibrancy) with luminance adaptation for legibility.
+  // Apple visionOS glass: thin, airy translucent material with vibrancy and gentle luminance lift.
   vec3 chroma=environment-vec3(luminance);
-  float materialLuminance=mix(.60+.28*luminance,.13+.24*luminance,dark);
-  float vibrancy=mix(1.18,1.08,dark);
-  vec3 color=clamp(vec3(materialLuminance)+chroma*vibrancy,vec3(.04),vec3(.96));
+  float materialLuminance=mix(.48+.38*luminance,.09+.34*luminance,dark);
+  float vibrancy=mix(1.16,1.06,dark);
+  vec3 color=clamp(vec3(materialLuminance)+chroma*vibrancy,vec3(.03),vec3(.95));
   // Broad, low-contrast environment reflection on the curved frosted perimeter.
   // Its color comes from the room; there is no white rim or displaced rear plate.
   vec3 roomLight=texture2D(frosted,sceneUV(vec2(viewport.x*.12,viewport.y*.32))).rgb;
@@ -369,7 +369,7 @@ export function EnvironmentGlass({ environment }: { environment: string }) {
         padding,
       );
       const context = rough.getContext("2d")!;
-      context.filter = "blur(46px)";
+      context.filter = "blur(28px)";
       context.drawImage(extended, -padding, -padding);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, texture);
