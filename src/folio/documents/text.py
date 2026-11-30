@@ -1,0 +1,96 @@
+import re
+from collections import defaultdict
+from pathlib import Path
+
+_TEXT_SLOT = re.compile(r"\{\{[^{}\r\n]+\}\}|_{2,}|［\s*］|\[\s*\]")
+
+
+def read_text(path: Path):
+    raw = path.read_bytes()
+    encoding = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
+    try:
+        return raw.decode(encoding), encoding
+    except UnicodeDecodeError:
+        return raw.decode("gb18030"), "gb18030"
+
+
+def _line_slots(text: str):
+    marks = [(match.start(), match.end()) for match in _TEXT_SLOT.finditer(text)]
+    if not marks and (not text.strip() or text.rstrip().endswith((":", "："))):
+        start = len(text.rstrip())
+        marks.append((start, start))
+    return marks
+
+
+def text_form_structure(path: Path, limit: int = 40):
+    text, _ = read_text(path)
+    result = []
+    for i, line in enumerate(text.splitlines()):
+        slots = _line_slots(line)
+        for j, (start, end) in enumerate(slots):
+            address = f"line:{i}/offset:0"
+            if len(slots) > 1:
+                address += f"/slot:{j}"
+            result.append({"address": address, "text": line[:200], "placeholder": line[start:end]})
+            if len(result) >= limit:
+                return result
+    return result
+
+
+def write_text_form(source, target, patches):
+    text, encoding = read_text(source)
+    lines = text.splitlines(keepends=True)
+    updates = defaultdict(dict)
+    for patch in patches:
+        address = patch["address"]
+        match = re.fullmatch(r"line:(\d+)/offset:0(?:/slot:(\d+))?", address)
+        if not match or int(match[1]) >= len(lines):
+            raise ValueError(f"不存在的位置：{address}")
+        row = int(match[1])
+        line = lines[row].rstrip("\r\n")
+        locations = _line_slots(line)
+        slot = int(match[2]) if match[2] is not None else 0
+        if slot >= len(locations) or (match[2] is None and len(locations) != 1):
+            raise ValueError(f"位置不是可填写的空字段：{address}")
+        if slot in updates[row]:
+            raise ValueError(f"重复写入位置：{address}")
+        value = str(patch["value"])
+        if len(value.splitlines()) != 1:
+            raise ValueError(f"纯文本字段须为单行：{address}")
+        start, end = locations[slot]
+        updates[row][slot] = start, end, value
+    for row, slots in updates.items():
+        line = lines[row]
+        for start, end, value in sorted(slots.values(), reverse=True):
+            line = line[:start] + value + line[end:]
+        lines[row] = line
+    output = "".join(lines)
+    target.write_bytes(output.encode(encoding))
+    if target.read_bytes().decode(encoding) != output:
+        raise ValueError("纯文本表单写入校验失败")
+
+
+def edit_text(source, target, pairs, append_paragraphs):
+    text, encoding = read_text(source)
+    eol = match[0] if (match := re.search(r"\r\n|\r|\n", text)) else "\n"
+    operations = []
+    count = 0
+    for old, new in pairs:
+        hits = text.count(old)
+        if hits:
+            count += hits
+            text = text.replace(old, new)
+            operations.append(f"替换「{old}」→「{new}」（{hits} 处）")
+    for extra in append_paragraphs or ():
+        if extra.strip():
+            addition = re.sub(r"\r\n|\r|\n", eol, extra.strip())
+            if text and not text.endswith(eol * 2):
+                text += eol if text.endswith(eol) else eol * 2
+            text += addition + eol
+            operations.append(f"文末追加内容：{extra.strip()[:24]}")
+    if not operations:
+        raise ValueError("没有找到待替换文本或可追加内容")
+    target.write_bytes(text.encode(encoding))
+    if target.read_bytes().decode(encoding) != text:
+        raise ValueError("纯文本编辑回读校验失败")
+    return operations, count

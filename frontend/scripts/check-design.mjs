@@ -93,12 +93,19 @@ for (const file of fs
     }
   });
 }
-// Lucide sizes/strokes and auto-resizing textareas must follow CSS roles too.
-const app = fs.readFileSync(path.join(source, "App.tsx"), "utf8");
-if (/\b(?:size|strokeWidth)=\{\d/.test(app))
-  errors.push("App.tsx: use icon tokens, not numeric sizes/strokes");
-if (/onPointerMove|nav-light|moveNavigationLight/.test(app))
-  errors.push("App.tsx: pointer-following lighting is disabled by design");
+for (const file of fs.readdirSync(source, { recursive: true })) {
+  if (!file.endsWith(".tsx")) continue;
+  const component = fs.readFileSync(path.join(source, file), "utf8");
+  if (/\b(?:size|strokeWidth)=\{\d/.test(component))
+    errors.push(`${file}: use icon tokens, not numeric sizes/strokes`);
+  const navigation =
+    file === "App.tsx" || path.basename(file) === "NavigationRail.tsx";
+  if (
+    /nav-light|moveNavigationLight/.test(component) ||
+    (navigation && /onPointerMove/.test(component))
+  )
+    errors.push(`${file}: pointer-following lighting is disabled by design`);
+}
 
 if (errors.length) {
   console.error(errors.join("\n"));

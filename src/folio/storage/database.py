@@ -1,0 +1,165 @@
+import json
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+from folio.storage.library import index_source
+
+INDEXES = (
+    "CREATE INDEX IF NOT EXISTS documents_by_workspace ON documents(workspace) "
+    "WHERE role!='archived'",
+    "CREATE INDEX IF NOT EXISTS conversations_by_workspace_updated "
+    "ON conversations(workspace,updated_at)",
+    "CREATE INDEX IF NOT EXISTS conversations_by_template "
+    "ON conversations(workspace,template_id) WHERE template_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS tasks_by_conversation ON tasks(workspace,conversation_id)",
+    "CREATE INDEX IF NOT EXISTS active_tasks_by_workspace_conversation "
+    "ON tasks(workspace,conversation_id) WHERE status IN ('queued','running')",
+    "CREATE INDEX IF NOT EXISTS artifacts_by_task ON artifacts(task,workspace)",
+    "CREATE INDEX IF NOT EXISTS artifact_continuations "
+    "ON artifacts(task,workspace,json_extract(report,'$.base_artifact_id')) "
+    "WHERE json_extract(report,'$.base_artifact_id') IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS extractions_by_workspace ON extractions(workspace)",
+    "CREATE INDEX IF NOT EXISTS memories_by_document ON memories(workspace,document_id)",
+)
+
+
+class Database:
+    def __init__(self, root: Path):
+        self.root = root.resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.db = self.root / "folio.sqlite"
+        with self.connect() as conn:
+            conn.executescript("""
+                PRAGMA journal_mode=WAL;
+                CREATE TABLE IF NOT EXISTS workspaces (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS documents (
+                    id TEXT PRIMARY KEY, workspace TEXT NOT NULL, name TEXT NOT NULL,
+                    role TEXT NOT NULL, path TEXT NOT NULL, blocks TEXT NOT NULL,
+                    doc_type TEXT NOT NULL DEFAULT '',
+                    data_types TEXT NOT NULL DEFAULT '[]',
+                    summary TEXT NOT NULL DEFAULT '',
+                    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS tasks (
+                    id TEXT PRIMARY KEY, workspace TEXT NOT NULL, request TEXT NOT NULL,
+                    template_id TEXT, status TEXT NOT NULL DEFAULT 'queued',
+                    result TEXT, error TEXT,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    conversation_id TEXT,
+                    duration_ms INTEGER
+                );
+                CREATE TABLE IF NOT EXISTS events (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT NOT NULL,
+                    kind TEXT NOT NULL, payload TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE INDEX IF NOT EXISTS task_events ON events(task,seq);
+                CREATE TABLE IF NOT EXISTS artifacts (
+                    id TEXT PRIMARY KEY, workspace TEXT NOT NULL, task TEXT NOT NULL,
+                    name TEXT NOT NULL, path TEXT NOT NULL, report TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id TEXT PRIMARY KEY, workspace TEXT NOT NULL, title TEXT NOT NULL,
+                    template_id TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS memories (
+                    id TEXT PRIMARY KEY, workspace TEXT NOT NULL, label TEXT NOT NULL,
+                    value TEXT NOT NULL, document_id TEXT NOT NULL,
+                    updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(workspace,label)
+                );
+                CREATE TABLE IF NOT EXISTS search_blocks (
+                    id INTEGER PRIMARY KEY, document_id TEXT NOT NULL,
+                    ordinal INTEGER NOT NULL, address TEXT NOT NULL, text TEXT NOT NULL
+                );
+                CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
+                    scope, tokens, content='', tokenize='trigram case_sensitive 1'
+                );
+                CREATE TABLE IF NOT EXISTS search_migrations (version INTEGER PRIMARY KEY);
+                CREATE TABLE IF NOT EXISTS extractions (
+                    id TEXT PRIMARY KEY,
+                    workspace TEXT NOT NULL,
+                    task_id TEXT NOT NULL,
+                    artifact_id TEXT NOT NULL,
+                    record_group TEXT NOT NULL DEFAULT '',
+                    field_name TEXT NOT NULL,
+                    field_value TEXT NOT NULL,
+                    data_type TEXT NOT NULL DEFAULT 'text',
+                    document_id TEXT NOT NULL,
+                    document_name TEXT NOT NULL,
+                    address TEXT NOT NULL,
+                    quote TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS classifications (
+                    id TEXT PRIMARY KEY,
+                    workspace TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'queued',
+                    items TEXT NOT NULL DEFAULT '[]',
+                    error TEXT,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+            """)
+            conn.execute("BEGIN IMMEDIATE")
+            task_cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
+            if "conversation_id" not in task_cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN conversation_id TEXT")
+            if "duration_ms" not in task_cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN duration_ms INTEGER")
+
+            doc_cols = {r[1] for r in conn.execute("PRAGMA table_info(documents)")}
+            if "doc_type" not in doc_cols:
+                conn.execute("ALTER TABLE documents ADD COLUMN doc_type TEXT NOT NULL DEFAULT ''")
+            if "data_types" not in doc_cols:
+                conn.execute(
+                    "ALTER TABLE documents ADD COLUMN data_types TEXT NOT NULL DEFAULT '[]'"
+                )
+            if "summary" not in doc_cols:
+                conn.execute("ALTER TABLE documents ADD COLUMN summary TEXT NOT NULL DEFAULT ''")
+            if "created_at" not in doc_cols:
+                conn.execute("ALTER TABLE documents ADD COLUMN created_at TEXT")
+
+            for statement in INDEXES:
+                conn.execute(statement)
+
+            unclassified = conn.execute(
+                "SELECT id, name, role, blocks FROM documents "
+                "WHERE doc_type='' AND role!='archived'"
+            ).fetchall()
+            if unclassified:
+                from folio.documents.metadata import structural_metadata
+
+                for row in unclassified:
+                    meta = structural_metadata(row["name"], row["role"], json.loads(row["blocks"]))
+                    conn.execute(
+                        "UPDATE documents SET doc_type=?, data_types=?, summary=? WHERE id=?",
+                        (
+                            meta["doc_type"],
+                            json.dumps(meta["data_types"], ensure_ascii=False),
+                            meta["summary"],
+                            row["id"],
+                        ),
+                    )
+            if not conn.execute("SELECT 1 FROM search_migrations WHERE version=1").fetchone():
+                for row in conn.execute(
+                    "SELECT id,workspace,blocks FROM documents WHERE role='source'"
+                ):
+                    index_source(conn, row["workspace"], row["id"], json.loads(row["blocks"]))
+                conn.execute("INSERT INTO search_migrations VALUES (1)")
+
+    @contextmanager
+    def connect(self):
+        conn = sqlite3.connect(self.db, timeout=20)
+        conn.row_factory = sqlite3.Row
+        try:
+            yield conn
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()

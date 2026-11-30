@@ -1,0 +1,75 @@
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel, Field
+
+from folio.routers.dependencies import RuntimeDep
+from folio.services.artifacts import read_artifact as artifact_preview
+from folio.services.artifacts import task_detail
+from folio.services.runtime import JobQueueFull
+from folio.services.task_events import task_event_stream
+from folio.services.tasks import ModelNotConfigured
+from folio.services.tasks import submit_task as enqueue_task
+
+router = APIRouter(prefix="/api/workspaces/{workspace}")
+
+
+class TaskInput(BaseModel):
+    instruction: str = Field(min_length=1, max_length=12000)
+    template_id: str | None = None
+    conversation_id: str | None = None
+    clear_template: bool = False
+
+
+@router.post("/tasks", status_code=202)
+def submit_task(workspace: str, body: TaskInput, runtime: RuntimeDep):
+    try:
+        return enqueue_task(
+            runtime,
+            workspace,
+            body.instruction,
+            body.template_id,
+            body.conversation_id,
+            body.clear_template,
+        )
+    except ModelNotConfigured as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except JobQueueFull as exc:
+        raise HTTPException(429, str(exc)) from exc
+
+
+@router.get("/tasks/{task_id}")
+def get_task(workspace: str, task_id: str, runtime: RuntimeDep):
+    return task_detail(runtime.store, workspace, task_id)
+
+
+@router.get("/tasks/{task_id}/stream")
+async def stream_task(
+    workspace: str, task_id: str, request: Request, runtime: RuntimeDep, after: int = 0
+):
+    stream = await task_event_stream(
+        runtime, workspace, task_id, after, request.headers.get("last-event-id", "")
+    )
+    return StreamingResponse(
+        stream,
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/tasks/{task_id}/events")
+def events(workspace: str, task_id: str, runtime: RuntimeDep, after: int = 0):
+    runtime.store.task(workspace, task_id)
+    return runtime.store.events(task_id, after)
+
+
+@router.get("/artifacts/{artifact_id}/download")
+def download(workspace: str, artifact_id: str, runtime: RuntimeDep):
+    artifact = runtime.store.artifact(workspace, artifact_id)
+    return FileResponse(artifact["path"], filename=artifact["name"])
+
+
+@router.get("/artifacts/{artifact_id}")
+def read_artifact(
+    workspace: str, artifact_id: str, runtime: RuntimeDep, offset: int = 0, limit: int = 60
+):
+    return artifact_preview(runtime.store, workspace, artifact_id, offset, limit)

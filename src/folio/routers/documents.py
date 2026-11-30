@@ -1,0 +1,83 @@
+from pathlib import Path
+from typing import Literal
+
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
+
+from folio.documents import SUPPORTED
+from folio.routers.dependencies import RuntimeDep
+from folio.services.classification import submit_classification as enqueue_classification
+from folio.services.documents import read_document_page, upload_document
+from folio.services.runtime import JobQueueFull
+
+router = APIRouter(prefix="/api/workspaces/{workspace}")
+
+
+class ClassifyInput(BaseModel):
+    document_ids: list[str] | None = None
+
+
+@router.get("/documents")
+def list_documents(workspace: str, runtime: RuntimeDep):
+    runtime.store.workspace(workspace)
+    return runtime.store.documents(workspace)
+
+
+@router.post("/documents", status_code=201)
+async def upload(
+    workspace: str,
+    runtime: RuntimeDep,
+    file: UploadFile = File(...),
+    role: Literal["source", "template"] = Form("source"),
+):
+    store = runtime.store
+    await run_in_threadpool(store.workspace, workspace)
+    name = Path(file.filename or "file").name
+    suffix = Path(name).suffix.lower()
+    if suffix not in SUPPORTED:
+        raise HTTPException(415, "仅支持上传 .docx、.xlsx、.md、.txt 文件")
+    settings = await run_in_threadpool(runtime.provider.snapshot)
+    content = await file.read(settings.max_upload_bytes + 1)
+    if len(content) > settings.max_upload_bytes:
+        raise HTTPException(413, "文件体积超出限制")
+    return await run_in_threadpool(upload_document, store, workspace, name, role, content)
+
+
+@router.get("/documents/{document_id}")
+def read_document(
+    workspace: str,
+    document_id: str,
+    runtime: RuntimeDep,
+    offset: int = 0,
+    limit: int = 60,
+    address: str | None = None,
+):
+    return read_document_page(runtime.store, workspace, document_id, offset, limit, address)
+
+
+@router.get("/documents/{document_id}/download")
+def download_document(workspace: str, document_id: str, runtime: RuntimeDep):
+    document = runtime.store.document(workspace, document_id, with_blocks=False)
+    return FileResponse(document["path"], filename=document["name"])
+
+
+@router.delete("/documents/{document_id}")
+def delete_document(workspace: str, document_id: str, runtime: RuntimeDep):
+    runtime.store.archive_document(workspace, document_id)
+    return {"id": document_id, "deleted": document_id}
+
+
+@router.post("/classify", status_code=202)
+def submit_classification(workspace: str, runtime: RuntimeDep, body: ClassifyInput | None = None):
+    """Async intelligent document classification and data-type recognition API."""
+    try:
+        return enqueue_classification(runtime, workspace, body.document_ids if body else None)
+    except JobQueueFull as exc:
+        raise HTTPException(429, str(exc)) from exc
+
+
+@router.get("/classify/{job_id}")
+def get_classification(workspace: str, job_id: str, runtime: RuntimeDep):
+    return runtime.store.classification(workspace, job_id)

@@ -1,0 +1,89 @@
+from typing import Literal
+
+from pydantic import (
+    BaseModel,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    model_validator,
+)
+
+CellValue = StrictStr | StrictInt | StrictFloat | StrictBool
+DataType = Literal["", "text", "number", "boolean", "date", "contact", "identifier"]
+
+
+class Citation(BaseModel):
+    document_id: str
+    address: str
+    quote: str = Field(min_length=1, max_length=2000)
+
+
+class Patch(BaseModel):
+    address: str = Field(min_length=1, max_length=256)
+    value: CellValue
+    sources: list[Citation] = Field(min_length=1)
+    explanation: str = ""
+    placeholder: str = ""
+    record_group: str = ""
+    data_type: DataType = ""
+
+
+class SummaryRow(BaseModel):
+    values: list[CellValue] = Field(min_length=1)
+    sources: list[Citation] = Field(min_length=1)
+
+
+class ReplacementPair(BaseModel):
+    old: str = Field(min_length=1)
+    new: str
+
+
+class TableRow(BaseModel):
+    values: list[CellValue | None] = Field(min_length=1)
+    sources: list[Citation] = Field(min_length=1)
+
+
+class SourceRange(BaseModel):
+    document_id: str
+    sheet: str
+    start_row: int = Field(ge=1, le=1048576)
+    end_row: int = Field(ge=1, le=1048576)
+    columns: list[str | None] = Field(min_length=1)
+
+
+class RowBatch(BaseModel):
+    sheet: str | None = None
+    table: int | None = Field(default=None, ge=0)
+    header_row: int | None = Field(default=None, ge=0)
+    start_row: int = Field(ge=1)
+    headers: list[str] = Field(min_length=1)
+    column_types: dict[str, DataType] = Field(default_factory=dict)
+    rows: list[TableRow] = Field(default_factory=list)
+    source: SourceRange | None = None
+
+    @model_validator(mode="after")
+    def validate_batch(self):
+        if (self.sheet is None) == (self.table is None):
+            raise ValueError("行批次须指定一个 Excel 工作表或 Word 表格")
+        if bool(self.rows) == (self.source is not None):
+            raise ValueError("行批次须提供明确行值或一个来源区域")
+        if not all(label.strip() for label in self.headers) or len(set(self.headers)) != len(
+            self.headers
+        ):
+            raise ValueError("表头须为非空且互不重复的列名")
+        if self.column_types.keys() - set(self.headers):
+            raise ValueError("列类型须对应批次中已有的表头")
+        if self.source and (
+            len(self.source.columns) != len(self.headers)
+            or not 0 <= self.source.end_row - self.source.start_row < 1000
+        ):
+            raise ValueError("来源列数须与目标一致，单个来源区域最多 1000 行")
+        if any(
+            len(row.values) != len(self.headers)
+            or not any(value is not None and value != "" for value in row.values)
+            for row in self.rows
+        ):
+            raise ValueError("行值须与列数一致且每行至少有一个值")
+        return self

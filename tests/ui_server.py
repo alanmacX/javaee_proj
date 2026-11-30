@@ -13,7 +13,7 @@ from langchain_core.messages import AIMessage
 from openpyxl import load_workbook
 from starlette.responses import HTMLResponse
 from starlette.routing import Route
-from test_workflow import ScriptedModel, call, template
+from workflow_support import ScriptedModel, call, template
 
 from folio.api import create_app
 from folio.config import Settings
@@ -38,7 +38,7 @@ def main():
                                 (workspace,),
                             ).fetchone()[0]
                         self.responses[7:] = [
-                            call("read_output", {"artifact_id": previous}, 7),
+                            call("read_document", {"document_id": previous, "kind": "artifact"}, 7),
                             call("read_document", {"document_id": extra["id"]}, 8),
                             call(
                                 "fill_template",

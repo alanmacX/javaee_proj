@@ -1,0 +1,116 @@
+import { Check, ChevronRight, FileText, MessageSquare } from "lucide-react";
+import type { Artifact, Doc } from "../api";
+import { addressLabel, dataTypeNames } from "../library/documentLabels";
+import type { Supplement } from "./useSupplement";
+import type { OpenPreview, Target } from "./usePreview";
+
+export function EvidenceReport({
+  report,
+  name,
+  target,
+  docs,
+  openPreview,
+  continueArtifact,
+}: {
+  report: Artifact["report"];
+  name: string;
+  target: Target;
+  docs: Doc[];
+  openPreview: OpenPreview;
+  continueArtifact: (artifact: Supplement) => void;
+}) {
+  return (
+    <div className="evidence-report">
+      {report.operations?.length ? (
+        <div className="operation-list">
+          {report.operations.map((op, idx) => (
+            <div className="operation-item" key={idx}>
+              <Check size="var(--icon-sm)" />
+              <span>{op}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        (report.patches || report.fields || []).map((patch, i) => (
+          <div className="evidence-row" key={i}>
+            <div className="evidence-head">
+              <code>
+                {patch.record_group
+                  ? `${patch.record_group} · ${addressLabel(patch.address)}`
+                  : addressLabel(patch.address)}
+              </code>
+              {patch.data_type && (
+                <span className="type-pill">
+                  {dataTypeNames[patch.data_type] || patch.data_type}
+                </span>
+              )}
+            </div>
+            <p>{String(patch.value)}</p>
+            {patch.explanation && <small>{patch.explanation}</small>}
+            {patch.sources.map((source, si) =>
+              source.document_id === "task_input" ? (
+                <div className="citation" key={si}>
+                  <MessageSquare size="var(--icon-sm)" />
+                  <span>
+                    本次指令<q>{source.quote}</q>
+                  </span>
+                </div>
+              ) : (
+                <button
+                  key={si}
+                  className="citation"
+                  onClick={() =>
+                    openPreview(
+                      {
+                        kind: "document",
+                        id: source.document_id,
+                        address: source.address,
+                      },
+                      target,
+                    )
+                  }
+                >
+                  <FileText size="var(--icon-sm)" />
+                  <span>
+                    {docs.find((d) => d.id === source.document_id)?.name ||
+                      "资料"}
+                    <q>{source.quote}</q>
+                  </span>
+                  <ChevronRight size="var(--icon-sm)" />
+                </button>
+              ),
+            )}
+          </div>
+        ))
+      )}
+      {!!report.missing?.length && (
+        <div className="missing-fields">
+          <div className="desk-heading">
+            <h3>待补数据</h3>
+            <button
+              onClick={() =>
+                continueArtifact({
+                  name: name,
+                  report: report,
+                })
+              }
+            >
+              补全
+            </button>
+          </div>
+          {report.missing.map((m) => (
+            <p key={m}>{m}</p>
+          ))}
+        </div>
+      )}
+      {!!report.notices?.length && (
+        <section className="missing-fields" aria-label="口径与风险提示">
+          <h3>口径与风险提示</h3>
+          {report.notices.map((notice) => (
+            <p key={notice}>{notice}</p>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+}

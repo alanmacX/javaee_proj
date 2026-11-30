@@ -1,0 +1,70 @@
+import io
+import time
+
+from docx import Document
+from langchain_core.messages import AIMessage
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_openai import ChatOpenAI
+from openpyxl import Workbook
+
+
+class ScriptedModel(ChatOpenAI):
+    """Exercise the real harness and tool dispatcher without a paid model request."""
+
+    responses: list[AIMessage] = []
+    offered_tools: set[str] = set()
+    calls: int = 0
+    inputs: list[list[str]] = []
+    system_inputs: list[list[str]] = []
+    tools_per_call: list[set[str]] = []
+    tool_results: list[list[tuple[str, str, str]]] = []
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self.offered_tools.update(t["function"]["name"] for t in kwargs.get("tools", []))
+        self.inputs.append([str(m.content) for m in messages if m.type == "human"])
+        self.system_inputs.append([str(m.content) for m in messages if m.type == "system"])
+        self.tool_results.append(
+            [(m.name, m.status, str(m.content)) for m in messages if m.type == "tool"]
+        )
+        self.tools_per_call.append({t["function"]["name"] for t in kwargs.get("tools", [])})
+        response = self.responses[self.calls]
+        self.calls += 1
+        return ChatResult(generations=[ChatGeneration(message=response)])
+
+
+def call(name, args, number):
+    return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": str(number)}])
+
+
+def wait_task(client, base, task_id):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        task = client.get(base + "/tasks/" + task_id).json()
+        if task["status"] in {"completed", "failed"}:
+            return task
+        time.sleep(0.02)
+    raise AssertionError("任务超时")
+
+
+def template(suffix):
+    output = io.BytesIO()
+    if suffix == ".xlsx":
+        book = Workbook()
+        sheet = book.active
+        sheet.title = "登记表"
+        sheet["A1"] = "姓名"
+        sheet.merge_cells("B1:C1")
+        sheet["B1"] = "{{姓名}}"
+        sheet["B1"].number_format = "@"
+        sheet["A2"] = "总计"
+        sheet["B2"] = "=1+1"
+        book.save(output)
+    else:
+        doc = Document()
+        doc.add_paragraph("员工登记表")
+        table = doc.add_table(rows=1, cols=2)
+        table.cell(0, 0).text = "姓名"
+        run = table.cell(0, 1).paragraphs[0].add_run("{{姓名}}")
+        run.bold = True
+        doc.save(output)
+    return output.getvalue()
