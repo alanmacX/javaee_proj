@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { buildFrostedTexture } from "./frostedBlur";
 
 const vertex = `attribute vec2 position;
 void main(){gl_Position=vec4(position,0.,1.);}`;
@@ -314,63 +315,7 @@ export function EnvironmentGlass({ environment }: { environment: string }) {
       if (stopped) return;
       imageWidth = image.naturalWidth;
       imageHeight = image.naturalHeight;
-      const rough = document.createElement("canvas");
-      rough.width = Math.min(1200, imageWidth);
-      rough.height = Math.round((rough.width * imageHeight) / imageWidth);
-      // Extend edge pixels before blurring, so the texture has no transparent fringe.
-      const padding = 96;
-      const extended = document.createElement("canvas");
-      extended.width = rough.width + padding * 2;
-      extended.height = rough.height + padding * 2;
-      const source = extended.getContext("2d")!;
-      source.drawImage(image, padding, padding, rough.width, rough.height);
-      source.drawImage(
-        image,
-        0,
-        0,
-        1,
-        imageHeight,
-        0,
-        padding,
-        padding,
-        rough.height,
-      );
-      source.drawImage(
-        image,
-        imageWidth - 1,
-        0,
-        1,
-        imageHeight,
-        padding + rough.width,
-        padding,
-        padding,
-        rough.height,
-      );
-      source.drawImage(
-        extended,
-        0,
-        padding,
-        extended.width,
-        1,
-        0,
-        0,
-        extended.width,
-        padding,
-      );
-      source.drawImage(
-        extended,
-        0,
-        padding + rough.height - 1,
-        extended.width,
-        1,
-        0,
-        padding + rough.height,
-        extended.width,
-        padding,
-      );
-      const context = rough.getContext("2d")!;
-      context.filter = "blur(28px)";
-      context.drawImage(extended, -padding, -padding);
+      const rough = buildFrostedTexture(image);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, texture);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
