@@ -13,6 +13,7 @@ import { DocumentContent } from "../DocumentContent";
 import { Sheet } from "../Sheet";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import { EvidenceReport } from "./EvidenceReport";
+import { CiteBar, formatCiteText, type CiteSelection } from "./CiteBar";
 import type { Supplement } from "./useSupplement";
 import { usePreviewContent, type OpenPreview, type Target } from "./usePreview";
 
@@ -26,6 +27,7 @@ type PreviewProps = {
   openPreview: OpenPreview;
   continueArtifact: (artifact: Supplement) => void;
   onUseTemplate: (id: string) => void;
+  onCite?: (text: string) => void;
 };
 
 export function PreviewDialog({
@@ -38,11 +40,15 @@ export function PreviewDialog({
   openPreview,
   continueArtifact,
   onUseTemplate,
+  onCite,
 }: PreviewProps) {
   const [previewTab, setPreviewTab] = useState<"content" | "evidence">(
     target.kind === "artifact" ? "evidence" : "content",
   );
   const [pageOffset, setOffset] = useState<number | null>(null);
+  const [citeSelection, setCiteSelection] = useState<CiteSelection | null>(
+    null,
+  );
   const offset = pageOffset ?? 0;
   const { preview, previewError } = usePreviewContent(
     scope,
@@ -131,6 +137,8 @@ export function PreviewDialog({
                   <DocumentContent
                     blocks={preview.blocks}
                     highlighted={target.address}
+                    selection={citeSelection}
+                    onSelect={onCite ? setCiteSelection : undefined}
                   />
                 ) : (
                   <p className="panel-empty">无内容</p>
@@ -138,6 +146,27 @@ export function PreviewDialog({
             </>
           )}
         </div>
+        {onCite &&
+          preview &&
+          (!preview.report || previewTab === "content") &&
+          preview.blocks.length > 0 && (
+            <CiteBar
+              selection={citeSelection}
+              onClear={() => setCiteSelection(null)}
+              onSubmit={(comment) => {
+                if (!citeSelection) return;
+                const formatted = formatCiteText(
+                  preview.name,
+                  target.id,
+                  target.kind,
+                  citeSelection,
+                  comment,
+                );
+                setCiteSelection(null);
+                onCite(formatted);
+              }}
+            />
+          )}
         <div className="preview-footer">
           <div>
             {preview && preview.total > 50 && (

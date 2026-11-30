@@ -25,8 +25,21 @@ def structural_metadata(name: str, role: str, blocks: list[dict]) -> dict:
         label = "Word 文档"
         summary = f"{label} · {paragraphs} 段正文 · {tables} 张表格"
         types = (["段落文本"] if paragraphs else []) + (["表格结构"] if tables else [])
+    elif suffix == ".md":
+        headings = sum(address.startswith("heading:") for address in addresses)
+        tables = len(
+            {address.split("/", 1)[0] for address in addresses if address.startswith("table:")}
+        )
+        lines = len({a.partition("/")[0] for a in addresses if a.startswith("line:")})
+        label = "Markdown 文档"
+        summary = f"{label} · {headings} 个标题 · {tables} 张表格 · {lines} 行正文"
+        types = (
+            (["标题结构"] if headings else [])
+            + (["表格结构"] if tables else [])
+            + (["段落文本"] if lines else [])
+        ) or ["基础文本"]
     else:
-        label = "Markdown 文档" if suffix == ".md" else "纯文本文档"
+        label = "纯文本文档"
         lines = len({a.partition("/")[0] for a in addresses})
         summary = f"{label} · {lines} 行文本"
         types = ["基础文本"]

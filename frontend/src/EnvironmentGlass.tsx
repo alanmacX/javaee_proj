@@ -42,11 +42,10 @@ void main(){
     +texture2D(frosted,sceneUV(hit-vec2(0.,10.))).rgb)*.25;
   environment=mix(environment,diffuse,edgeScatter*.6);
   float luminance=dot(environment,vec3(.2126,.7152,.0722));
-  // Adapt luminance for readable labels while keeping spatial warmth and top-lit depth.
+  // Adapt luminance for readable labels without bleaching the environment's chroma.
   vec3 chroma=environment-vec3(luminance);
-  float studioLight=mix(.032,-.022,clamp(p.y/max(viewport.y,1.),0.,1.))*(1.-surfaceRole*.5);
-  float materialLuminance=mix(.46+.42*luminance,.098+.40*luminance,dark)+studioLight;
-  vec3 color=clamp(vec3(materialLuminance)+chroma*1.08,vec3(.035),vec3(.94));
+  float materialLuminance=mix(.40+.44*luminance,.065+.38*luminance,dark);
+  vec3 color=clamp(vec3(materialLuminance)+chroma*.95,vec3(.025),vec3(.92));
   // Broad, low-contrast environment reflection on the curved frosted perimeter.
   // Its color comes from the room; there is no white rim or displaced rear plate.
   vec3 roomLight=texture2D(frosted,sceneUV(vec2(viewport.x*.12,viewport.y*.32))).rgb;
