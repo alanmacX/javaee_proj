@@ -42,11 +42,10 @@ void main(){
     +texture2D(frosted,sceneUV(hit-vec2(0.,10.))).rgb)*.25;
   environment=mix(environment,diffuse,edgeScatter*.6);
   float luminance=dot(environment,vec3(.2126,.7152,.0722));
-  // Frosted milky glass backing: preserve subtle room ambience while ensuring crisp text contrast.
+  // Adapt luminance for readable labels while preserving translucent frosted visionOS glass.
   vec3 chroma=environment-vec3(luminance);
-  float materialLuminance=mix(.84+.11*luminance,.10+.09*luminance,dark);
-  vec3 baseTint=mix(vec3(.95,.96,.98),vec3(.11,.13,.16),dark);
-  vec3 color=mix(clamp(vec3(materialLuminance)+chroma*.25,vec3(.04),vec3(.97)),baseTint,mix(.55,.50,surfaceRole));
+  float materialLuminance=mix(.58+.30*luminance,.085+.28*luminance,dark);
+  vec3 color=clamp(vec3(materialLuminance)+chroma*.62,vec3(.03),vec3(.93));
   // Broad, low-contrast environment reflection on the curved frosted perimeter.
   // Its color comes from the room; there is no white rim or displaced rear plate.
   vec3 roomLight=texture2D(frosted,sceneUV(vec2(viewport.x*.12,viewport.y*.32))).rgb;
