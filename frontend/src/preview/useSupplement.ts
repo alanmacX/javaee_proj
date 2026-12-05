@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
-import type { Artifact, Doc } from "../api";
+import type { Artifact, Conversation, Doc } from "../api";
 import {
   workspaceRequest,
   type WorkspaceScope,
@@ -15,7 +15,12 @@ export function useSupplement(
   scope: WorkspaceScope,
   docs: Doc[],
   refresh: () => Promise<void>,
-  onSaved: (draft: string, artifact: Supplement, templateId?: string) => void,
+  onSaved: (
+    draft: string,
+    artifact: Supplement,
+    conversation: Conversation,
+    templateId?: string,
+  ) => void,
 ) {
   const [supplement, setSupplement] = useState<Supplement | null>(null);
   const [supplementText, setSupplementText] = useState("");
@@ -54,6 +59,14 @@ export function useSupplement(
     setSupplementSaving(true);
     setSupplementError("");
     try {
+      // Resolve against current server state before creating a supplementary document.
+      // This also creates a derived conversation for outputs made by a standalone task.
+      const conversation = await workspaceRequest<Conversation>(
+        scope,
+        `/artifacts/${supplement.id}/conversation`,
+        { method: "POST" },
+      );
+      if (scope.signal.aborted) return;
       const stem = `${supplement.name.replace(/\.[^.]+$/, "")} · 补充资料`;
       const revision =
         docs.filter((doc) => doc.name.startsWith(stem)).length + 1;
@@ -79,15 +92,16 @@ export function useSupplement(
       });
       await refresh();
       if (scope.signal.aborted) return;
-      setSupplement(null);
       onSaved(
         `用刚补充的《${attempt.name}》继续把《${supplement.name}》填完。`,
-        supplement,
+        { ...supplement, conversation_id: conversation.id },
+        conversation,
         docs.find(
           (doc) =>
             doc.id === supplement.report.template_id && doc.role === "template",
         )?.id,
       );
+      setSupplement(null);
     } catch (error) {
       if (!scope.signal.aborted) {
         setSupplementError(error instanceof Error ? error.message : "保存失败");

@@ -68,9 +68,10 @@ class ResultRecords:
                 "json_extract(a.report,'$.template_id') AS template_id,"
                 "json_extract(a.report,'$.document_id') AS document_id "
                 "FROM artifacts a JOIN tasks t ON t.id=a.task AND t.workspace=a.workspace "
-                "WHERE a.workspace=? AND t.conversation_id=? "
+                "WHERE a.workspace=? AND (t.conversation_id=? OR t.id=(SELECT origin_task_id "
+                "FROM conversations WHERE workspace=? AND id=?)) "
                 f"AND NOT {_SUPERSEDED} ORDER BY a.rowid DESC LIMIT 20",
-                (workspace, conversation_id),
+                (workspace, conversation_id, workspace, conversation_id),
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -107,13 +108,22 @@ class ResultRecords:
                 "document_name": item["document_name"],
                 "address": item["address"],
                 "quote": item["quote"],
+                "source_task_id": item.get("source_task_id"),
             }
+            if row["source_task_id"] is not None:
+                if row["document_id"] != "task_input":
+                    raise ValueError("只有指令引用可以指定来源任务")
+                if not conn.execute(
+                    "SELECT 1 FROM tasks WHERE workspace=? AND id=?",
+                    (workspace, row["source_task_id"]),
+                ).fetchone():
+                    raise NotFoundError("未找到引用的来源任务")
             conn.execute(
                 "INSERT INTO extractions "
                 "(id,workspace,task_id,artifact_id,record_group,field_name,field_value,"
-                "data_type,document_id,document_name,address,quote,pending) "
+                "data_type,document_id,document_name,address,quote,source_task_id,pending) "
                 "VALUES (:id,:workspace,:task_id,:artifact_id,:record_group,:field_name,"
-                ":field_value,:data_type,:document_id,:document_name,:address,:quote,1)",
+                ":field_value,:data_type,:document_id,:document_name,:address,:quote,:source_task_id,1)",
                 row,
             )
 
@@ -122,7 +132,8 @@ class ResultRecords:
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT id,workspace,task_id,artifact_id,record_group,field_name,field_value,"
-                "data_type,document_id,document_name,address,quote,created_at FROM extractions "
+                "data_type,document_id,document_name,address,quote,source_task_id,created_at "
+                "FROM extractions "
                 "WHERE workspace=? AND pending=0 ORDER BY rowid DESC",
                 (workspace,),
             ).fetchall()
@@ -156,6 +167,15 @@ class ResultRecords:
         self.workspace(workspace)
         job_id = uid()
         with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for document_id in set(document_ids):
+                if not conn.execute(
+                    "SELECT 1 FROM documents d WHERE d.workspace=? AND d.id=? "
+                    "AND d.role!='archived' AND NOT EXISTS (SELECT 1 FROM memories m "
+                    "WHERE m.workspace=d.workspace AND m.document_id=d.id)",
+                    (workspace, document_id),
+                ).fetchone():
+                    raise NotFoundError("未找到所选的可分类资料")
             conn.execute(
                 "INSERT INTO classifications (id,workspace,document_ids) VALUES (?,?,?)",
                 (job_id, workspace, json.dumps(sorted(set(document_ids)))),

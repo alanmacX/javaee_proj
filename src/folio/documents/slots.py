@@ -1,7 +1,7 @@
 import re
 
-PLACEHOLDER_FULL_RE = re.compile(
-    r"^\s*(?:"
+_PLACEHOLDER_PATTERN = (
+    r"(?:"
     r"\{\{[^{}]+\}\}"
     r"|\{[^{}\n]{1,30}\}"
     r"|【\s*(?:待填|请填写|在此填写|必填)[^】]*】"
@@ -9,14 +9,23 @@ PLACEHOLDER_FULL_RE = re.compile(
     r"|\(\s*(?:待填|请填写|在此填写|必填)[^)]*\)"
     r"|[_＿]{2,}"
     r"|(?:待填写|待填|请填写|在此输入)"
-    r")\s*$"
+    r")"
 )
+PLACEHOLDER_FULL_RE = re.compile(r"^\s*" + _PLACEHOLDER_PATTERN + r"\s*$")
+INLINE_PLACEHOLDER_RE = re.compile(_PLACEHOLDER_PATTERN)
 INLINE_MUSTACHE_RE = re.compile(r"\{\{[^{}]+\}\}")
-INLINE_UNDERLINE_RE = re.compile(r"[_＿]{3,}")
+INLINE_UNDERLINE_RE = re.compile(r"[_＿]{2,}")
 
 
 def writable(text: str) -> bool:
     return not text.strip() or PLACEHOLDER_FULL_RE.fullmatch(text) is not None
+
+
+def placeholder_spans(text):
+    """Use the same supported placeholder conventions for discovery, writes and completion."""
+    if writable(text):
+        return [(0, len(text))]
+    return [match.span() for match in INLINE_PLACEHOLDER_RE.finditer(text)]
 
 
 def slot_span(text: str, placeholder: str = "") -> tuple[int, int]:
@@ -31,7 +40,7 @@ def slot_span(text: str, placeholder: str = "") -> tuple[int, int]:
     elif writable(text):
         return 0, len(text)
     else:
-        matches = [*INLINE_MUSTACHE_RE.finditer(text), *INLINE_UNDERLINE_RE.finditer(text)]
+        matches = list(INLINE_PLACEHOLDER_RE.finditer(text))
     if len(matches) != 1:
         raise ValueError("位置包含原有内容或占位符不唯一，禁止覆盖")
     return matches[0].span()
@@ -96,8 +105,25 @@ def revision_entries(previous, address):
     return prior.get("slots", [prior]) if prior is not None else []
 
 
-def selected_revision(previous, address, placeholder=""):
-    entries = revision_entries(previous, address)
+def revision_candidates(previous, address, original=None):
+    entries = list(revision_entries(previous, address))
+    if original is None:
+        return entries
+    markers = {entry.get("placeholder", "") for entry in entries}
+    for start, end in placeholder_spans(original):
+        marker = original[start:end]
+        if marker in markers:
+            continue
+        try:
+            slot_span(original, marker)
+        except ValueError:
+            continue
+        entries.append({"placeholder": marker, "value": marker, "pending": True})
+    return entries
+
+
+def selected_revision(previous, address, placeholder="", *, original=None):
+    entries = revision_candidates(previous, address, original)
     matches = [entry for entry in entries if entry.get("placeholder", "") == placeholder]
     if not placeholder and len(entries) == 1:
         return entries[0]
@@ -126,7 +152,11 @@ def multi_revision_span(current, original, entries, selected, render_value=None)
         value = str(entry["value"]) if render_value is None else render_value(entry)
         parts.extend((prefix, value))
         length += len(prefix)
-        if entry is selected:
+        if entry is selected or (
+            entry.get("pending")
+            and selected.get("pending")
+            and entry.get("placeholder", "") == selected.get("placeholder", "")
+        ):
             selected_span = length, length + len(value)
         length += len(value)
         offset = end

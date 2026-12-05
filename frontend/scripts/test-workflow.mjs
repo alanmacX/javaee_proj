@@ -77,6 +77,7 @@ function mount(file, exportName, props, request, globals = {}) {
         throw new Error(`Unexpected dependency ${name}`);
       },
       AbortController,
+      Error,
       File,
       FormData,
       crypto,
@@ -266,6 +267,9 @@ test("supplement carries selected artifact and conversation and preserves its up
     "useSupplement",
     args,
     async (_, url, request) => {
+      if (url === "/artifacts/selected-version/conversation") {
+        return { id: "origin", title: "来源对话", template_id: null };
+      }
       assert.equal(url, "/documents");
       ids.push(request.body.get("operation_id"));
       if (ids.length === 1) throw new Error("response lost");
@@ -283,5 +287,44 @@ test("supplement carries selected artifact and conversation and preserves its up
   assert.equal(ids[0], ids[1]);
   assert.equal(saved[1].id, "selected-version");
   assert.equal(saved[1].conversation_id, "origin");
+  assert.equal(saved[2].id, "origin");
+  hook.unmount();
+});
+
+test("supplement resolves a server conversation before uploading and preserves input on failure", async () => {
+  const requests = [];
+  let saved = false;
+  const artifact = {
+    id: "deleted-version",
+    name: "missing.txt",
+    report: { missing: ["date"] },
+  };
+  const hook = mount(
+    "preview/useSupplement.ts",
+    "useSupplement",
+    [
+      scope(),
+      [],
+      async () => {},
+      () => {
+        saved = true;
+      },
+    ],
+    async (_, url) => {
+      requests.push(url);
+      throw new Error("来源生成文件已不存在");
+    },
+  );
+  let supplement = hook.render();
+  supplement.continueArtifact(artifact);
+  supplement = hook.render();
+  supplement.setSupplementText("date: 2027-01-02");
+  supplement = hook.render();
+  await supplement.saveSupplement({ preventDefault() {} });
+  supplement = hook.render();
+  assert.deepEqual(requests, ["/artifacts/deleted-version/conversation"]);
+  assert.equal(saved, false);
+  assert.equal(supplement.supplementText, "date: 2027-01-02");
+  assert.match(supplement.supplementError, /来源生成文件已不存在/);
   hook.unmount();
 });

@@ -27,6 +27,7 @@ class NumericInput(BaseModel):
     value: StrictInt | StrictFloat
     unit: str = Field(min_length=1)
     sources: list[Citation] = Field(min_length=1)
+    unit_sources: list[Citation] = Field(default_factory=list)
 
 
 class Derivation(BaseModel):
@@ -50,9 +51,13 @@ class SummaryRow(BaseModel):
     values: list[CellValue] = Field(min_length=1)
     sources: list[Citation] = Field(min_length=1)
     derivations: dict[int, Derivation] = Field(default_factory=dict)
+    cell_sources: dict[int, list[Citation]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_derivations(self):
+        for column, citations in self.cell_sources.items():
+            if not 0 <= column < len(self.values) or not citations:
+                raise ValueError("逐列来源须指定当前行内的零起始列索引和至少一项引用")
         for column in self.derivations:
             if not 0 <= column < len(self.values):
                 raise ValueError("推导列索引须从 0 开始且位于当前行范围内")
@@ -60,6 +65,11 @@ class SummaryRow(BaseModel):
             if value is None or isinstance(value, str) and not value.strip():
                 raise ValueError("推导列必须提供待核验的数值，不能指向空值")
         return self
+
+
+class MissingTarget(BaseModel):
+    address: str = Field(min_length=1, max_length=256)
+    placeholder: str = ""
 
 
 class ReplacementPair(BaseModel):

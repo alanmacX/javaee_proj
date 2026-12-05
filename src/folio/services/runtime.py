@@ -1,3 +1,4 @@
+import logging
 import sqlite3
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import ExitStack, asynccontextmanager, closing, contextmanager, nullcontext
@@ -9,10 +10,13 @@ from langgraph.errors import GraphBubbleUp
 from folio.config import Settings
 from folio.logging_config import business_logging
 from folio.services.provider import ProviderSettings
+from folio.services.task_completion import recover_abandoned_task
 from folio.services.titles import ConversationTitles
 from folio.storage.checkpoints import recover_turns
 from folio.storage.cleanup import drain_cleanup
 from folio.store import Store
+
+logger = logging.getLogger(__name__)
 
 
 class JobQueueFull(Exception):
@@ -96,8 +100,14 @@ class Runtime:
             slots.release()
             raise
 
-        def release_slot(_):
+        def release_slot(finished):
             if cancellation is not None:
+                if not finished.cancelled() and finished.exception() is not None:
+                    logger.error(
+                        "Task worker completion failed workspace=%s task_id=%s error_type=%s",
+                        *key, type(finished.exception()).__name__,
+                    )
+                    recover_abandoned_task(self.store, *key)
                 with self._task_jobs_lock:
                     del self._task_jobs[key]
             slots.release()

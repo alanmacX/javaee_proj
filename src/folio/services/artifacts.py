@@ -12,9 +12,9 @@ from folio.documents.artifact_read import artifact_blocks
 from folio.documents.docx_read import target_text, word_targets
 from folio.documents.docx_write import docx_editable_cells, write_docx
 from folio.documents.metadata import typed_value
-from folio.documents.missing import missing_targets
+from folio.documents.missing import report_missing_targets
 from folio.documents.preview_grid import table_grids
-from folio.documents.slots import INLINE_MUSTACHE_RE, INLINE_UNDERLINE_RE, writable
+from folio.documents.slots import placeholder_spans, writable
 from folio.documents.xlsx_write import write_xlsx, xlsx_editable_cells
 from folio.errors import ArtifactSuperseded, NotFoundError
 from folio.store import Store, uid
@@ -58,9 +58,11 @@ def _patches(report):
     return previous
 
 
-def _missing_cells(path, grids, missing):
-    targets = missing_targets(path, missing, grids=grids)
-    return {item: addresses[0] for item, addresses in targets.items() if len(addresses) == 1}
+def _missing_cells(path, grids, report):
+    targets = report_missing_targets(path, report, grids=grids)
+    return {
+        item: addresses[0]["address"] for item, addresses in targets.items() if len(addresses) == 1
+    }
 
 
 def _grid_cells(grids):
@@ -73,39 +75,65 @@ def _grid_cells(grids):
     }
 
 
-def _validate_resolved(path, resolved, report):
+def _validate_resolved(path, resolved, report, original):
     if not resolved:
         return
     grids = table_grids(path)
-    targets = missing_targets(path, resolved, grids=grids)
-    stored = report.get("missing_targets") or {}
-    for item in resolved:
-        if item in stored:
-            targets[item] = sorted(set(targets.get(item, [])) | set(stored[item]))
+    all_targets = report_missing_targets(path, report, grids=grids)
+    targets = [target for item in resolved for target in all_targets.get(item, [])]
     if not targets:
         return
     cells = _grid_cells(grids)
     if path.suffix.lower() == ".docx":
         cells.update({a: {"value": target_text(t)} for a, t in word_targets(Document(path))})
-    empty_slots = {
-        patch.get("address")
-        for patch in report.get("patches") or ()
-        if isinstance(patch, dict) and writable(str(patch.get("value", "")))
-    }
-    for address in {address for addresses in targets.values() for address in addresses}:
+    previous = _patches(report)
+    editable_cells = xlsx_editable_cells if path.suffix.lower() == ".xlsx" else docx_editable_cells
+    verified = editable_cells(
+        path,
+        original,
+        previous,
+        report.get("kind") == "generated_table",
+        {target["address"] for target in targets},
+    )
+    for target in targets:
+        address, marker = target["address"], target.get("placeholder", "")
         text = cells.get(address, {}).get("value", "")
-        if (
-            writable(text)
-            or INLINE_MUSTACHE_RE.search(text)
-            or INLINE_UNDERLINE_RE.search(text)
-            or address in empty_slots
-        ):
-            raise ValueError(f"待补项的目标位置仍缺少内容：{address}")
+        if marker:
+            metadata = verified.get(address, {})
+            choices = metadata.get("edit_slots", [metadata])
+            field = next(
+                (choice for choice in choices if choice.get("placeholder") == marker), None
+            )
+            if field is None and len(choices) == 1 and metadata.get("editable"):
+                field = metadata
+            written = next(
+                (
+                    patch
+                    for patch in report.get("patches", [])
+                    if patch.get("address") == address and patch.get("placeholder") == marker
+                ),
+                None,
+            )
+            incomplete = (
+                field is None
+                or written is None
+                or field.get("pending")
+                or bool(placeholder_spans(str(written["value"])))
+            )
+        else:
+            incomplete = bool(placeholder_spans(text)) or any(
+                patch.get("address") == address and writable(str(patch.get("value", "")))
+                for patch in report.get("patches") or ()
+            )
+        if incomplete:
+            raise ValueError(
+                f"待补项的目标位置仍缺少内容：{address}{' · ' + marker if marker else ''}"
+            )
 
 
 def _preview_edits(store, workspace, path, report, grids, previous, generated):
     cells = _grid_cells(grids)
-    missing = _missing_cells(path, grids, report.get("missing") or ())
+    missing = _missing_cells(path, grids, report)
     original = _original_template(store, workspace, report, path)
     editable_cells = xlsx_editable_cells if path.suffix.lower() == ".xlsx" else docx_editable_cells
     candidates = cells.keys() | missing.values()
@@ -162,12 +190,13 @@ def read_artifact(store: Store, workspace: str, artifact_id: str, offset: int, l
     }
     previous = _patches(report)
     generated = report.get("kind") == "generated_table"
-    targets = missing_targets(path, report.get("missing") or ())
+    targets = report_missing_targets(path, report)
     requested = previous.keys() | {
-        address for addresses in targets.values() for address in addresses
+        target["address"] for addresses in targets.values() for target in addresses
     }
     grids = table_grids(path, generated=generated, written_addresses=requested)
-    missing = _missing_cells(path, grids, report.get("missing") or ())
+    missing = _missing_cells(path, grids, report)
+    preview["missing_targets"] = targets
     if missing:
         preview["missing_addresses"] = missing
     if grids:
@@ -224,12 +253,16 @@ def edit_artifact(store: Store, workspace: str, artifact_id: str, edits, resolve
                 }
                 for patch in written
             }
+            prior_keys = {
+                (patch["address"], patch.get("placeholder", ""))
+                for patch in report.get("patches", [])
+            }
             report["patches"] = [
                 revised.get((patch["address"], patch.get("placeholder", "")), patch)
                 for patch in report.get("patches", [])
             ]
             report["patches"].extend(
-                patch for (address, _), patch in revised.items() if address not in previous
+                patch for key, patch in revised.items() if key not in prior_keys
             )
             if "total_written_cells" in (report.get("validation") or {}):
                 report["validation"]["total_written_cells"] = len(
@@ -237,9 +270,12 @@ def edit_artifact(store: Store, workspace: str, artifact_id: str, edits, resolve
                 )
         else:
             copyfile(path, output)
-        _validate_resolved(output, resolved, report)
+        original = _original_template(store, workspace, report, path)
+        _validate_resolved(output, resolved, report, original)
+        targets = report_missing_targets(output, report)
         report["missing"] = [item for item in missing if item not in resolved]
-        report["missing_targets"] = missing_targets(output, report["missing"])
+        report["missing_targets"] = {item: targets[item] for item in report["missing"]}
+        report["missing_targets_version"] = 2
         report.pop("base_artifact_id", None)
         report["parent_artifact_id"] = artifact_id
         store.save_artifact(workspace, task, version_id, output, report, artifact["name"])
@@ -291,6 +327,8 @@ def export_extractions(store: Store, workspace: str) -> Path:
         "来源文件",
         "位置",
         "原文",
+        "来源任务",
+        "执行任务",
     ]
     rows = [
         [
@@ -298,9 +336,15 @@ def export_extractions(store: Store, workspace: str) -> Path:
             r["field_name"],
             _export_value(r),
             type_labels.get(r["data_type"], r["data_type"]),
-            r["document_name"],
+            (
+                ("来源指令" if r.get("source_task_id") else "历史指令（轮次未知）")
+                if r["document_id"] == "task_input"
+                else r["document_name"]
+            ),
             r["address"],
             r["quote"],
+            r.get("source_task_id") or ("轮次未知" if r["document_id"] == "task_input" else "—"),
+            r["task_id"],
         ]
         for r in records
     ]

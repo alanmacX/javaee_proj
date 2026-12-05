@@ -27,6 +27,7 @@ type Props = {
   reviewed: ReadonlySet<string>;
   initialAddress?: string;
   missingAddresses?: Record<string, string>;
+  missingTargets?: Record<string, { address: string; placeholder?: string }[]>;
   missingFocus: number;
   edit?: ArtifactEditing;
   onMarkReviewed: (address: string) => void;
@@ -70,6 +71,20 @@ function CellReview({
   edit?: ArtifactEditing;
 }) {
   const [activeSlot, setActiveSlot] = useState<string>();
+  const fields: Patch[] = [...patches];
+  for (const slot of cell?.edit_slots ?? []) {
+    if (
+      slot.pending &&
+      !fields.some((patch) => patch.placeholder === slot.placeholder)
+    ) {
+      fields.push({
+        address: cell?.address ?? patches[0].address,
+        placeholder: slot.placeholder,
+        value: "",
+        sources: [],
+      });
+    }
+  }
   return (
     <section
       className="grid-review"
@@ -89,7 +104,7 @@ function CellReview({
           <X size="var(--icon-sm)" />
         </button>
       </div>
-      {patches.map((patch, index) => {
+      {fields.map((patch, index) => {
         const slot = cell?.edit_slots?.find(
           (item) => item.placeholder === patch.placeholder,
         );
@@ -105,7 +120,9 @@ function CellReview({
             <dl className="grid-review-value">
               <dt>{patch.placeholder || "填入值"}</dt>
               <dd>
-                {String(draft ?? patch.value)}
+                {draft === undefined && slot?.pending
+                  ? "待补"
+                  : String(draft ?? patch.value)}
                 {draft !== undefined && " · 未保存"}
               </dd>
             </dl>
@@ -129,7 +146,7 @@ function CellReview({
                   disabled={edit.saving}
                   onClick={() => setActiveSlot(slotCell.placeholder)}
                 >
-                  修改 {patch.placeholder}
+                  {slot?.pending ? "补填" : "修改"} {patch.placeholder}
                 </button>
               ))}
             {patch.source && (
@@ -212,6 +229,7 @@ export function ArtifactGrid({
   reviewed,
   initialAddress,
   missingAddresses,
+  missingTargets,
   missingFocus,
   edit,
   onMarkReviewed,
@@ -248,8 +266,21 @@ export function ArtifactGrid({
       if (group) group.push(patch);
       else byAddress.set(patch.address, [patch]);
     }
+    for (const [address, cell] of cells) {
+      if (cell.edit_slots?.length && !byAddress.has(address)) {
+        byAddress.set(
+          address,
+          cell.edit_slots.map((slot) => ({
+            address,
+            placeholder: slot.placeholder,
+            value: slot.edit_value,
+            sources: [],
+          })),
+        );
+      }
+    }
     return byAddress;
-  }, [gridIdsByAddress, reportPatches]);
+  }, [cells, gridIdsByAddress, reportPatches]);
   const [gridId, setGridId] = useState(
     () =>
       (initialAddress && gridIdsByAddress.get(initialAddress)) || grids[0]?.id,
@@ -524,6 +555,7 @@ export function ArtifactGrid({
       <ArtifactMissing
         items={report?.missing ?? []}
         missingAddresses={missingAddresses}
+        missingTargets={missingTargets}
         cells={cells}
         focus={missingFocus}
         edit={edit}

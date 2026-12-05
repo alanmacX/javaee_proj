@@ -3,7 +3,6 @@ import {
   FileText,
   ListFilter,
   LoaderCircle,
-  MessageSquare,
   Sparkles,
   Trash2,
   Upload,
@@ -11,7 +10,9 @@ import {
 import { useRef, useState, type DragEvent, type ReactNode } from "react";
 
 import type { Doc, ExtractionRecord } from "../api";
+import { InstructionCitation } from "../preview/InstructionCitation";
 import type { OpenPreview } from "../preview/usePreview";
+import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import {
   dataTypeNames,
   DocBadge,
@@ -29,7 +30,7 @@ const filters = [
 type DocFilter = (typeof filters)[number][0];
 
 type LibraryProps = {
-  base: string;
+  scope: WorkspaceScope;
   docs: Doc[];
   templates: Doc[];
   sources: Doc[];
@@ -52,7 +53,7 @@ type LibraryProps = {
 };
 
 export function LibraryPage({
-  base,
+  scope,
   docs,
   templates,
   sources,
@@ -157,7 +158,7 @@ export function LibraryPage({
         <div className="heading-actions">
           {showingExtractions ? (
             extractions.length > 0 && (
-              <a className="primary" href={`${base}/extractions/export`}>
+              <a className="primary" href={`${scope.base}/extractions/export`}>
                 <Download size="var(--icon-md)" />
                 导出 Excel
               </a>
@@ -245,7 +246,12 @@ export function LibraryPage({
             <button
               type="button"
               className="library-classify"
-              disabled={!hasDocuments || checkingClassification || isClassifying || uploadBlocked}
+              disabled={
+                !hasDocuments ||
+                checkingClassification ||
+                isClassifying ||
+                uploadBlocked
+              }
               onClick={onClassify}
             >
               {isClassifying ? (
@@ -283,10 +289,7 @@ export function LibraryPage({
                     </span>
                   </div>
                   {rec.document_id === "task_input" ? (
-                    <span className="extraction-source" title={rec.quote}>
-                      <MessageSquare size="var(--icon-sm)" />
-                      本次指令
-                    </span>
+                    <InstructionCitation scope={scope} source={rec} />
                   ) : (
                     <button
                       className="extraction-source"
@@ -385,7 +388,7 @@ export function LibraryPage({
                   )}
                   <a
                     className="icon-button library-file-action"
-                    href={`${base}/documents/${encodeURIComponent(doc.id)}/download`}
+                    href={`${scope.base}/documents/${encodeURIComponent(doc.id)}/download`}
                     aria-label={`下载原件 ${doc.name}`}
                     title="下载原件"
                   >

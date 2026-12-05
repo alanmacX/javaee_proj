@@ -4,7 +4,7 @@ from folio.errors import ConversationBusy, NotFoundError
 from folio.storage.cleanup import discard_task_artifacts, drain_cleanup
 from folio.storage.common import title_preview, uid
 
-_CONVERSATION_FIELDS = "id,workspace,title,template_id,created_at,updated_at"
+_CONVERSATION_FIELDS = "id,workspace,title,template_id,created_at,updated_at,origin_task_id"
 
 
 class ConversationRecords:
@@ -48,6 +48,40 @@ class ConversationRecords:
                 "INSERT INTO conversations (id,workspace,title) VALUES (?,?,?)",
                 (conversation, workspace, title),
             )
+        return self.conversation(workspace, conversation)
+
+    def conversation_for_artifact(self, workspace: str, artifact_id: str):
+        """Resolve an owner or explicitly derive one from an unthreaded completed task."""
+        self.workspace(workspace)
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            source = conn.execute(
+                "SELECT t.id,t.conversation_id,t.status,t.request,d.id AS template_id "
+                "FROM artifacts a JOIN tasks t ON t.workspace=a.workspace AND t.id=a.task "
+                "LEFT JOIN documents d ON d.workspace=t.workspace AND d.id=t.template_id "
+                "AND d.role='template' WHERE a.workspace=? AND a.id=?",
+                (workspace, artifact_id),
+            ).fetchone()
+            if source is None:
+                raise NotFoundError("未找到所选生成文件")
+            if source["status"] != "completed":
+                raise ConversationBusy("生成文件所属任务尚未成功完成，请稍后再补全")
+            conversation = source["conversation_id"]
+            if not conversation:
+                existing = conn.execute(
+                    "SELECT id FROM conversations WHERE workspace=? AND origin_task_id=?",
+                    (workspace, source["id"]),
+                ).fetchone()
+                if existing:
+                    conversation = existing["id"]
+                else:
+                    conversation = uid()
+                    conn.execute(
+                        "INSERT INTO conversations "
+                        "(id,workspace,title,template_id,origin_task_id) VALUES (?,?,?,?,?)",
+                        (conversation, workspace, title_preview(source["request"]),
+                         source["template_id"], source["id"]),
+                    )
         return self.conversation(workspace, conversation)
 
     def delete_conversation(self, workspace: str, conversation: str):

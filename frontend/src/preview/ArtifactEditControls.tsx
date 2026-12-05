@@ -8,7 +8,7 @@ import {
 } from "react";
 import type { ArtifactGridCell, ArtifactValue, ArtifactVersion } from "../api";
 import { addressLabel } from "../library/documentLabels";
-import type { ArtifactEditing } from "./useArtifactEditing";
+import { artifactEditKey, type ArtifactEditing } from "./useArtifactEditing";
 
 export function ArtifactVersions({
   versions,
@@ -194,12 +194,14 @@ export function ArtifactValueInput({
 export function ArtifactMissing({
   items,
   missingAddresses,
+  missingTargets,
   cells,
   focus,
   edit,
 }: {
   items: string[];
   missingAddresses?: Record<string, string>;
+  missingTargets?: Record<string, { address: string; placeholder?: string }[]>;
   cells: ReadonlyMap<string, ArtifactGridCell>;
   focus: number;
   edit?: ArtifactEditing;
@@ -235,15 +237,35 @@ export function ArtifactMissing({
       <ul ref={list}>
         {items.map((item, index) => {
           const address = missingAddresses?.[item];
-          const cell = address ? cells.get(address) : undefined;
+          const baseCell = address ? cells.get(address) : undefined;
+          const target =
+            missingTargets?.[item]?.length === 1
+              ? missingTargets[item][0]
+              : undefined;
+          const candidates = baseCell?.edit_slots ?? [];
+          const slot = target?.placeholder
+            ? candidates.find(
+                (candidate) => candidate.placeholder === target.placeholder,
+              )
+            : candidates.filter((candidate) => candidate.pending).length === 1
+              ? candidates.find((candidate) => candidate.pending)
+              : undefined;
+          const cell =
+            baseCell && slot
+              ? { ...baseCell, ...slot, edit_slots: undefined }
+              : baseCell;
+          const ambiguous = !!cell?.edit_slots?.length;
           const staged = edit?.draft.resolved.has(item);
-          const open = !!edit && active === item && !!cell?.editable;
+          const open =
+            !!edit && active === item && !!cell?.editable && !ambiguous;
           const unavailable =
-            !!address && !cell?.editable && !cell?.value.trim();
+            (!!address && !cell?.editable && !cell?.value.trim()) || ambiguous;
           const action = staged
             ? "取消标记"
             : unavailable
-              ? "目标位置不可填写"
+              ? ambiguous
+                ? "请在单元格中逐项补填"
+                : "目标位置不可填写"
               : cell?.editable
                 ? "补填"
                 : "标记已补充";
@@ -275,7 +297,11 @@ export function ArtifactMissing({
               {open && edit && cell && (
                 <ArtifactValueInput
                   cell={cell}
-                  initialValue={edit.draft.edits.get(address ?? "") ?? ""}
+                  initialValue={
+                    edit.draft.edits.get(artifactEditKey(cell)) ??
+                    cell.edit_value ??
+                    ""
+                  }
                   missing
                   onConfirm={(value) => {
                     edit.stage(cell, value, item);

@@ -35,11 +35,9 @@ _SAFE_FUNCTIONS = {
     "NOT",
     "TRUE",
     "FALSE",
-    "SUMIF",
     "SUMIFS",
     "COUNTIF",
     "COUNTIFS",
-    "AVERAGEIF",
     "AVERAGEIFS",
     "LEN",
     "LEFT",
@@ -98,13 +96,17 @@ def preserve_formula_caches(source, target, changed):
     """Unknown functions, named/external references and cyclic dependencies invalidate caches."""
     with ZipFile(source) as archive:
         source_sheets = _sheets(archive)
-        formulas = {}
+        formulas, opaque_regions = {}, defaultdict(list)
         for sheet, member in source_sheets.items():
             root = ET.fromstring(archive.read(member))
             for cell in root.findall(".//s:sheetData/s:row/s:c", _NS):
                 formula = cell.find("s:f", _NS)
                 if formula is None:
                     continue
+                if region := formula.get("ref"):
+                    # Array/data-table followers are calculated cells even without their own <f>.
+                    # Treat the entire region as opaque rather than trusting follower scalars.
+                    opaque_regions[sheet].append(range_boundaries(region))
                 value = cell.find("s:v", _NS)
                 formulas[sheet, cell.attrib["r"]] = (
                     formula.text or "",
@@ -129,6 +131,16 @@ def preserve_formula_caches(source, target, changed):
         last = bisect_right(entries, bottom, key=lambda item: item[0])
         return (key for _, col, key in entries[first:last] if left <= col <= right)
 
+    def opaque_dependency(name, bounds):
+        left, top, right, bottom = bounds
+        return any(
+            region_left <= right
+            and left <= region_right
+            and region_top <= bottom
+            and top <= region_bottom
+            for region_left, region_top, region_right, region_bottom in opaque_regions.get(name, ())
+        )
+
     dependencies, dependents = {}, defaultdict(set)
     for key, (formula, attributes, value, kind) in formulas.items():
         # A cacheless or opaque formula can never contribute a trusted cached value.
@@ -136,7 +148,8 @@ def preserve_formula_caches(source, target, changed):
             continue
         references = _dependencies(formula, key[0], source_sheets)
         if references is None or any(
-            any(True for _ in in_range(changed_positions, name, bounds))
+            opaque_dependency(name, bounds)
+            or any(True for _ in in_range(changed_positions, name, bounds))
             for name, bounds in references
         ):
             continue
@@ -156,7 +169,7 @@ def preserve_formula_caches(source, target, changed):
             dependencies[dependent].discard(key)
             if not dependencies[dependent]:
                 ready.append(dependent)
-    if not caches:
+    if not caches and not opaque_regions:
         return
     with ZipFile(target) as archive:
         target_sheets = {member: name for name, member in _sheets(archive).items()}
@@ -168,6 +181,14 @@ def preserve_formula_caches(source, target, changed):
 
                 def restore(match):
                     key = sheet, match[1].decode("utf-8")
+                    col, row, _, _ = range_boundaries(key[1])
+                    if opaque_dependency(sheet, (col, row, col, row)):
+                        return re.sub(
+                            rb"<v(?:\s[^>]*)?>.*?</v>|<v\s*/>|<is>.*?</is>",
+                            b"",
+                            match[0],
+                            flags=re.S,
+                        )
                     if key not in caches:
                         return match[0]
                     cell = ET.fromstring(match[0])

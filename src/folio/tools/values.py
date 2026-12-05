@@ -7,16 +7,18 @@ from functools import reduce
 from operator import mul
 
 from folio.documents.metadata import scalar_type, typed_value
+from folio.tools.units import verify_input_unit, verify_units
 
 _NUMBER = re.compile(
-    r"(?<![A-Za-z0-9_.])[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
-    r"(?:[eE][-+]?\d+)?(?![A-Za-z0-9_.])"
+    r"(?<![A-Za-z0-9_.,+\-])[-+]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
+    r"(?:[eE][-+]?\d+)?(?!\d|[.,]\d|[eE][-+]?\d)"
 )
 
 
 def verify_number(value, citations, address):
     expected = Decimal(str(value))
     numbers = set()
+    occurrences = []
     for citation in citations:
         if citation._verified_text is None:
             raise ValueError("数值核验前须核验引用地址与原文")
@@ -27,8 +29,16 @@ def verify_number(value, citations, address):
             # A quote such as "25" inside "125" is not evidence for the number 25.
             if any(start <= match.start() and match.end() <= end for start, end in spans):
                 numbers.add(Decimal(match[0].replace(",", "")))
+                if Decimal(match[0].replace(",", "")) == expected:
+                    occurrences.append((text, match.end()))
     if not expected.is_finite() or expected not in numbers:
         raise ValueError(f"数值与引用原文不匹配：{address}。请修正抄录值或提供可核验的推导")
+    if len(numbers) != 1:
+        raise ValueError(
+            f"数值引用存在歧义：{address}。请为每个字段提供只包含该数值的精确引用，"
+            "表格可使用 cell_sources 按列绑定来源；无法确定时列入待补项"
+        )
+    return occurrences
 
 
 def verify_patch(patch, cite):
@@ -41,10 +51,13 @@ def verify_patch(patch, cite):
     if kind != "number":
         raise ValueError("推导仅用于数值字段")
     derivation = patch.derivation
+    verify_units(derivation)
     inputs = []
     for entry in derivation.inputs:
         cite(entry.sources)
-        verify_number(entry.value, entry.sources, patch.address)
+        occurrences = verify_number(entry.value, entry.sources, patch.address)
+        cite(entry.unit_sources)
+        verify_input_unit(entry, occurrences)
         inputs.append(Decimal(str(entry.value)))
     with localcontext() as context:
         context.prec = 50

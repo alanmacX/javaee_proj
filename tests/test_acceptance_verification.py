@@ -7,9 +7,13 @@ from pathlib import Path
 import httpx
 import pytest
 from docx import Document
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
 from openpyxl import load_workbook
 
+from folio.api import create_app
 from folio.campus_seed import campus_sample_files
+from folio.config import Settings
 from folio.documents.docx_read import target_text, word_targets
 from folio.documents.tables import generate_summary_table
 
@@ -34,7 +38,7 @@ def acceptance_service(tmp_path):
     ]
     filled = Document(io.BytesIO(files[4][2]))
     targets = dict(word_targets(filled))
-    for address, text in acceptance.EXPECTED_DOCX_SUBSTRINGS.items():
+    for address, text in acceptance.EXPECTED_DOCX_VALUES.items():
         targets[address].text = text
     xlsx = load_workbook(io.BytesIO(files[5][2]))
     for address, value in {
@@ -86,6 +90,8 @@ def acceptance_service(tmp_path):
             data = {"added_sources": 4, "added_templates": 2}
         elif path.endswith("/documents"):
             data = docs
+        elif path.endswith("/memories"):
+            data = []
         elif path.endswith("/classify"):
             data = {"id": "classification"}
         elif "/classify/" in path:
@@ -131,6 +137,8 @@ def acceptance_service(tmp_path):
             }
         elif path.endswith("/extractions"):
             data = [] if failure == "empty_extraction" else records
+            if failure == "extraction_prefix":
+                data = [{**row, "field_value": "9" + row["field_value"]} for row in records]
         elif path.startswith("/download/"):
             index = int(path.rsplit("/", 1)[1])
             state["downloaded"].append(index)
@@ -143,6 +151,12 @@ def acceptance_service(tmp_path):
                 raw = files[5][2]
             if failure == "edit_content" and index == 4:
                 raw = files[0][2]
+            if failure == "wrong_scores" and index == 1:
+                workbook = load_workbook(io.BytesIO(raw))
+                workbook.active["E6"] = 194
+                workbook.active["E7"] = 195
+                raw = save_bytes(workbook)
+                workbook.close()
             return httpx.Response(200, content=raw)
         else:
             raise AssertionError(f"Unexpected request: {request.method} {path}")
@@ -183,6 +197,8 @@ def test_acceptance_executes_all_modules_and_validates_downloads(
         "summary_content",
         "edit_content",
         "download",
+        "wrong_scores",
+        "extraction_prefix",
     ],
 )
 def test_acceptance_cli_exits_nonzero_on_required_failure(
@@ -209,3 +225,92 @@ def test_acceptance_rejects_task_above_latency_limit(acceptance_service, monkeyp
         acceptance.completed_task(
             acceptance_service["client"], "/api/workspaces/space", "填表", "填表", 90
         )
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_acceptance_preparation_uses_real_seed_documents_and_classification(tmp_path, fallback):
+    class SemanticModel:
+        def __init__(self):
+            self.names = []
+
+        def invoke(self, prompt):
+            self.names.append(json.loads(prompt.split("资料：", 1)[1])["name"])
+            if fallback:
+                raise TimeoutError("offline failure")
+            return AIMessage(
+                content=json.dumps(
+                    {
+                        "doc_type": "验收资料",
+                        "data_types": ["文本"],
+                        "summary": "离线语义分类成功",
+                    },
+                    ensure_ascii=False,
+                )
+            )
+
+    model = SemanticModel()
+    with TestClient(create_app(Settings(data_dir=tmp_path), model=model)) as client:
+        if fallback:
+            with pytest.raises(acceptance.AcceptanceFailure, match="结构识别降级"):
+                acceptance.prepare_workspace(client, 10)
+            workspace = client.get("/api/workspaces").json()[0]["id"]
+            base = f"/api/workspaces/{workspace}"
+        else:
+            base, templates, _ = acceptance.prepare_workspace(client, 10)
+            assert set(templates) == {".xlsx", ".docx"}
+        docs = client.get(base + "/documents").json()
+        memories = client.get(base + "/memories").json()
+        assert len(docs) == 8
+        assert len(memories) == 2
+        memory_ids = {item["document_id"] for item in memories}
+        assert set(model.names) == {doc["name"] for doc in docs if doc["id"] not in memory_ids}
+        assert len(model.names) == 6
+
+
+@pytest.mark.parametrize(
+    "actual,expected,numeric",
+    [
+        ("194", "94", True),
+        ("195", "95", True),
+        ("112000", "12000", True),
+        ("94.1", "94", True),
+        ("9,4", "94", True),
+        ("94 points", "94", True),
+        ("x202611451023", "202611451023", False),
+        ("2026114510230", "202611451023", False),
+        ("013851902301", "13851902301", False),
+        ("13851902301 extra", "13851902301", False),
+        ("00012", "0012", False),
+    ],
+)
+def test_accuracy_does_not_count_wrong_numeric_or_identifier_substrings(actual, expected, numeric):
+    with pytest.raises(acceptance.AcceptanceFailure, match="准确率低于"):
+        acceptance.check_accuracy(
+            [{"address": "A1", "text": actual}],
+            {"A1": expected},
+            "严格字段",
+            1.0,
+            numbers={"A1"} if numeric else (),
+        )
+
+
+@pytest.mark.parametrize(
+    "actual,expected", [("94.0", "94"), (" 12,000.00 ", "12000"), ("9.4e1", "94")]
+)
+def test_accuracy_normalizes_numeric_formats(actual, expected):
+    acceptance.check_accuracy(
+        [{"address": "A1", "text": actual}],
+        {"A1": expected},
+        "数值字段",
+        1.0,
+        numbers={"A1"},
+    )
+
+
+def test_only_explicit_descriptive_fields_allow_fragment_matching():
+    blocks = [{"address": "paragraph:1", "text": "金陵科技学院软件工程学院"}]
+    acceptance.check_accuracy(
+        blocks, {"paragraph:1": "软件工程学院"}, "描述", 1.0, fragments={"paragraph:1"}
+    )
+    with pytest.raises(acceptance.AcceptanceFailure):
+        acceptance.check_accuracy(blocks, {"paragraph:1": "软件工程学院"}, "完整文本", 1.0)

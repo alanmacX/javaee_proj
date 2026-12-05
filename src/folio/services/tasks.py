@@ -9,7 +9,8 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from folio.agent import build_agent
 from folio.config import Settings
 from folio.services.runtime import Runtime, TaskCancellation
-from folio.storage.checkpoints import begin_turn, finalize_turn
+from folio.services.task_completion import complete_task
+from folio.storage.checkpoints import begin_turn
 from folio.store import Store
 from folio.tools import DocumentTools
 
@@ -93,7 +94,7 @@ def _friendly_task_error(exc: Exception) -> str:
     return "模型请求失败，请检查接口配置或查看终端日志"
 
 
-def _execute_task(store, task, settings, model, cancellation, resources):
+def _execute_task(store, task, settings, model, cancellation, connection):
     cancellation.check()
     workspace, task_id = task["workspace"], task["id"]
     tools = DocumentTools(store, workspace, task_id)
@@ -105,9 +106,6 @@ def _execute_task(store, task, settings, model, cancellation, resources):
         {key: memory[key] for key in ("label", "value", "document_id")}
         for memory in store.memories(workspace)
     ]
-    connection = resources.enter_context(
-        closing(sqlite3.connect(store.root / "checkpoints.sqlite", check_same_thread=False))
-    )
     checkpointer = _TaskCheckpointer(connection)
     agent = build_agent(
         settings,
@@ -121,7 +119,6 @@ def _execute_task(store, task, settings, model, cancellation, resources):
         "configurable": {"thread_id": task["conversation_id"] or task_id},
         "recursion_limit": settings.max_steps,
     }
-    begin_turn(connection, store, workspace, task_id, config["configurable"]["thread_id"])
     cancellation.check()
     with closing(
         agent.stream(
@@ -162,6 +159,17 @@ def run_task(
     with ExitStack() as resources:
         try:
             with cancellation.lock:
+                task = store.task(workspace, task_id)
+                if task["status"] != "queued":
+                    return
+                cancellation.check()
+                connection = resources.enter_context(closing(sqlite3.connect(
+                    store.root / "checkpoints.sqlite", check_same_thread=False
+                )))
+                # Until this commits the task stays queued and no model can mutate history.
+                begin_turn(
+                    connection, store, workspace, task_id, task["conversation_id"] or task_id
+                )
                 if not store.start_task(task_id):
                     return
             logger.info(
@@ -177,7 +185,7 @@ def run_task(
                 settings,
                 model,
                 cancellation,
-                resources,
+                connection,
             )
         except Exception as exc:
             failure = exc
@@ -203,14 +211,10 @@ def run_task(
             else:
                 status, error = "completed", None
                 result["duration_ms"] = elapsed_ms
-            if status != "completed":
-                # Restore before exposing a terminal state that permits another turn/deletion.
-                finalize_turn(store, workspace, task_id, completed=False, release=False)
-            store.finish_task(
-                workspace, task_id, status, result=result, error=error, duration_ms=elapsed_ms
+            complete_task(
+                store, workspace, task_id, status=status,
+                result=result, error=error, duration_ms=elapsed_ms,
             )
-            # A failed turn is already restored; only drop its recovery receipt now.
-            finalize_turn(store, workspace, task_id, completed=True)
 
     logger.log(
         logging.ERROR if status == "failed" else logging.INFO,

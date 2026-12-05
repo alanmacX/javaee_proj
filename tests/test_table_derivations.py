@@ -49,7 +49,8 @@ def _fixture(tmp_path, format, mode):
         template = store.add_document(
             workspace, f"form.{format}", "template", original.getvalue()
         )["id"]
-    task = store.create_task(workspace, "Component values: 8 and 9; label Total", template)["id"]
+    request = "Component values: 8 items; 9 items; label Total"
+    task = store.create_task(workspace, request, template)["id"]
     tools = {tool.name: tool for tool in DocumentTools(store, workspace, task).as_tools()}
 
     def execute(row):
@@ -72,7 +73,7 @@ def _fixture(tmp_path, format, mode):
 def _row(value=17):
     return {
         "values": [value, "Total"],
-        "sources": [_citation("Component values: 8 and 9; label Total")],
+        "sources": [_citation("Component values: 8 items; 9 items; label Total")],
         # JSON object keys arrive as strings; the model must normalize these to column indexes.
         "derivations": {"0": _derivation()},
     }

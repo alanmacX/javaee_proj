@@ -11,12 +11,12 @@ from folio.documents import TEMPLATE_FORMATS, generate_summary_table
 from folio.documents.docx_edit import edit_docx
 from folio.documents.docx_write import write_docx
 from folio.documents.metadata import scalar_type
-from folio.documents.missing import missing_targets
+from folio.documents.missing import normalize_missing_targets
 from folio.documents.text import edit_text, write_text_form
 from folio.documents.xlsx_write import write_xlsx
 from folio.store import uid
 from folio.tools.evidence import verify_citations
-from folio.tools.models import Patch, RowBatch, SummaryRow
+from folio.tools.models import MissingTarget, Patch, RowBatch, SummaryRow
 from folio.tools.source_rows import read_source_rows
 from folio.tools.values import verify_patch
 
@@ -25,6 +25,13 @@ _FILLABLE_FORMATS = TEMPLATE_FORMATS | {".md", ".txt"}
 
 def _display_name(title: str):
     return re.sub(r'[\\/:*?"<>|]', "_", title.strip())[:60]
+
+
+def _target_payload(targets):
+    return None if targets is None else {
+        key: [item.model_dump() if isinstance(item, MissingTarget) else item for item in items]
+        for key, items in targets.items()
+    }
 
 
 class WriteOperations:
@@ -59,6 +66,7 @@ class WriteOperations:
         *,
         batches: Sequence[RowBatch] = (),
         base_artifact_id: str | None = None,
+        missing_targets: dict[str, list[MissingTarget]] | None = None,
     ):
         if not patches and not batches:
             raise ValueError("请提供至少一个填写位置或行批次")
@@ -117,10 +125,12 @@ class WriteOperations:
                     if value is None:
                         continue
                     kind = batch.column_types.get(header) or scalar_type(value)
+                    sources = row.cell_sources.get(index, row.sources)
+                    self.cite(sources, target_id=template_id)
                     verify_patch(
                         Patch(
                             address=f"column:{index}", value=value, data_type=kind,
-                            sources=row.sources, derivation=row.derivations.get(index),
+                            sources=sources, derivation=row.derivations.get(index),
                         ),
                         lambda citations: self.cite(citations, target_id=template_id),
                     )
@@ -155,7 +165,14 @@ class WriteOperations:
             if validation:
                 count = len({p["address"] for p in report["patches"]})
                 report["validation"] = {**validation, "total_written_cells": count}
-            report["missing_targets"] = missing_targets(output, report["missing"])
+            report["missing_targets"] = normalize_missing_targets(
+                output, report["missing"], _target_payload(missing_targets)
+            )
+            if missing_targets is None and prior.get("missing_targets_version") == 2:
+                for item, targets in prior.get("missing_targets", {}).items():
+                    if item in report["missing"]:
+                        report["missing_targets"][item] = targets
+            report["missing_targets_version"] = 2
             if base_artifact_id:
                 report["base_artifact_id"] = base_artifact_id
             display = f"{Path(document['name']).stem} · 已填写{original.suffix}"
@@ -173,6 +190,8 @@ class WriteOperations:
         sheet_name: str = "汇总表",
         notes: str = "",
         missing: list[str] | None = None,
+        *,
+        missing_targets: dict[str, list[MissingTarget]] | None = None,
     ):
         clean_title = title.strip() or "数据汇总表"
         if not columns or not rows:
@@ -182,9 +201,11 @@ class WriteOperations:
         self.cite(citation for row in rows for citation in row.sources)
         for row in rows:
             for index, value in enumerate(row.values):
+                sources = row.cell_sources.get(index, row.sources)
+                self.cite(sources)
                 verify_patch(
                     Patch(
-                        address=f"column:{index}", value=value, sources=row.sources,
+                        address=f"column:{index}", value=value, sources=sources,
                         derivation=row.derivations.get(index),
                     ),
                     self.cite,
@@ -198,8 +219,8 @@ class WriteOperations:
 
         patches_report = []
         for r_idx, row in enumerate(rows):
-            sources_dump = [s.model_dump() for s in row.sources]
             for c_idx, col_name in enumerate(columns):
+                sources_dump = [s.model_dump() for s in row.cell_sources.get(c_idx, row.sources)]
                 val = row.values[c_idx] if c_idx < len(row.values) else ""
                 if str(val).strip() == "":
                     continue
@@ -230,6 +251,10 @@ class WriteOperations:
             generate_summary_table(
                 output, clean_title, columns, raw_rows, sheet_name=safe_sheet, notes=notes
             )
+            report["missing_targets"] = normalize_missing_targets(
+                output, report["missing"], _target_payload(missing_targets)
+            )
+            report["missing_targets_version"] = 2
             display_stem = re.sub(r"[\\/:*?\"<>|]", "_", clean_title)[:60]
             return self.publish(output, artifact, report, f"{display_stem}{suffix}")
         except BaseException:
@@ -258,7 +283,11 @@ class WriteOperations:
                     "field_value": field.value,
                     "data_type": dtype,
                     "document_id": primary.document_id,
-                    "document_name": doc_names.get(primary.document_id, "参考资料"),
+                    "document_name": (
+                        "来源指令" if primary.document_id == "task_input"
+                        else doc_names.get(primary.document_id, "参考资料")
+                    ),
+                    "source_task_id": primary.source_task_id,
                     "address": primary.address,
                     "quote": primary.quote,
                 }

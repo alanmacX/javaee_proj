@@ -5,6 +5,8 @@ import re
 from openpyxl.utils.cell import get_column_letter, range_boundaries
 
 from folio.documents.preview_grid import table_grids
+from folio.documents.slots import PLACEHOLDER_FULL_RE
+from folio.documents.xlsx_read import EXCEL_ADDR_RE, EXCEL_COLUMNS, EXCEL_ROWS
 
 _WORD_ADDRESS = re.compile(
     r"(?<![A-Za-z0-9_:/])(?:(?:first_page_|even_page_)?(?:header|footer):\d+/)?"
@@ -60,7 +62,17 @@ def missing_targets(path, missing, *, grids=None):
                 candidates.update(_range_targets(name, coordinate, match["end"]))
             if not candidates and len(grids) == 1 and "!" not in item:
                 for match in _SINGLE_CELL.finditer(item):
-                    candidates.update(_range_targets(grids[0]["id"], match["start"], match["end"]))
+                    before, after = item[: match.start()].strip(), item[match.end() :].strip()
+                    # A naked course/part code is not an address. Legacy bare coordinates require
+                    # an entire address-only item or an explicitly delimited address fragment.
+                    marked = (not before and not after) or (
+                        before.endswith(("(", "（", "[", "【", "`"))
+                        and after.startswith((")", "）", "]", "】", "`"))
+                    )
+                    if marked:
+                        candidates.update(
+                            _range_targets(grids[0]["id"], match["start"], match["end"])
+                        )
             if any(
                 not any(match.start() <= token.start() < match.end() for match in matches)
                 for token in re.finditer(r"!\$?[A-Za-z0-9]", item)
@@ -82,3 +94,69 @@ def missing_targets(path, missing, *, grids=None):
         if addresses:
             result[item] = sorted(addresses)
     return result
+
+
+def normalize_missing_targets(path, missing, targets=None, *, grids=None):
+    """Validate an explicit missing-item contract; omitted targets use marked legacy addresses."""
+    if targets is None:
+        targets = {
+            item: [{"address": address} for address in addresses]
+            for item, addresses in {
+                **dict.fromkeys(missing, []),
+                **missing_targets(path, missing, grids=grids),
+            }.items()
+        }
+    if not isinstance(targets, dict) or set(targets) - set(missing):
+        raise ValueError("待补项目标的名称须属于 missing 列表")
+    result = {}
+    sheets = None
+    if path.suffix.lower() == ".xlsx":
+        grids = table_grids(path) if grids is None else grids
+        sheets = {grid["id"] for grid in grids}
+    for item in missing:
+        entries = targets.get(item, [])
+        if not isinstance(entries, list):
+            raise ValueError("待补项目标须为地址对象列表")
+        normalized = []
+        for entry in entries:
+            if not isinstance(entry, dict) or not isinstance(entry.get("address"), str):
+                raise ValueError("待补项目标须包含 address")
+            address = entry["address"]
+            if sheets is not None:
+                match = EXCEL_ADDR_RE.fullmatch(address)
+                if not match:
+                    raise ValueError(f"待补项目标地址格式错误：{address}")
+                sheet = match["sheet"]
+                if sheet.startswith("'") and sheet.endswith("'"):
+                    sheet = sheet[1:-1].replace("''", "'")
+                col, row, _, _ = range_boundaries(f"{match['col']}{match['row']}")
+                if sheet not in sheets or not (
+                    1 <= col <= EXCEL_COLUMNS and 1 <= row <= EXCEL_ROWS
+                ):
+                    raise ValueError(f"待补项目标地址不存在：{address}")
+                address = f"{sheet}!{get_column_letter(col)}{row}"
+            else:
+                pattern = _WORD_ADDRESS if path.suffix.lower() == ".docx" else _TEXT_ADDRESS
+                if not pattern.fullmatch(address):
+                    raise ValueError(f"待补项目标地址格式错误：{address}")
+            placeholder = entry.get("placeholder") or ""
+            if not isinstance(placeholder, str) or (
+                placeholder and not PLACEHOLDER_FULL_RE.fullmatch(placeholder)
+            ):
+                raise ValueError("待补项目标 placeholder 须为支持的占位符")
+            target = {"address": address, **({"placeholder": placeholder} if placeholder else {})}
+            if target not in normalized:
+                normalized.append(target)
+        result[item] = normalized
+    return result
+
+
+def report_missing_targets(path, report, *, grids=None):
+    missing = report.get("missing") or []
+    if report.get("missing_targets_version") == 2:
+        return normalize_missing_targets(
+            path, missing, report.get("missing_targets") or {}, grids=grids
+        )
+    # Version 1 targets were inferred from prose, including false positives such as CS101.
+    legacy = missing_targets(path, missing, grids=grids)
+    return {item: [{"address": address} for address in legacy.get(item, [])] for item in missing}

@@ -11,7 +11,9 @@ Covers all three required modules + async classification + accuracy & latency me
 import argparse
 import io
 import json
+import re
 import time
+from decimal import Decimal
 from pathlib import Path
 
 import httpx
@@ -20,7 +22,7 @@ from openpyxl import load_workbook
 
 from folio.documents.docx_read import target_text, word_targets
 
-EXPECTED_DOCX_SUBSTRINGS = {
+EXPECTED_DOCX_VALUES = {
     "paragraph:1": "软件工程学院",
     "table:0/row:0/cell:1": "文档理解",
     "table:0/row:0/cell:3": "202611451023",
@@ -36,6 +38,9 @@ EXPECTED_DOCX_SUBSTRINGS = {
     "table:0/row:5/cell:3": "7800",
     "table:0/row:6/cell:1": "蓝桥杯",
 }
+DOCX_NUMBERS = {"table:0/row:5/cell:1", "table:0/row:5/cell:3"}
+DOCX_FRAGMENTS = {"paragraph:1", "table:0/row:0/cell:1", "table:0/row:6/cell:1"}
+_NUMBER = re.compile(r"[-+]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:[eE][-+]?\d+)?")
 
 
 def wait_task(client: httpx.Client, base: str, task_id: str, timeout: int = 120) -> dict:
@@ -106,15 +111,35 @@ def download(client, artifact, out_dir):
     return raw
 
 
-def check_accuracy(blocks, expected, label, minimum):
+def matches_value(actual, expected, *, numeric=False, fragment=False):
+    text = str(actual).strip()
+    expected = str(expected).strip()
+    if numeric:
+        return (
+            bool(_NUMBER.fullmatch(text))
+            and bool(_NUMBER.fullmatch(expected))
+            and (Decimal(text.replace(",", "")) == Decimal(expected.replace(",", "")))
+        )
+    return expected in text if fragment else text == expected
+
+
+def check_accuracy(blocks, expected, label, minimum, *, numbers=(), fragments=()):
     actual = {item["address"]: item["text"] for item in blocks}
-    matched = sum(value in actual.get(address, "") for address, value in expected.items())
+    matched = sum(
+        matches_value(
+            actual.get(address, ""),
+            value,
+            numeric=address in numbers,
+            fragment=address in fragments,
+        )
+        for address, value in expected.items()
+    )
     accuracy = matched / len(expected)
     print(f"{label}准确率：{accuracy:.1%} ({matched}/{len(expected)})")
     require(accuracy >= minimum, f"{label}准确率低于 {minimum:.0%}")
 
 
-def run_acceptance(client, out_dir, *, max_seconds=90, min_accuracy=0.8):
+def prepare_workspace(client, max_seconds):
     health = response_json(client.get("/health"))
     require(health.get("model_configured"), "请先在设置页配置模型服务和 API Key")
     ws = response_json(client.post("/api/workspaces", json={"name": "课设全流程自动验收空间"}))[
@@ -127,13 +152,16 @@ def run_acceptance(client, out_dir, *, max_seconds=90, min_accuracy=0.8):
         "校园样本导入不完整",
     )
     docs = response_json(client.get(base + "/documents"))
+    memories = response_json(client.get(base + "/memories"))
+    memory_documents = {memory["document_id"] for memory in memories}
+    candidates = {doc["id"] for doc in docs if doc["id"] not in memory_documents}
     templates = {Path(item["name"]).suffix: item for item in docs if item["role"] == "template"}
     require({".docx", ".xlsx"} <= templates.keys(), "缺少 Word / Excel 待填表格")
     report_docx = next((d for d in docs if d["name"].endswith("进展报告.docx")), None)
     require(report_docx, "缺少文档编辑样本")
 
     started = time.monotonic()
-    job = response_json(client.post(base + "/classify", json={}))
+    job = response_json(client.post(base + "/classify", json={"document_ids": sorted(candidates)}))
     while time.monotonic() - started <= max_seconds:
         classified = response_json(client.get(f"{base}/classify/{job['id']}"))
         if classified["status"] not in {"queued", "running"}:
@@ -143,11 +171,16 @@ def run_acceptance(client, out_dir, *, max_seconds=90, min_accuracy=0.8):
         raise AcceptanceFailure("分类超时")
     require(classified["status"] == "completed", "分类失败")
     items = classified.get("items", [])
-    require({d["id"] for d in docs} <= {item["document_id"] for item in items}, "分类结果不完整")
+    require(candidates == {item["document_id"] for item in items}, "分类结果不完整")
     require(
         all(item.get("recognition_source") == "语义识别" for item in items),
         "分类未完成语义识别，已发生结构识别降级",
     )
+    return base, templates, report_docx
+
+
+def run_acceptance(client, out_dir, *, max_seconds=90, min_accuracy=0.8):
+    base, templates, report_docx = prepare_workspace(client, max_seconds)
 
     # Validate preview and downloaded file separately: metadata alone cannot prove a write.
     fill = completed_task(
@@ -160,12 +193,26 @@ def run_acceptance(client, out_dir, *, max_seconds=90, min_accuracy=0.8):
     )
     artifact = artifact_of(fill, "template_fill", ".docx")
     preview = response_json(client.get(f"{base}/artifacts/{artifact['id']}?limit=100"))
-    check_accuracy(preview["blocks"], EXPECTED_DOCX_SUBSTRINGS, "Word 预览", min_accuracy)
+    check_accuracy(
+        preview["blocks"],
+        EXPECTED_DOCX_VALUES,
+        "Word 预览",
+        min_accuracy,
+        numbers=DOCX_NUMBERS,
+        fragments=DOCX_FRAGMENTS,
+    )
     doc = Document(io.BytesIO(download(client, artifact, out_dir)))
     blocks = [
         {"address": address, "text": target_text(target)} for address, target in word_targets(doc)
     ]
-    check_accuracy(blocks, EXPECTED_DOCX_SUBSTRINGS, "Word 下载", min_accuracy)
+    check_accuracy(
+        blocks,
+        EXPECTED_DOCX_VALUES,
+        "Word 下载",
+        min_accuracy,
+        numbers=DOCX_NUMBERS,
+        fragments=DOCX_FRAGMENTS,
+    )
 
     fill_xlsx = completed_task(
         client,
@@ -194,6 +241,7 @@ def run_acceptance(client, out_dir, *, max_seconds=90, min_accuracy=0.8):
             expected,
             "Excel 下载",
             min_accuracy,
+            numbers={"E6", "E7"},
         )
         require(sheet["E8"].value == "=AVERAGE(E6:E7)", "Excel 原公式被破坏")
     finally:
@@ -210,9 +258,13 @@ def run_acceptance(client, out_dir, *, max_seconds=90, min_accuracy=0.8):
     artifact = artifact_of(extraction, "extraction", ".json")
     require(json.loads(download(client, artifact, out_dir)).get("fields"), "提取文件没有字段")
     records = response_json(client.get(base + "/extractions"))
-    expected_values = {"202611451023", "12000", "2306010123", "13851902301", "LQ2026JS0819"}
+    expected_values = {"202611451023", "2306010123", "13851902301", "LQ2026JS0819"}
     require(
-        all(any(value in str(row["field_value"]) for row in records) for value in expected_values),
+        all(
+            any(matches_value(row["field_value"], value) for row in records)
+            for value in expected_values
+        )
+        and any(matches_value(row["field_value"], "12000", numeric=True) for row in records),
         "提取台账缺少要求的字段值",
     )
     require(

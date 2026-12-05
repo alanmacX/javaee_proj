@@ -107,6 +107,11 @@ class Database:
                     workspace TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL,
                     PRIMARY KEY (workspace,kind,target)
                 );
+                CREATE TABLE IF NOT EXISTS pending_task_completions (
+                    workspace TEXT NOT NULL, task TEXT NOT NULL,
+                    status TEXT NOT NULL, result TEXT, error TEXT, duration_ms INTEGER,
+                    PRIMARY KEY (workspace,task)
+                );
                 CREATE TABLE IF NOT EXISTS document_operations (
                     workspace TEXT NOT NULL, operation_id TEXT NOT NULL,
                     fingerprint TEXT NOT NULL, document_id TEXT NOT NULL,
@@ -145,8 +150,16 @@ class Database:
                     "ALTER TABLE conversations ADD COLUMN title_generated "
                     "INTEGER NOT NULL DEFAULT 0"
                 )
+            if "origin_task_id" not in conv_cols:
+                conn.execute("ALTER TABLE conversations ADD COLUMN origin_task_id TEXT")
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS conversations_by_origin "
+                "ON conversations(workspace,origin_task_id) WHERE origin_task_id IS NOT NULL"
+            )
 
             extraction_cols = {r[1] for r in conn.execute("PRAGMA table_info(extractions)")}
+            if "source_task_id" not in extraction_cols:
+                conn.execute("ALTER TABLE extractions ADD COLUMN source_task_id TEXT")
             if "pending" not in extraction_cols:
                 conn.execute(
                     "ALTER TABLE extractions ADD COLUMN pending INTEGER NOT NULL DEFAULT 0"

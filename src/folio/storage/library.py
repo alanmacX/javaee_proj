@@ -86,6 +86,12 @@ class DocumentRecords:
             ).fetchone():
                 raise ConversationBusy("当前有任务在使用资料库，请等任务结束后再删除")
             if conn.execute(
+                "SELECT 1 FROM classifications c,json_each(c.document_ids) selected "
+                "WHERE c.workspace=? AND c.status IN ('queued','running') "
+                "AND selected.value=? LIMIT 1", (workspace, document),
+            ).fetchone():
+                raise ConversationBusy("该资料正在分类，请等分类结束后再删除")
+            if conn.execute(
                 "SELECT 1 FROM memories WHERE workspace=? AND document_id=?", (workspace, document)
             ).fetchone():
                 raise ValueError("该文档属于常用信息，请在常用信息中管理")
@@ -143,23 +149,25 @@ class DocumentRecords:
 
     def add_document_once(
         self, workspace: str, name: str, role: str, content: bytes, operation_id: str,
-        *, reuse_existing_name: bool = False,
+        *, reuse_existing_name: bool = False, restore_archived: bool = False,
     ):
-        """Commit an import and its replay receipt together, scoped to one workspace."""
+        """Parse outside write transactions; atomically commit a receipt and its document."""
+        self.workspace(workspace)
         fingerprint = sha256(
             json.dumps([name, role], ensure_ascii=False).encode("utf-8") + b"\0" + content
         ).hexdigest()
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
+
+        def replay(conn):
             old = conn.execute(
-                "SELECT fingerprint,response FROM document_operations "
-                "WHERE workspace=? AND operation_id=?", (workspace, operation_id),
+                "SELECT o.fingerprint,o.response,d.role FROM document_operations o "
+                "LEFT JOIN documents d ON d.workspace=o.workspace AND d.id=o.document_id "
+                "WHERE o.workspace=? AND o.operation_id=?", (workspace, operation_id),
             ).fetchone()
             if old:
                 if old["fingerprint"] != fingerprint and not reuse_existing_name:
                     raise ValueError("该上传操作标识已经用于其他文件，请重新选择文件")
-                return json.loads(old["response"]), False
-            self.workspace(workspace)
+                if not restore_archived or old["role"] == role:
+                    return json.loads(old["response"])
             if reuse_existing_name:
                 existing = conn.execute(
                     "SELECT id,blocks,doc_type,data_types,summary FROM documents "
@@ -177,25 +185,39 @@ class DocumentRecords:
                     self._save_document_operation(
                         conn, workspace, operation_id, fingerprint, document
                     )
-                    return document, False
-            with self._document_transaction(workspace, name, role, content, connection=conn) as (
-                _, document,
-            ):
+                    return document
+            return None
+
+        # Fast replay does not open or parse the file. Restoration is an explicit import option,
+        # never a side effect of retrying an ordinary upload operation.
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if existing := replay(conn):
+                return existing, False
+        with self._prepared_document(workspace, name, role, content) as prepared:
+            with self.connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if existing := replay(conn):
+                    return existing, False
+                self._insert_prepared_document(conn, workspace, prepared)
+                document = prepared["response"]
                 self._save_document_operation(conn, workspace, operation_id, fingerprint, document)
+            prepared["committed"] = True
             return document, True
 
     @staticmethod
     def _save_document_operation(conn, workspace, operation_id, fingerprint, document):
         conn.execute(
-            "INSERT INTO document_operations VALUES (?,?,?,?,?)",
+            "INSERT INTO document_operations VALUES (?,?,?,?,?) "
+            "ON CONFLICT(workspace,operation_id) DO UPDATE SET "
+            "fingerprint=excluded.fingerprint,document_id=excluded.document_id,"
+            "response=excluded.response",
             (workspace, operation_id, fingerprint, document["id"],
              json.dumps(document, ensure_ascii=False)),
         )
 
     @contextmanager
-    def _document_transaction(
-        self, workspace: str, name: str, role: str, content: bytes, *, connection=None
-    ):
+    def _prepared_document(self, workspace: str, name: str, role: str, content: bytes):
         from folio.documents import TEMPLATE_FORMATS, parse
         from folio.documents.metadata import structural_metadata
 
@@ -207,39 +229,48 @@ class DocumentRecords:
         directory = self.root / workspace / "documents"
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / (document + suffix)
+        prepared = {"committed": False}
         try:
             path.write_bytes(content)
             blocks = parse(path)
             meta = structural_metadata(name, role, blocks)
+            prepared.update({
+                "path": path, "blocks": blocks,
+                "response": {
+                    "id": document, "name": name, "role": role,
+                    "block_count": len(blocks), **meta,
+                },
+                "row": (
+                    document, workspace, name, role, str(path),
+                    json.dumps(blocks, ensure_ascii=False), meta["doc_type"],
+                    json.dumps(meta["data_types"], ensure_ascii=False), meta["summary"],
+                ),
+            })
+            yield prepared
+        finally:
+            if not prepared["committed"]:
+                path.unlink(missing_ok=True)
+
+    @staticmethod
+    def _insert_prepared_document(conn, workspace, prepared):
+        conn.execute(
+            "INSERT INTO documents "
+            "(id,workspace,name,role,path,blocks,doc_type,data_types,summary) "
+            "VALUES (?,?,?,?,?,?,?,?,?)", prepared["row"],
+        )
+        document = prepared["response"]
+        if document["role"] == "source":
+            index_source(conn, workspace, document["id"], prepared["blocks"])
+
+    @contextmanager
+    def _document_transaction(
+        self, workspace: str, name: str, role: str, content: bytes, *, connection=None
+    ):
+        with self._prepared_document(workspace, name, role, content) as prepared:
             with self.connect() if connection is None else nullcontext(connection) as conn:
-                conn.execute(
-                    "INSERT INTO documents "
-                    "(id,workspace,name,role,path,blocks,doc_type,data_types,summary) "
-                    "VALUES (?,?,?,?,?,?,?,?,?)",
-                    (
-                        document,
-                        workspace,
-                        name,
-                        role,
-                        str(path),
-                        json.dumps(blocks, ensure_ascii=False),
-                        meta["doc_type"],
-                        json.dumps(meta["data_types"], ensure_ascii=False),
-                        meta["summary"],
-                    ),
-                )
-                if role == "source":
-                    index_source(conn, workspace, document, blocks)
-                yield conn, {
-                    "id": document,
-                    "name": name,
-                    "role": role,
-                    "block_count": len(blocks),
-                    **meta,
-                }
-        except BaseException:
-            path.unlink(missing_ok=True)
-            raise
+                self._insert_prepared_document(conn, workspace, prepared)
+                yield conn, prepared["response"]
+            prepared["committed"] = True
 
     def update_document_classification(
         self,

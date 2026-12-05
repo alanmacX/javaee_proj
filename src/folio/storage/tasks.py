@@ -43,13 +43,17 @@ class TaskRecords:
                     raise ValueError("所选文件不是有效的待填表格")
             if base_artifact_id:
                 base = conn.execute(
-                    "SELECT t.conversation_id FROM artifacts a JOIN tasks t "
+                    "SELECT t.id,t.conversation_id FROM artifacts a JOIN tasks t "
                     "ON t.workspace=a.workspace AND t.id=a.task WHERE a.workspace=? AND a.id=?",
                     (workspace, base_artifact_id),
                 ).fetchone()
                 if base is None:
                     raise NotFoundError("未找到所选生成文件")
-                if base["conversation_id"] != conversation:
+                derived = base["conversation_id"] is None and conn.execute(
+                    "SELECT 1 FROM conversations WHERE workspace=? AND id=? AND origin_task_id=?",
+                    (workspace, conversation, base["id"]),
+                ).fetchone()
+                if base["conversation_id"] != conversation and not derived:
                     raise ValueError("请在生成文件所属对话中继续补全")
             if conversation:
                 active = conn.execute(
@@ -160,8 +164,37 @@ class TaskRecords:
             else:
                 discard_task_artifacts(conn, workspace, task, pending_only=True)
             discard_intermediate_artifacts(conn, workspace, task)
+            conn.execute(
+                "DELETE FROM pending_task_completions WHERE workspace=? AND task=?",
+                (workspace, task),
+            )
             self._add_status_event(conn, task, payload)
         drain_cleanup(self, workspace)
+
+    def stage_task_completion(self, workspace, task, status, result, error, duration_ms):
+        self.task(workspace, task)
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO pending_task_completions "
+                "(workspace,task,status,result,error,duration_ms) "
+                "SELECT workspace,id,?,?,?,? FROM tasks WHERE workspace=? AND id=? "
+                "AND status IN ('queued','running') "
+                "ON CONFLICT(workspace,task) DO UPDATE SET status=excluded.status, "
+                "result=excluded.result,error=excluded.error,duration_ms=excluded.duration_ms",
+                (status, json.dumps(result, ensure_ascii=False) if result is not None else None,
+                 error, duration_ms, workspace, task),
+            )
+
+    def pending_task_completion(self, workspace, task):
+        self.task(workspace, task)
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT status,result,error,duration_ms FROM pending_task_completions "
+                "WHERE workspace=? AND task=?", (workspace, task),
+            ).fetchone()
+        if row is None:
+            return None
+        return {**dict(row), "result": json.loads(row["result"]) if row["result"] else None}
 
     @staticmethod
     def _add_status_event(conn, task: str, payload: dict):
@@ -213,4 +246,9 @@ class TaskRecords:
                 "UPDATE classifications SET status='failed',error=? "
                 "WHERE status IN ('queued','running')",
                 ("服务已重启，分类任务中断",),
+            )
+            conn.execute(
+                "DELETE FROM pending_task_completions WHERE EXISTS "
+                "(SELECT 1 FROM tasks t WHERE t.workspace=pending_task_completions.workspace "
+                "AND t.id=pending_task_completions.task AND t.status='interrupted')"
             )

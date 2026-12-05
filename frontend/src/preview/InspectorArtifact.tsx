@@ -160,6 +160,7 @@ export function InspectorArtifact({
                     docs={docs}
                     initialAddress={target.address}
                     missingAddresses={preview.missing_addresses}
+                    missingTargets={preview.missing_targets}
                     missingFocus={missingFocus}
                     edit={edit}
                     reviewed={artifactReview.reviewedFor(target.id)}

@@ -11,7 +11,7 @@ export type Citation = {
   document_id: string;
   address: string;
   quote: string;
-  source_task_id?: string;
+  source_task_id?: string | null;
 };
 export type ArtifactValue = string | number | boolean;
 export type Patch = {
@@ -83,6 +83,7 @@ export type ExtractionRecord = {
   document_name: string;
   address: string;
   quote: string;
+  source_task_id?: string | null;
   created_at: string;
 };
 export type ClassificationJob = {
@@ -157,6 +158,7 @@ export type ArtifactGridCell = {
   edit_prefix?: string;
   edit_suffix?: string;
   edit_slots?: {
+    pending?: boolean;
     placeholder: string;
     edit_value: ArtifactValue;
     edit_type: string;
@@ -182,6 +184,7 @@ export type Preview = {
   grids?: ArtifactGridData[];
   versions?: ArtifactVersion[];
   missing_addresses?: Record<string, string>;
+  missing_targets?: Record<string, { address: string; placeholder?: string }[]>;
 };
 
 export async function api<T>(url: string, options?: RequestInit): Promise<T> {

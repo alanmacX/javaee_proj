@@ -114,7 +114,9 @@ def test_classification_fallback_and_job_publish_same_effective_labels(tmp_path,
     assert result["recognition_source"] == "结构识别"
     assert all(result[key] == persisted[key] for key in ("doc_type", "data_types", "summary"))
     foreign = store.create_workspace("Other")["id"]
-    other_job = store.create_classification(foreign, [document])["id"]
+    with pytest.raises(NotFoundError):
+        store.create_classification(foreign, [document])
+    other_job = store.create_classification(foreign, [])["id"]
     with pytest.raises(NotFoundError):
         store.complete_classification(foreign, other_job, [result])
 

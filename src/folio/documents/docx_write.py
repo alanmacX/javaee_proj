@@ -20,7 +20,7 @@ from folio.documents.slots import (
     edit_metadata,
     multi_revision_span,
     ordered_slots,
-    revision_entries,
+    revision_candidates,
     revision_span,
     selected_revision,
     slot_span,
@@ -56,7 +56,12 @@ def batch_patches(doc, batches):
                             "address": f"table:{index}/row:{row_index}/cell:{column}",
                             "value": value,
                             "data_type": batch["column_types"].get(labels[column], ""),
-                            "sources": record["sources"],
+                            "sources": record.get("cell_sources", {}).get(
+                                index_in_row,
+                                record.get("cell_sources", {}).get(
+                                    str(index_in_row), record["sources"]
+                                ),
+                            ),
                             **(
                                 {"derivation": derivation}
                                 if (
@@ -143,7 +148,13 @@ class _DocxRevisions:
         item = self.targets.get(address)
         if item is None:
             raise ValueError("不存在或不可写的位置")
-        prior = selected_revision(self.previous, address, placeholder)
+        original = self.originals.get(address)
+        prior = selected_revision(
+            self.previous,
+            address,
+            placeholder,
+            original=target_text(original) if original is not None else None,
+        )
         if isinstance(item, Paragraph):
             if prior is None and address not in self.originals:
                 raise ValueError("位置属于未填写的正文、页眉或页脚，禁止覆盖")
@@ -172,7 +183,7 @@ class _DocxRevisions:
                     raise ValueError("无法确认原有填写值的位置，禁止覆盖")
                 paragraph = paragraphs[original_index]
                 entries = []
-                for entry in revision_entries(self.previous, address):
+                for entry in revision_candidates(self.previous, address, target_text(original)):
                     candidate, _ = _paragraph_slot(original, entry.get("placeholder", ""))
                     if candidate._p is original_paragraph._p:
                         entries.append(entry)
@@ -195,7 +206,7 @@ class _DocxRevisions:
             paragraph, span = _paragraph_slot(item, "")
             value, kind = "", ""
         span_runs(paragraph, *span)
-        return paragraph, span, value, kind
+        return paragraph, span, "" if prior and prior.get("pending") else value, kind
 
 
 def docx_editable_cells(source, original, previous, generated, addresses):
@@ -207,7 +218,10 @@ def docx_editable_cells(source, original, previous, generated, addresses):
     )
     editable = {}
     for address in addresses:
-        entries = revision_entries(previous, address)
+        original_item = revisions.originals.get(address)
+        entries = revision_candidates(
+            previous, address, target_text(original_item) if original_item is not None else None
+        )
         choices = entries if len(entries) > 1 else [None]
         slots = []
         for entry in choices:
@@ -222,7 +236,13 @@ def docx_editable_cells(source, original, previous, generated, addresses):
             )
             prefix = "\n".join([*(p.text for p in paragraphs[:index]), paragraph.text[:start]])
             suffix = "\n".join([paragraph.text[end:], *(p.text for p in paragraphs[index + 1 :])])
-            slots.append({**edit_metadata(value, kind, prefix, suffix), "placeholder": placeholder})
+            slots.append(
+                {
+                    **edit_metadata(value, kind, prefix, suffix),
+                    "placeholder": placeholder,
+                    "pending": bool(entry and entry.get("pending")),
+                }
+            )
         if len(entries) > 1 and slots:
             editable[address] = {"editable": True, "edit_slots": slots}
         elif slots:
@@ -284,7 +304,16 @@ def write_docx(
                     address, patch.get("placeholder", "")
                 )
                 patch["data_type"] = kind or scalar_type(patch["value"])
-                prior = selected_revision(previous, address, patch.get("placeholder", "")) or {}
+                original_item = revisions.originals.get(address)
+                prior = (
+                    selected_revision(
+                        previous,
+                        address,
+                        patch.get("placeholder", ""),
+                        original=target_text(original_item) if original_item is not None else None,
+                    )
+                    or {}
+                )
                 if placeholder := prior.get("placeholder"):
                     patch["placeholder"] = placeholder
             typed_value(patch["value"], patch.get("data_type"), address)

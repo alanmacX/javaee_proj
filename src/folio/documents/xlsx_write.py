@@ -18,6 +18,7 @@ from folio.documents.slots import (
     edit_metadata,
     multi_revision_span,
     ordered_slots,
+    revision_candidates,
     revision_entries,
     revision_span,
     selected_revision,
@@ -80,7 +81,10 @@ def _batch_patches(book, batches, layouts):
                         {
                             "address": f"{title}!{get_column_letter(col)}{row}",
                             "value": value,
-                            "sources": record["sources"],
+                            "sources": record.get("cell_sources", {}).get(
+                                index,
+                                record.get("cell_sources", {}).get(str(index), record["sources"]),
+                            ),
                             "data_type": batch["column_types"].get(label, ""),
                             **(
                                 {"derivation": derivation}
@@ -232,12 +236,12 @@ class _XlsxRevisions:
         text = _cell_text(cell)
         original_cell = self.original_cell(sheet, row, col)
         original = _cell_text(original_cell) if original_cell is not None else None
-        if prior := selected_revision(self.previous, address, placeholder):
+        if prior := selected_revision(self.previous, address, placeholder, original=original):
             value = prior["value"]
             kind = prior.get("data_type") or scalar_type(value)
             written = typed_value(value, kind, address)
             expected = text if cell is not None and same_cell_value(cell, written) else str(written)
-            entries = revision_entries(self.previous, address)
+            entries = revision_candidates(self.previous, address, original)
             span = (
                 multi_revision_span(
                     text,
@@ -249,6 +253,9 @@ class _XlsxRevisions:
                 if len(entries) > 1
                 else revision_span(text, expected, original, prior.get("placeholder", ""))
             )
+            if prior.get("pending"):
+                kind = "date" if cell is not None and is_date_format(cell.number_format) else ""
+                return span, "", kind
             return span, value, kind
         if original is not None and original != text:
             raise ValueError("位置与原待填表格不一致，禁止覆盖")
@@ -270,7 +277,13 @@ def xlsx_editable_cells(source, original, previous, generated, addresses):
         book = resources.enter_context(closing(load_workbook(source, rich_text=True)))
         revisions = _XlsxRevisions(book, _load_template(resources, original), previous, generated)
         for address in addresses:
-            entries = revision_entries(previous, address)
+            try:
+                sheet, row, col = _coordinates(address, book)
+            except ValueError:
+                continue
+            original_cell = revisions.original_cell(sheet, row, col)
+            template_text = _cell_text(original_cell) if original_cell is not None else None
+            entries = revision_candidates(previous, address, template_text)
             choices = entries if len(entries) > 1 else [None]
             slots = []
             for entry in choices:
@@ -287,6 +300,7 @@ def xlsx_editable_cells(source, original, previous, generated, addresses):
                     {
                         **edit_metadata(value, kind, text[:start], text[end:]),
                         "placeholder": placeholder,
+                        "pending": bool(entry and entry.get("pending")),
                     }
                 )
             if len(entries) > 1 and slots:
@@ -311,7 +325,16 @@ def _revise_cells(book, original, patches, previous, generated):
             except ValueError as exc:
                 raise ValueError(f"{exc}：{address}") from exc
             patch.update(address=address, data_type=kind or scalar_type(patch["value"]))
-            prior = selected_revision(previous, address, patch.get("placeholder", "")) or {}
+            original_cell = revisions.original_cell(sheet, row, col)
+            prior = (
+                selected_revision(
+                    previous,
+                    address,
+                    patch.get("placeholder", ""),
+                    original=_cell_text(original_cell) if original_cell is not None else None,
+                )
+                or {}
+            )
             if placeholder := prior.get("placeholder"):
                 patch["placeholder"] = placeholder
             original_cell = revisions.original_cell(sheet, row, col)

@@ -162,20 +162,13 @@ export function WorkspaceView({
     scope,
     resources.docs,
     resources.refresh,
-    (draft, artifact, templateId) => {
-      if (
-        artifact.conversation_id &&
-        artifact.conversation_id !== conversation.selected
-      ) {
-        const source = resources.conversations.find(
-          ({ id }) => id === artifact.conversation_id,
-        );
-        if (source) conversation.selectConversation(source);
-        else {
-          fail(new Error("来源对话已不可用，请重新打开生成文件"));
-          return;
-        }
-      }
+    (draft, artifact, source, templateId) => {
+      resources.setConversations((current) => [
+        source,
+        ...current.filter(({ id }) => id !== source.id),
+      ]);
+      if (source.id !== conversation.selected)
+        conversation.selectConversation(source);
       conversation.setDraft(draft);
       conversation.setTemplateId(templateId ?? "");
       conversation.setBaseArtifact({ id: artifact.id, name: artifact.name });
@@ -279,10 +272,7 @@ export function WorkspaceView({
 
   function continueArtifact(artifact: Supplement) {
     setInspector(false);
-    supplement.continueArtifact({
-      ...artifact,
-      conversation_id: artifact.conversation_id ?? conversation.selected,
-    });
+    supplement.continueArtifact(artifact);
   }
 
   const hasTasks = conversation.tasks.length > 0;
@@ -403,7 +393,7 @@ export function WorkspaceView({
         ) : page === "documents" ? (
           <LibraryPage
             searchAction={searchAction}
-            base={scope.base}
+            scope={scope}
             docs={resources.docs}
             templates={resources.templates}
             sources={resources.sources}

@@ -304,7 +304,7 @@ def seed_campus_workspace(store: Store, workspace: str) -> dict:
     for name, role, content in files:
         created, added = store.add_document_once(
             workspace, name, role, content, f"campus-sample:{role}:{name}",
-            reuse_existing_name=True,
+            reuse_existing_name=True, restore_archived=True,
         )
         if not added:
             continue

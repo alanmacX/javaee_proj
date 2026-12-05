@@ -159,12 +159,12 @@ def test_numeric_copy_requires_value_in_verified_evidence(tmp_path):
 
 
 def test_arithmetic_requires_verified_inputs_and_matching_result(tmp_path):
-    _, _, ops = _ops(tmp_path, "First: 10; second: 5")
+    _, _, ops = _ops(tmp_path, "First: 10 items; second: 5 items")
     derivation = Derivation(operation="sum", output_unit="items", inputs=[
         NumericInput(value=10, unit="items", sources=[_citation("First: 10")]),
         NumericInput(value=5, unit="items", sources=[_citation("second: 5")]),
     ])
-    patch = Patch(address="Total", value=15, sources=[_citation("First: 10; second: 5")],
+    patch = Patch(address="Total", value=15, sources=[_citation("First: 10")],
                   derivation=derivation)
     report = ops.extract([patch])["report"]
     assert report["fields"][0]["derivation"]["operation"] == "sum"

@@ -3,7 +3,7 @@ from pathlib import Path
 
 from folio.documents.text import read_text, text_form_structure
 
-_HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
+_HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*)|[ \t]*)$")
 _FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 _TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$")
 
@@ -96,7 +96,8 @@ def read_markdown(path: Path, add) -> None:
         # ATX heading
         if heading_match := _HEADING.match(line):
             level = len(heading_match.group(1))
-            title = heading_match.group(2).strip()
+            # GFM closing hashes must be preceded by whitespace. C# and C### are content.
+            title = re.sub(r"(?:^|[ \t]+)#+[ \t]*$", "", heading_match.group(2) or "").strip()
             add(f"heading:{heading_idx}/level:{level}", title)
             heading_idx += 1
             i += 1

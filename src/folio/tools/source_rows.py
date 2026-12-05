@@ -57,8 +57,8 @@ def read_source_rows(
             ),
             source.start_row,
         ):
-            values, citations = [], []
-            for column in columns:
+            values, citations, cell_sources = [], [], {}
+            for index, column in enumerate(columns):
                 cell = None if column is None else cells[column - left]
                 if cell is None or cell.value is None or cell.value == "":
                     values.append(None)
@@ -76,12 +76,12 @@ def read_source_rows(
                     address, quote = compact[number], f"{get_column_letter(column)}: {quote}"
                 if not quote or len(quote) > 2000 or quote not in blocks.get(address, ""):
                     raise ValueError(f"无法核对来源单元格：{address}")
-                citations.append(
-                    Citation(document_id=source.document_id, address=address, quote=quote)
-                )
+                citation = Citation(document_id=source.document_id, address=address, quote=quote)
+                citations.append(citation)
+                cell_sources[index] = [citation]
             if not citations:
                 raise ValueError(f"来源行没有可核实的值：{source.sheet}!{number}")
-            rows.append(TableRow(values=values, sources=citations))
+            rows.append(TableRow(values=values, sources=citations, cell_sources=cell_sources))
         if len(rows) != source.end_row - source.start_row + 1:
             raise ValueError("来源区域超出工作表实际行数")
         return rows

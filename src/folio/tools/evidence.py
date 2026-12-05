@@ -116,9 +116,16 @@ def verify_citations(
                 source_task = citation.source_task_id
                 source = store.task(workspace, source_task)
                 current = store.task(workspace, task_id)
+                same_conversation = (
+                    current["conversation_id"]
+                    and source["conversation_id"] == current["conversation_id"]
+                )
+                derived_origin = False
+                if current["conversation_id"] and not same_conversation:
+                    session = store.conversation(workspace, current["conversation_id"])
+                    derived_origin = session.get("origin_task_id") == source_task
                 if source_task != task_id and (
-                    not current["conversation_id"]
-                    or source["conversation_id"] != current["conversation_id"]
+                    not (same_conversation or derived_origin)
                     or source["status"] != "completed"
                 ):
                     raise ValueError("指令引用须来自本次任务或同一对话中已完成的任务")

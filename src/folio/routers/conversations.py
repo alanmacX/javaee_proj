@@ -23,6 +23,11 @@ def create_conversation(workspace: str, body: WorkspaceInput, runtime: RuntimeDe
     return runtime.store.create_conversation(workspace, body.name)
 
 
+@router.post("/artifacts/{artifact_id}/conversation")
+def continue_artifact(workspace: str, artifact_id: str, runtime: RuntimeDep):
+    return runtime.store.conversation_for_artifact(workspace, artifact_id)
+
+
 @router.get("/conversations/{conversation_id}")
 def conversation_detail(
     workspace: str,

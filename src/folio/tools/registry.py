@@ -5,7 +5,7 @@ from langchain_core.tools import tool
 from pydantic import Field
 
 from folio.tools.events import record_tool
-from folio.tools.models import Patch, ReplacementPair, RowBatch, SummaryRow
+from folio.tools.models import MissingTarget, Patch, ReplacementPair, RowBatch, SummaryRow
 from folio.tools.summaries import fill_summary, read_request_summary, read_result_summary
 
 
@@ -82,6 +82,7 @@ def register_tools(ops, actor: str):
         base_artifact_id: str | None = None,
         missing: list[str] | None = None,
         notices: list[str] | None = None,
+        missing_targets: dict[str, list[MissingTarget]] | None = None,
     ) -> dict:
         """Fill blank/placeholder locations in a copy of an existing form.
 
@@ -92,10 +93,13 @@ def register_tools(ops, actor: str):
         with an Excel sheet, inclusive row bounds, and column letters in target order.
         For a derived numeric cell, set rows[].derivations[column_index] with its arithmetic
         operation, cited inputs and units. Column indexes are zero-based in headers/values order.
+        Input units must match the source; cite separate unit headers with unit_sources.
         Null skips a value. Continue the same Excel, Word, TXT or Markdown with base_artifact_id
         from the latest successful fill. Read the current structure and use its header_row
         and next_row for the shown header. Excel fills may also report validation.append_start.
-        Report unfilled data in missing, including its full target cell address when known.
+        Bind each numeric column to an unambiguous quote via rows[].cell_sources[column_index].
+        Report unfilled data in missing; use missing_targets[description]=[{address,placeholder}]
+        for explicit target positions. Use [] for a missing item with no document position.
         Report limitations in notices.
         """
         return _receipt(
@@ -108,6 +112,7 @@ def register_tools(ops, actor: str):
                 notices,
                 batches=batches or [],
                 base_artifact_id=base_artifact_id,
+                missing_targets=missing_targets,
                 summary=fill_summary(len(patches or []), batches or []),
             )
         )
@@ -121,13 +126,18 @@ def register_tools(ops, actor: str):
         sheet_name: str = "汇总表",
         notes: str = "",
         missing: list[str] | None = None,
+        missing_targets: dict[str, list[MissingTarget]] | None = None,
     ) -> dict:
         """Generate a new Excel or Word table without a template, using cited data.
 
+        Bind numeric columns to unambiguous quotes using rows[].cell_sources[column_index].
         Direct numeric cells must match their quotes. Derived numeric cells require
         rows[].derivations[column_index], using zero-based columns/values order, with
         the arithmetic operation, cited numeric inputs, input units and output unit.
-        Include the full target cell address in each missing entry when known.
+        Use missing_targets[description]=[{address,placeholder}] for explicit positions, []
+        for items without positions. Addition/subtraction must use identical units; product
+        and quotient output units must match unit algebra (dimensionless is '1').
+        Cite separate unit headers with inputs[].unit_sources; unit strings alone are not proof.
         """
         return _receipt(
             execute(
@@ -140,6 +150,7 @@ def register_tools(ops, actor: str):
                 sheet_name,
                 notes,
                 missing,
+                missing_targets=missing_targets,
                 summary=f"{len(rows)} 行",
             )
         )
