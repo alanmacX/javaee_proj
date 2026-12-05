@@ -86,6 +86,7 @@ export type ClassificationJob = {
     doc_type: string;
     data_types: string[];
     summary: string;
+    recognition_source?: "结构识别" | "语义识别";
   }[];
 };
 export type SeedResult = {

@@ -59,7 +59,7 @@ uv run uvicorn folio.api:app --host 127.0.0.1 --port 8000
 | GET | `/api/workspaces/{w}/search?q=...&limit=...` | 搜索当前工作区的资料原文、常用信息、生成文件与对话 |
 | POST | `/api/workspaces/{w}/seed` | 一键导入纯校园场景四格式演示资料与模板 |
 | POST | `/api/workspaces/{w}/classify` | **异步智能识别分类接口**（返回 202 任务 ID） |
-| GET | `/api/workspaces/{w}/classify/{id}` | 查询异步文档分类与数据类型识别结果 |
+| GET | `/api/workspaces/{w}/classify/{id}` | 查询异步分类状态与结果，新任务的 `items[].recognition_source` 标明结构识别或语义识别 |
 | GET / POST / DELETE | `/api/workspaces/{w}/documents[/{id}]` | 上传、查看、下载或移除源文档与表格模板 |
 | GET / DELETE | `/api/workspaces/{w}/extractions[/{id}]` | 查询或删除 SQLite 结构化提取入库记录 |
 | GET | `/api/workspaces/{w}/extractions/export` | 将已入库的提取数据导出为格式规范的 `.xlsx` 台账 |
@@ -79,6 +79,7 @@ src/folio/
   agent.py         Deep Agents 编排配置、子 Agent 边界与高效执行提示词
   tools/           八个自定义工具、混合检索、逐字引用校验与入库落盘
   services/artifacts.py 生成文件预览、人工修订发布、版本历史与原文依据报告
+  services/classification.py 异步资料分类、识别来源标记与结构回退
   services/search.py 工作区聚合搜索与原文摘录
   documents/       五种格式的结构化解析、表格网格、类型识别、模板写回、汇总制表与中文排版
   campus_seed.py   纯校园场景（大创/竞赛/成绩/通讯录）四格式样本与双模板生成
@@ -87,6 +88,7 @@ src/folio/
   config.py        环境变量与默认配置
 frontend/          React 19 + TypeScript + Vite visionOS 分层玻璃工作台
   src/workspace/   工作区导航和 Spotlight 全局搜索
+  src/library/     资料库上传、分类进度、列表过滤与文件操作
   src/preview/     生成文件网格预览（含 artifact-grid.css）、逐格原文核对、在线微调与版本切换
   src/settings/    外观、模型与高级运行参数（含 advanced-runtime.css）
 scripts/           命令行演示脚本与全流程准确率/响应时间验收脚本

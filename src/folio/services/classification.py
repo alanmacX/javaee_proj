@@ -85,18 +85,25 @@ def run_classification(
         for summary in candidates:
             doc = store.document(workspace, summary["id"])
             metadata = structural_metadata(doc["name"], doc["role"], doc["blocks"])
+            recognition_source = "结构识别"
             if model is not None:
                 try:
                     metadata = _classify(model, doc, metadata)
-                except Exception:
-                    logger.debug("LLM classification fallback for %s", doc["id"])
+                except Exception as exc:
+                    logger.warning(
+                        "分类回退为结构识别（%s）: document_id=%s",
+                        type(exc).__name__,
+                        doc["id"],
+                    )
                 else:
                     store.update_document_classification(workspace, doc["id"], **metadata)
+                    recognition_source = "语义识别"
             results.append(
                 {
                     "document_id": doc["id"],
                     "name": doc["name"],
                     "role": doc["role"],
+                    "recognition_source": recognition_source,
                     **metadata,
                 }
             )

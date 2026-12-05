@@ -22,6 +22,7 @@ type Props = {
   library: ReturnType<typeof useLibraryActions>;
   composerRef: RefObject<HTMLTextAreaElement | null>;
   focusComposer: () => void;
+  selectTemplate: (id: string, startDraft?: boolean) => void;
   navigate: (page: Page) => void;
   setMemoryEdit: (edit: MemoryEdit) => void;
   openPreview: OpenPreview;
@@ -35,6 +36,7 @@ export function ConversationPage({
   library,
   composerRef,
   focusComposer,
+  selectTemplate,
   navigate,
   setMemoryEdit,
   openPreview,
@@ -64,18 +66,6 @@ export function ConversationPage({
     upload,
   } = library;
   const hasTasks = tasks.length > 0;
-
-  function selectTemplate(id: string, startDraft = false) {
-    const previous = templates.find((template) => template.id === templateId);
-    const next = templates.find((template) => template.id === id);
-    if (
-      (previous && draft.trim() === `用我的资料填写《${previous.name}》`) ||
-      (startDraft && !draft.trim())
-    ) {
-      setDraft(next ? `用我的资料填写《${next.name}》` : "");
-    }
-    setTemplateId(id);
-  }
 
   return (
     <>

@@ -5,6 +5,7 @@ import { ConversationPage } from "../conversation/ConversationPage";
 import { useConversation } from "../conversation/useConversation";
 import { LibraryPage } from "../library/LibraryPage";
 import { useLibraryActions } from "../library/useLibraryActions";
+import { useLibraryClassification } from "../library/useLibraryClassification";
 import { MemoriesPage } from "../memories/MemoriesPage";
 import { useMemoryEditor } from "../memories/useMemoryEditor";
 import { Inspector, type InspectorTab } from "../preview/Inspector";
@@ -84,6 +85,15 @@ export function WorkspaceView({
     [scope],
   );
   const resources = useWorkspaceResources(scope, fail);
+  const classification = useLibraryClassification({
+    scope,
+    enabled: page === "documents",
+    hasDocuments: resources.sources.length + resources.templates.length > 0,
+    refresh: resources.refresh,
+    fail,
+    setError,
+    notify: setNotice,
+  });
   const conversation = useConversation({
     scope,
     conversations: resources.conversations,
@@ -119,6 +129,21 @@ export function WorkspaceView({
     focusComposer();
   }
 
+  function selectTemplate(id: string, startDraft = false) {
+    const previous = resources.templates.find(
+      (template) => template.id === conversation.templateId,
+    );
+    const next = resources.templates.find((template) => template.id === id);
+    if (
+      (previous &&
+        conversation.draft.trim() === `用我的资料填写《${previous.name}》`) ||
+      (startDraft && !conversation.draft.trim())
+    ) {
+      conversation.setDraft(next ? `用我的资料填写《${next.name}》` : "");
+    }
+    conversation.setTemplateId(id);
+  }
+
   const supplement = useSupplement(
     scope,
     resources.docs,
@@ -136,8 +161,7 @@ export function WorkspaceView({
     setError,
     setNotice,
     onTemplateUpload: (id) => {
-      conversation.setTemplateId(id);
-      navigate("agent");
+      if (page === "agent") conversation.setTemplateId(id);
     },
     onDefaultTemplate: (id) =>
       conversation.setTemplateId((current) => current || id),
@@ -316,6 +340,7 @@ export function WorkspaceView({
             library={library}
             composerRef={composerRef}
             focusComposer={focusComposer}
+            selectTemplate={selectTemplate}
             navigate={navigate}
             setMemoryEdit={memory.setMemoryEdit}
             openPreview={openPreview}
@@ -347,8 +372,15 @@ export function WorkspaceView({
             memoryDocuments={resources.memoryDocuments}
             uploading={library.uploading}
             seeding={library.seeding}
+            isClassifying={classification.isClassifying}
+            onClassify={classification.classify}
+            onUpload={library.upload}
             active={!!conversation.active}
             openPreview={openPreview}
+            onFillTemplate={(id) => {
+              selectTemplate(id);
+              returnToComposer();
+            }}
             requestRemoval={library.removal.requestRemoval}
             seedCampusSamples={library.seedCampusSamples}
             pickTemplate={library.pickTemplate}

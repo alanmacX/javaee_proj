@@ -87,7 +87,7 @@ def test_template_upload_rejects_source_only_formats(tmp_path, suffix):
             files={"file": ("form" + suffix, _pdf(b"Source") if suffix == ".pdf" else b"Text")},
         )
         assert response.status_code == 422
-        assert "待填模板仅支持 .docx、.xlsx" in response.json()["detail"]
+        assert "待填表格仅支持 .docx、.xlsx" in response.json()["detail"]
         assert app.state.store.documents(workspace) == []
 
 

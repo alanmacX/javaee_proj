@@ -135,7 +135,7 @@ class DocumentRecords:
         self.workspace(workspace)
         suffix = Path(name).suffix.lower()
         if role == "template" and suffix not in TEMPLATE_FORMATS:
-            raise ValueError("待填模板仅支持 .docx、.xlsx 格式")
+            raise ValueError("待填表格仅支持 .docx、.xlsx 格式")
         document = uid()
         directory = self.root / workspace / "documents"
         directory.mkdir(parents=True, exist_ok=True)

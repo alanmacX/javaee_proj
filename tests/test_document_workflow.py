@@ -92,6 +92,7 @@ def test_seed_and_no_model_classification_reports_structure(tmp_path):
             time.sleep(0.02)
         assert state["status"] == "completed"
         assert len(state["items"]) == 6
+        assert {item["recognition_source"] for item in state["items"]} == {"结构识别"}
         metadata = {item["name"]: item for item in state["items"]}
         assert metadata["大创项目立项与阶段进展报告.docx"]["doc_type"] == "Word 文档"
         grades = metadata["软件工程课程成绩与实践学时表.xlsx"]
@@ -124,8 +125,34 @@ def test_async_classification_persists_validated_model_labels(tmp_path):
             time.sleep(0.02)
         assert state["status"] == "completed"
         assert state["items"][0]["doc_type"] == "Packing List"
+        assert state["items"][0]["recognition_source"] == "语义识别"
         assert state["items"][0]["data_types"] == ["基础文本", "Tracking"]
         assert client.get(base + "/documents").json()[0]["doc_type"] == "Packing List"
+
+
+def test_invalid_classification_reports_structural_fallback(tmp_path):
+    model = ScriptedModel(model="deepseek-chat", api_key="test")
+    model.responses = [AIMessage(content="invalid model output")]
+    with TestClient(create_app(Settings(data_dir=tmp_path), model=model)) as client:
+        workspace = client.post("/api/workspaces", json={"name": "Work"}).json()["id"]
+        base = f"/api/workspaces/{workspace}"
+        doc = client.post(
+            base + "/documents", files={"file": ("manifest.txt", b"Box A, tracking 101")}
+        ).json()
+        ticket = client.post(base + "/classify").json()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            state = client.get(f"{base}/classify/{ticket['id']}").json()
+            if state["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.02)
+        assert state["status"] == "completed"
+        assert state["items"][0]["recognition_source"] == "结构识别"
+        assert state["items"][0]["doc_type"] == doc["doc_type"]
+    log = (tmp_path / "logs" / "folio.log").read_text(encoding="utf-8")
+    assert "WARNING folio.services.classification" in log
+    assert "分类回退为结构识别（ValidationError）" in log
+    assert "invalid model output" not in log
 
 
 def test_generate_summary_table_xlsx_and_docx(tmp_path):

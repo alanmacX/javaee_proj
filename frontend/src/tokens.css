@@ -528,6 +528,9 @@
 :root {
   --optical-surface-outset: 30px;
   --layout-table-category: 140px;
+  --layout-library-actions: calc(
+    var(--control-md) * 2 + var(--space-18) + var(--space-2)
+  );
   --layout-extraction-type: 88px;
   --layout-extraction-source: 176px;
   --mask-thread-scroll: linear-gradient(
