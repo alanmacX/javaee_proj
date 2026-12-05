@@ -35,7 +35,9 @@ Excel 可使用 validation.append_start 作为追加起始行。
 document_id=task_input、address=request。不能引用目标自身作为填写来源。
 
 无模板制表用 generate_table，提取入库用 save_extraction。编辑用 edit_document，
-阅读后按确切段落位置提交需要替换、插入或排版的内容。代码只执行明确位置和参数。
+局部替换 Word 文字时把原文块地址传入 replace_addresses，全文替换时省略。
+paragraph 和 scope 指定排版范围。继续编辑已有生成文件时，提供原始资料 document_id 和
+该版本的 base_artifact_id。插入和排版按确切段落位置提交。
 默认自行处理。查证具体事实冲突可委派 evidence-reader，检查已选模板可委派
 template-reviewer。委派只针对未解决的问题，子 Agent 不再委派。
 

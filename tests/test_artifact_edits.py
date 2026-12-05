@@ -54,7 +54,7 @@ def _filled(store, workspace, name, contents, patches, missing):
         }
     )
     assert "error" not in result, result
-    store.finish_task(task_id, "completed")
+    store.finish_task(workspace, task_id, "completed")
     return task_id, template["id"], result["artifact_id"]
 
 
@@ -107,6 +107,11 @@ def test_excel_edit_preserves_evidence_styles_formulas_and_prior_download(worksp
     assert cells["登记!C2"]["editable"]
     assert cells["登记!B2"]["edit_type"] == "number"
     assert cells["登记!C6"]["edit_type"] == "date"
+
+    for changes in ([], [("登记!C2", " ")], [("登记!C2", "待填")], [("登记!B2", 12)]):
+        response = _edit(client, url, changes, [missing[0]])
+        assert response.status_code == 422
+        assert "登记!C2" in response.text
 
     for address in ["登记!A1", "登记!D2", "登记!B4", "登记!E2", "登记!G2"]:
         assert not cells.get(address, {}).get("editable")
@@ -192,12 +197,14 @@ def test_word_edit_preserves_styled_runs_headers_and_merged_cells(workspace_clie
     raw = _bytes(document)
     address = "table:0/row:1/cell:0"
     slot = "table:0/row:1/cell:1"
-    _, template, artifact = _filled(store, workspace, "登记.docx", raw, [(address, "A")], ["仓库"])
+    missing = f"仓库（{slot}）"
+    _, template, artifact = _filled(store, workspace, "登记.docx", raw, [(address, "A")], [missing])
     base = f"/api/workspaces/{workspace}"
     url = f"{base}/artifacts/{artifact}"
     cells = _grid_cells(client.get(url).json())
     assert cells[address]["editable"]
     assert cells[slot]["editable"]
+    assert _edit(client, url, [], [missing]).status_code == 422
     for protected in [
         "table:0/row:0/cell:0",
         "table:0/row:1/cell:2",
@@ -207,7 +214,7 @@ def test_word_edit_preserves_styled_runs_headers_and_merged_cells(workspace_clie
         assert not cells.get(protected, {}).get("editable")
         assert _edit(client, url, [(protected, "越权")]).status_code == 422
 
-    response = _edit(client, url, [(address, "B"), (slot, "东库")], ["仓库"])
+    response = _edit(client, url, [(address, "B"), (slot, "东库")], [missing])
     assert response.status_code == 201, response.text
     revised = response.json()
     assert revised["report"]["missing"] == []
@@ -308,7 +315,7 @@ def test_generated_tables_allow_revisions_without_a_template(
         }
     )
     assert "error" not in artifact, artifact
-    store.finish_task(task, "completed")
+    store.finish_task(workspace, task, "completed")
     base = f"/api/workspaces/{workspace}/artifacts"
     url = f"{base}/{artifact['artifact_id']}"
     assert _edit(client, url, [(header, "越权")]).status_code == 422

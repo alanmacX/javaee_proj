@@ -76,7 +76,7 @@ export function Turns({
         : "smooth",
       block: "end",
     });
-  }, [tasks.length, lastStatus]);
+  }, [latestTask?.id, lastStatus]);
   return (
     <div className="turns">
       {tasks.map((task) => {

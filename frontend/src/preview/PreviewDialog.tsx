@@ -56,9 +56,10 @@ export function PreviewDialog({
   const [missingFocus, setMissingFocus] = useState(
     initialTarget.showMissing ? 1 : 0,
   );
-  const [citeSelection, setCiteSelection] = useState<CiteSelection | null>(
-    null,
-  );
+  const [citation, setCitation] = useState<{
+    targetId: string;
+    selection: CiteSelection;
+  } | null>(null);
   const {
     target,
     preview,
@@ -70,6 +71,11 @@ export function PreviewDialog({
     edit,
     saving,
   } = useArtifactEditing(scope, initialTarget, pageOffset, artifactDrafts);
+  const citeSelection =
+    citation?.targetId === target.id ? citation.selection : null;
+  function setCiteSelection(selection: CiteSelection | null) {
+    setCitation(selection && { targetId: target.id, selection });
+  }
   const base = scope.base;
   const source =
     target.kind === "document"
@@ -142,6 +148,7 @@ export function PreviewDialog({
           activeId={target.id}
           saving={saving}
           onSelect={(id) => {
+            setCiteSelection(null);
             setOffset(null);
             setPreviewTab(null);
             setMissingFocus(0);
@@ -257,7 +264,7 @@ export function PreviewDialog({
               {showContent &&
                 (preview.blocks.length ? (
                   <DocumentContent
-                    key={preview.offset}
+                    key={`${target.id}-${preview.offset}`}
                     blocks={preview.blocks}
                     highlighted={target.address}
                     asBlocks={hasGrid}
@@ -274,6 +281,7 @@ export function PreviewDialog({
         </div>
         {onCite && preview && !loading && showContent && preview.blocks.length > 0 && (
           <CiteBar
+            key={target.id}
             selection={citeSelection}
             onClear={() => setCiteSelection(null)}
             onSubmit={(comment) => {

@@ -26,18 +26,25 @@ def _searchable_report_summary(report_json: str) -> str:
 class ResultRecords:
     def save_artifact(self, workspace, task, artifact, path, report, name, records=()):
         with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            owner = conn.execute(
+                "SELECT status FROM tasks WHERE workspace=? AND id=?", (workspace, task)
+            ).fetchone()
+            if owner is None:
+                raise NotFoundError("未找到该任务")
+            if records and owner["status"] not in {"queued", "running"}:
+                raise ValueError("已结束的任务无法继续提取记录")
             parent_id = report.get("parent_artifact_id")
             if base_id := parent_id or report.get("base_artifact_id"):
                 # Serialize competing continuations before publishing a new artifact.
-                conn.execute("BEGIN IMMEDIATE")
                 base = conn.execute(
-                    f"SELECT {_SUPERSEDED} AS superseded FROM artifacts AS a "
-                    "WHERE a.id=? AND a.workspace=? AND a.task=?",
-                    (base_id, workspace, task),
+                    f"SELECT task,{_SUPERSEDED} AS superseded FROM artifacts AS a "
+                    "WHERE a.id=? AND a.workspace=?",
+                    (base_id, workspace),
                 ).fetchone()
-                if parent_id and base is None:
+                if base is None or (parent_id and base["task"] != task):
                     raise NotFoundError("未找到生成的文件")
-                if base is not None and base["superseded"]:
+                if base["task"] == task and base["superseded"]:
                     if parent_id:
                         raise ArtifactSuperseded("该生成文件已有新版本，请在最新版本上修改")
                     raise ValueError("该基础产物在本任务中已有更新，请使用最新产物继续填写")
@@ -58,7 +65,8 @@ class ResultRecords:
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT a.id,a.name,json_extract(a.report,'$.kind') AS kind,"
-                "json_extract(a.report,'$.template_id') AS template_id "
+                "json_extract(a.report,'$.template_id') AS template_id,"
+                "json_extract(a.report,'$.document_id') AS document_id "
                 "FROM artifacts a JOIN tasks t ON t.id=a.task AND t.workspace=a.workspace "
                 "WHERE a.workspace=? AND t.conversation_id=? "
                 f"AND NOT {_SUPERSEDED} ORDER BY a.rowid DESC LIMIT 20",
@@ -103,9 +111,9 @@ class ResultRecords:
             conn.execute(
                 "INSERT INTO extractions "
                 "(id,workspace,task_id,artifact_id,record_group,field_name,field_value,"
-                "data_type,document_id,document_name,address,quote) "
+                "data_type,document_id,document_name,address,quote,pending) "
                 "VALUES (:id,:workspace,:task_id,:artifact_id,:record_group,:field_name,"
-                ":field_value,:data_type,:document_id,:document_name,:address,:quote)",
+                ":field_value,:data_type,:document_id,:document_name,:address,:quote,1)",
                 row,
             )
 
@@ -113,7 +121,9 @@ class ResultRecords:
         self.workspace(workspace)
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM extractions WHERE workspace=? ORDER BY rowid DESC",
+                "SELECT id,workspace,task_id,artifact_id,record_group,field_name,field_value,"
+                "data_type,document_id,document_name,address,quote,created_at FROM extractions "
+                "WHERE workspace=? AND pending=0 ORDER BY rowid DESC",
                 (workspace,),
             ).fetchall()
         return [dict(r) for r in rows]
@@ -122,32 +132,47 @@ class ResultRecords:
         self.workspace(workspace)
         with self.connect() as conn:
             cur = conn.execute(
-                "DELETE FROM extractions WHERE workspace=? AND id=?",
+                "DELETE FROM extractions WHERE workspace=? AND id=? AND pending=0",
                 (workspace, extraction_id),
             )
             if cur.rowcount == 0:
                 raise NotFoundError("未找到该提取记录")
 
-    def create_classification(self, workspace: str) -> dict:
+    def active_classification(self, workspace: str, document_ids: list[str] | None = None):
+        self.workspace(workspace)
+        sql = (
+            "SELECT id,workspace,status,created_at FROM classifications "
+            "WHERE workspace=? AND status IN ('queued','running')"
+        )
+        params = [workspace]
+        if document_ids is not None:
+            sql += " AND document_ids=?"
+            params.append(json.dumps(sorted(set(document_ids))))
+        with self.connect() as conn:
+            row = conn.execute(sql + " ORDER BY rowid DESC LIMIT 1", params).fetchone()
+        return {**dict(row), "items": [], "error": None} if row else None
+
+    def create_classification(self, workspace: str, document_ids: list[str]) -> dict:
         self.workspace(workspace)
         job_id = uid()
         with self.connect() as conn:
             conn.execute(
-                "INSERT INTO classifications (id, workspace, status) VALUES (?, ?, 'queued')",
-                (job_id, workspace),
+                "INSERT INTO classifications (id,workspace,document_ids) VALUES (?,?,?)",
+                (job_id, workspace, json.dumps(sorted(set(document_ids)))),
             )
         return self.classification(workspace, job_id)
 
     def set_classification(
-        self, job_id: str, status: str, items: list[dict] | None = None, error: str | None = None
+        self, workspace: str, job_id: str, status: str, items=None, error: str | None = None
     ):
         with self.connect() as conn:
             conn.execute(
-                "UPDATE classifications SET status=?, items=?, error=? WHERE id=?",
+                "UPDATE classifications SET status=?, items=?, error=? WHERE workspace=? AND id=?",
                 (
                     status,
                     json.dumps(items or [], ensure_ascii=False),
                     error,
+                    workspace,
                     job_id,
                 ),
             )
@@ -156,7 +181,8 @@ class ResultRecords:
         self.workspace(workspace)
         with self.connect() as conn:
             row = conn.execute(
-                "SELECT * FROM classifications WHERE workspace=? AND id=?",
+                "SELECT id,workspace,status,items,error,created_at FROM classifications "
+                "WHERE workspace=? AND id=?",
                 (workspace, job_id),
             ).fetchone()
         if row is None:
@@ -164,6 +190,45 @@ class ResultRecords:
         item = dict(row)
         item["items"] = json.loads(item["items"] or "[]")
         return item
+
+    def artifact_summaries(self, workspace: str, task_ids: list[str]):
+        if not task_ids:
+            return []
+        slots = ",".join("?" for _ in task_ids)
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT a.task,a.id,a.name,json_extract(a.report,'$.kind') AS kind,"
+                "json_extract(a.report,'$.template_id') AS template_id,"
+                "json_extract(a.report,'$.missing') AS missing,"
+                "json_extract(a.report,'$.notices') AS notices,"
+                "coalesce(json_array_length(a.report,'$.patches'),"
+                "json_array_length(a.report,'$.fields'),0) AS field_count,"
+                "coalesce(json_array_length(a.report,'$.operations'),0) AS operation_count,"
+                "(SELECT count(DISTINCT json_extract(s.value,'$.document_id')) "
+                "FROM json_each(a.report,CASE WHEN json_type(a.report,'$.fields')='array' "
+                "THEN '$.fields' ELSE '$.patches' END) f, json_each(f.value,'$.sources') s) "
+                "AS source_count FROM artifacts a "
+                f"WHERE a.workspace=? AND a.task IN ({slots}) AND NOT {_SUPERSEDED} "
+                "ORDER BY a.rowid",
+                (workspace, *task_ids),
+            ).fetchall()
+        return [
+            {
+                "task": row["task"],
+                "id": row["id"],
+                "name": row["name"],
+                "report": {
+                    "kind": row["kind"],
+                    "template_id": row["template_id"],
+                    "missing": json.loads(row["missing"] or "[]"),
+                    "notices": json.loads(row["notices"] or "[]"),
+                    "field_count": row["field_count"],
+                    "source_count": row["source_count"],
+                    "operation_count": row["operation_count"],
+                },
+            }
+            for row in rows
+        ]
 
     def artifacts(self, workspace: str, task: str):
         with self.connect() as conn:

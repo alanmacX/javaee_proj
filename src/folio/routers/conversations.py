@@ -1,9 +1,9 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from folio.routers.dependencies import RuntimeDep
 from folio.routers.workspaces import WorkspaceInput
-from folio.services.artifacts import task_detail
+from folio.services.artifacts import conversation_history
 
 router = APIRouter(prefix="/api/workspaces/{workspace}")
 
@@ -24,17 +24,17 @@ def create_conversation(workspace: str, body: WorkspaceInput, runtime: RuntimeDe
 
 
 @router.get("/conversations/{conversation_id}")
-def conversation_detail(workspace: str, conversation_id: str, runtime: RuntimeDep):
-    store = runtime.store
-    session = store.conversation(workspace, conversation_id)
-    runtime.titles.schedule(workspace, conversation_id)
-    return {
-        **session,
-        "tasks": [
-            task_detail(store, workspace, task["id"])
-            for task in store.conversation_tasks(workspace, conversation_id)
-        ],
-    }
+def conversation_detail(
+    workspace: str,
+    conversation_id: str,
+    runtime: RuntimeDep,
+    limit: int = Query(30, ge=1, le=100),
+    before: str | None = None,
+):
+    history = conversation_history(runtime.store, workspace, conversation_id, limit, before)
+    if before is None:
+        runtime.titles.schedule(workspace, conversation_id)
+    return history
 
 
 @router.post("/conversations/{conversation_id}/title")

@@ -1,7 +1,7 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
 import type { Block } from "./api";
 import { addressLabel } from "./library/documentLabels";
-import type { CiteSelection } from "./preview/CiteBar";
+import type { CiteSelection, SheetRange } from "./preview/CiteBar";
 
 function columnIndex(label: string) {
   return (
@@ -22,6 +22,14 @@ const STRUCTURAL_ADDR_RE =
   /^(?:paragraph:\d+|line:\d+\/offset:\d+|heading:\d+\/level:\d+|code:\d+\/offset:\d+|header:\d+\/paragraph:\d+|footer:\d+\/paragraph:\d+|table:\d+\/.*|.+!\$?[A-Za-z]+\$?\d+)$/;
 
 type CellCoord = { sheet: string; row: number; col: number };
+type SheetCell = { block: Block; row: number; column: number };
+
+function inRange(range: SheetRange, row: number, column: number) {
+  return (
+    row >= range.firstRow && row <= range.lastRow &&
+    column >= range.firstCol && column <= range.lastCol
+  );
+}
 
 function selectWithKeyboard(
   event: KeyboardEvent<HTMLElement>,
@@ -62,10 +70,7 @@ export function DocumentContent({
   const isSelected = (address?: string) =>
     Boolean(address && selectedSet.has(address));
 
-  const sheets = new Map<
-    string,
-    { block: Block; row: number; column: number }[]
-  >();
+  const sheets = new Map<string, SheetCell[]>();
   for (const block of blocks) {
     const match = block.address.match(/^(.*)!\$?([A-Za-z]+)\$?(\d+)$/);
     if (match) {
@@ -81,7 +86,7 @@ export function DocumentContent({
 
   function emitSheetRange(
     sheet: string,
-    lookup: Map<string, Block>,
+    cells: SheetCell[],
     a: CellCoord,
     b: CellCoord,
   ) {
@@ -90,23 +95,21 @@ export function DocumentContent({
     const r1 = Math.max(a.row, b.row);
     const c0 = Math.min(a.col, b.col);
     const c1 = Math.max(a.col, b.col);
-    const addresses: string[] = [];
-    const texts: string[] = [];
-    for (let r = r0; r <= r1; r++) {
-      for (let c = c0; c <= c1; c++) {
-        const addr = `${sheet}!${columnLabel(c)}${r}`;
-        addresses.push(addr);
-        const text = lookup.get(`${r}:${c}`)?.text?.trim();
-        if (text) texts.push(text);
-      }
-    }
+    const range = {
+      sheet, firstRow: r0, lastRow: r1, firstCol: c0, lastCol: c1,
+    };
+    const texts = cells
+      .filter(({ row, column }) => inRange(range, row, column))
+      .sort((x, y) => x.row - y.row || x.column - y.column)
+      .map(({ block }) => block.text.trim())
+      .filter(Boolean);
     const startRef = `${columnLabel(c0)}${r0}`;
     const endRef = `${columnLabel(c1)}${r1}`;
     const label =
       startRef === endRef
         ? `${sheet}!${startRef}`
         : `${sheet}!${startRef}:${endRef}`;
-    onSelect({ label, addresses, preview: texts.slice(0, 6).join(" | ") });
+    onSelect({ label, range, preview: texts.slice(0, 6).join(" | ") });
   }
 
   function selectBlockAt(index: number, shift: boolean) {
@@ -129,8 +132,7 @@ export function DocumentContent({
       return;
     }
     if (
-      selection &&
-      selection.addresses.length === 1 &&
+      selection?.addresses?.length === 1 &&
       selection.addresses[0] === block.address
     ) {
       setBlockAnchor(null);
@@ -165,10 +167,10 @@ export function DocumentContent({
           function selectCell(row: number, col: number, extend: boolean) {
             const coord = { sheet: name, row, col };
             if (extend && sheetAnchor?.sheet === name) {
-              emitSheetRange(name, lookup, sheetAnchor, coord);
+              emitSheetRange(name, cells, sheetAnchor, coord);
             } else {
               setSheetAnchor(coord);
-              emitSheetRange(name, lookup, coord, coord);
+              emitSheetRange(name, cells, coord, coord);
             }
           }
           return (
@@ -206,7 +208,10 @@ export function DocumentContent({
                             `${name}!${columnLabel(column)}${row}`;
                           const cls = [
                             isHighlighted(addr) ? "highlighted" : "",
-                            isSelected(addr) ? "selected-cite" : "",
+                            selection?.range?.sheet === name &&
+                            inRange(selection.range, row, column)
+                              ? "selected-cite"
+                              : "",
                             onSelect ? "citeable" : "",
                           ]
                             .filter(Boolean)
@@ -237,7 +242,7 @@ export function DocumentContent({
                                   sheetAnchor &&
                                   sheetAnchor.sheet === name
                                 ) {
-                                  emitSheetRange(name, lookup, sheetAnchor, {
+                                  emitSheetRange(name, cells, sheetAnchor, {
                                     sheet: name,
                                     row,
                                     col: column,

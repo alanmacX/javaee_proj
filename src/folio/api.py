@@ -27,7 +27,6 @@ def create_app(settings: Settings | None = None, model=None):
     runtime = Runtime(settings or Settings(), model)
     app = FastAPI(title="Folio Document Agent", version="0.3.0", lifespan=runtime.lifespan)
     app.state.runtime = runtime
-    app.state.store = runtime.store
     app.add_exception_handler(NotFoundError, not_found)
     app.add_exception_handler(ValueError, invalid)
     app.add_exception_handler(ConversationBusy, busy)

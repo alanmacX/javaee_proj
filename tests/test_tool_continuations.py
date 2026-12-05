@@ -130,6 +130,8 @@ def test_bare_excel_cell_is_verified_and_saved_with_the_indexed_address(tmp_path
 
     result = extract.invoke(_extraction(doc["id"], "A154", "Record 154"))
     assert result["saved_records"] == 1
+    assert store.extractions(workspace) == []
+    store.finish_task(workspace, task, "completed")
     expected = "Records!A154:P154" if compact else "Records!A154"
     assert store.extractions(workspace)[0]["address"] == expected
 

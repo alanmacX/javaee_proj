@@ -48,6 +48,9 @@ export function useConversation({
   const [selected, setSelected] = useState("");
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loadingTasks, setLoadingTasks] = useState(false);
+  const [olderCursor, setOlderCursor] = useState<string | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const olderRequest = useRef<AbortController | null>(null);
   const [titleRequestId, setTitleRequestId] = useState("");
   const [templateId, setTemplateId] = useState("");
   const [draft, setDraft] = useState("");
@@ -158,6 +161,7 @@ export function useConversation({
         if (!current()) return;
         updateTitle(session);
         const history = session.tasks ?? [];
+        setOlderCursor(session.next_before ?? null);
         if (history.length === 1 && running(history[0]))
           setTitleRequestId(session.id);
         setTasks((local) => {
@@ -176,15 +180,53 @@ export function useConversation({
       .finally(() => {
         if (current()) setLoadingTasks(false);
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      olderRequest.current?.abort();
+    };
   }, [scope, selected, fail, updateTitle]);
+
+  async function loadOlder() {
+    if (!olderCursor || olderRequest.current || scope.signal.aborted) return;
+    const controller = new AbortController();
+    olderRequest.current = controller;
+    setLoadingOlder(true);
+    try {
+      const page = await workspaceRequest<Conversation>(
+        scope,
+        `/conversations/${selected}?before=${encodeURIComponent(olderCursor)}`,
+        { signal: controller.signal },
+      );
+      if (
+        scope.signal.aborted ||
+        controller.signal.aborted ||
+        currentConversation.current !== selected
+      )
+        return;
+      setTasks((current) => {
+        const known = new Set(current.map((task) => task.id));
+        return [
+          ...(page.tasks ?? []).filter((task) => !known.has(task.id)),
+          ...current,
+        ];
+      });
+      setOlderCursor(page.next_before ?? null);
+    } catch (error) {
+      if (!scope.signal.aborted && !controller.signal.aborted) fail(error);
+    } finally {
+      if (olderRequest.current === controller) {
+        olderRequest.current = null;
+        if (!scope.signal.aborted && !controller.signal.aborted)
+          setLoadingOlder(false);
+      }
+    }
+  }
 
   useEffect(() => {
     if (!titleRequestId || titleRequestId !== selected || scope.signal.aborted)
       return;
     const controller = new AbortController();
-    const current = () =>
-      !controller.signal.aborted && !scope.signal.aborted;
+    const current = () => !controller.signal.aborted && !scope.signal.aborted;
     // Title generation belongs to the conversation and may finish after the task stream ends.
     workspaceRequest<Conversation>(scope, `/conversations/${selected}/title`, {
       method: "POST",
@@ -203,6 +245,10 @@ export function useConversation({
   }, [scope, selected, titleRequestId, fail, updateTitle]);
 
   function selectConversation(conversation?: Conversation) {
+    olderRequest.current?.abort();
+    olderRequest.current = null;
+    setOlderCursor(null);
+    setLoadingOlder(false);
     const id = conversation?.id ?? "";
     currentConversation.current = id;
     if (id) localStorage.setItem(conversationKey, id);
@@ -261,7 +307,13 @@ export function useConversation({
   }
 
   async function send() {
-    if (!draft.trim() || sending || loadingTasks || active || scope.signal.aborted)
+    if (
+      !draft.trim() ||
+      sending ||
+      loadingTasks ||
+      active ||
+      scope.signal.aborted
+    )
       return;
     if (!provider?.configured) {
       showModelSettings();
@@ -342,6 +394,9 @@ export function useConversation({
     selected,
     tasks,
     loadingTasks,
+    hasOlder: !!olderCursor,
+    loadingOlder,
+    loadOlder,
     active,
     stopping,
     latestTask,

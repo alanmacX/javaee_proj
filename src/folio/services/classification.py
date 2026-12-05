@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from folio.config import Settings
 from folio.documents.metadata import structural_metadata
+from folio.errors import NotFoundError
 from folio.services.runtime import Runtime
 from folio.store import Store
 
@@ -25,10 +26,19 @@ def submit_classification(runtime: Runtime, workspace: str, doc_ids: list[str] |
     store = runtime.store
     store.workspace(workspace)
     with runtime.provider.task_snapshot() as settings:
+        candidates = {
+            doc["id"] for doc in store.documents(workspace, include_memory_documents=False)
+        }
+        selected = set(doc_ids) if doc_ids else candidates
+        if selected - candidates:
+            raise NotFoundError("未找到所选的可分类资料")
+        batch = sorted(selected)
+        if existing := store.active_classification(workspace, batch):
+            return existing
         return runtime.enqueue(
-            lambda: store.create_classification(workspace),
+            lambda: store.create_classification(workspace, batch),
             lambda job, _queued_at: run_classification(
-                store, workspace, job["id"], doc_ids, settings, runtime.model
+                store, workspace, job["id"], batch, settings, runtime.model
             ),
         )
 
@@ -58,18 +68,17 @@ def run_classification(
     store: Store,
     workspace: str,
     job_id: str,
-    doc_ids: list[str] | None,
+    doc_ids: list[str],
     settings: Settings,
     model,
 ):
-    store.set_classification(job_id, "running")
+    store.set_classification(workspace, job_id, "running")
     try:
-        memory_ids = {item["document_id"] for item in store.memories(workspace)}
-        selected = set(doc_ids) if doc_ids else None
+        selected = set(doc_ids)
         candidates = [
             doc
-            for doc in store.documents(workspace)
-            if doc["id"] not in memory_ids and (selected is None or doc["id"] in selected)
+            for doc in store.documents(workspace, include_memory_documents=False)
+            if doc["id"] in selected
         ]
         if model is None and settings.api_key:
             model = ChatOpenAI(
@@ -107,7 +116,7 @@ def run_classification(
                     **metadata,
                 }
             )
-        store.set_classification(job_id, "completed", items=results)
-    except Exception:
-        logger.exception("Classification job %s failed", job_id)
-        store.set_classification(job_id, "failed", error="文档分类识别失败，请稍后重试")
+        store.set_classification(workspace, job_id, "completed", items=results)
+    except Exception as exc:
+        logger.error("Classification job %s failed (%s)", job_id, type(exc).__name__)
+        store.set_classification(workspace, job_id, "failed", error="文档分类识别失败，请稍后重试")

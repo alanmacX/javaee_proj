@@ -10,7 +10,7 @@ from openpyxl.utils import get_column_letter
 from folio.documents import TEMPLATE_FORMATS, generate_summary_table
 from folio.documents.docx_edit import edit_docx
 from folio.documents.docx_write import write_docx
-from folio.documents.metadata import scalar_type
+from folio.documents.metadata import scalar_type, typed_value
 from folio.documents.text import edit_text, write_text_form
 from folio.documents.xlsx_write import write_xlsx
 from folio.store import uid
@@ -99,18 +99,17 @@ class WriteOperations:
         entries = [patch.model_dump() for patch in patches]
         plans = [batch.model_dump(exclude={"source"}) for batch in row_batches]
         artifact, output = self.output_path(original.suffix)
+        previous = prior.get("patches", [])
         try:
-            if original.suffix == ".xlsx":
-                written, validation = write_xlsx(source, output, entries, plans, original=original)
-            elif original.suffix == ".docx":
-                written, validation = write_docx(source, output, entries, plans, original=original)
+            if original.suffix in TEMPLATE_FORMATS:
+                writer = write_xlsx if original.suffix == ".xlsx" else write_docx
+                written, validation = writer(
+                    source, output, entries, plans, original=original, prior_patches=previous,
+                )
             else:
                 write_text_form(source, output, entries)
                 written, validation = entries, None
 
-            previous = prior.get("patches", [])
-            if {patch["address"] for patch in previous} & {patch["address"] for patch in written}:
-                raise ValueError("禁止覆盖已有产物中的已填写位置")
             for patch in written:
                 if not patch.get("data_type"):
                     patch["data_type"] = scalar_type(patch["value"])
@@ -126,7 +125,8 @@ class WriteOperations:
                 "notices": list(dict.fromkeys([*(prior.get("notices") or []), *(notices or [])])),
             }
             if validation:
-                report["validation"] = {**validation, "total_written_cells": len(report["patches"])}
+                count = len({p["address"] for p in report["patches"]})
+                report["validation"] = {**validation, "total_written_cells": count}
             if base_artifact_id:
                 report["base_artifact_id"] = base_artifact_id
             display = f"{Path(document['name']).stem} · 已填写{original.suffix}"
@@ -206,6 +206,7 @@ class WriteOperations:
         doc_names = {d["id"]: d["name"] for d in self.store.documents(self.workspace)}
         for field in fields:
             dtype = field.data_type or scalar_type(field.value)
+            typed_value(field.value, dtype, field.address)
             dumped = field.model_dump()
             dumped["data_type"] = dtype
             enriched_fields.append(dumped)
@@ -250,12 +251,27 @@ class WriteOperations:
         *,
         replacements: list[dict] | None = None,
         append_paragraphs: list[str] | None = None,
+        base_artifact_id: str | None = None,
         **options,
     ):
         doc = self.store.document(self.workspace, document_id, with_blocks=False)
         source = Path(doc["path"])
         if doc["role"] == "archived" or source.suffix not in {".docx", ".txt", ".md"}:
             raise ValueError("仅支持修改可用的 .docx、.txt、.md 文档")
+        earlier_edits = {}
+        if base_artifact_id:
+            base = self.store.artifact(self.workspace, base_artifact_id)
+            prior = json.loads(base["report"])
+            base_path = Path(base["path"])
+            if (
+                (prior.get("document_id") or prior.get("template_id")) != document_id
+                or prior.get("kind") not in {"document_edit", "template_fill"}
+                or base_path.suffix != source.suffix
+            ):
+                raise ValueError("继续编辑须使用同一资料的已有生成文件")
+            source = base_path
+            if base["task"] == self.task and prior["kind"] == "document_edit":
+                earlier_edits = prior
         pairs = [
             (item["old"], item.get("new", "")) for item in replacements or [] if item.get("old")
         ]
@@ -288,13 +304,14 @@ class WriteOperations:
                 {
                     "kind": "document_edit",
                     "document_id": document_id,
+                    **({"base_artifact_id": base_artifact_id} if base_artifact_id else {}),
                     "old": old,
                     "new": new,
-                    "replacements": count,
+                    "replacements": earlier_edits.get("replacements", 0) + count,
                     "paragraph": paragraph,
                     "bold": bold,
                     "alignment": alignment,
-                    "operations": operations,
+                    "operations": [*earlier_edits.get("operations", []), *operations],
                 },
                 display,
             )
@@ -304,8 +321,22 @@ class WriteOperations:
 
     def remember(self, label: str, value: str):
         request = self.store.task(self.workspace, self.task)["request"]
-        command = r"^\s*(?:请\s*)?(?:帮我\s*)?(?:记住|记下来|记一下|保存常用信息|remember\b)"
-        if not re.match(command, request, re.IGNORECASE):
+        # The composer appends quoted document text after this marker.
+        instruction = request.partition("[批注引用 · ")[0].strip()
+        instruction = re.sub(
+            r'「[^」]*」|“[^”]*”|‘[^’]*’|"[^"]*"|`[^`]*`|(?m:^>[^\n]*)',
+            "…",
+            instruction,
+        )
+        command = (
+            r"(?:请\s*)?(?:帮我\s*)?(?:记住|记下来|记一下|保存常用信息|(?:please\s+)?remember\b)"
+        )
+        # An affirmative command can also follow the fact as a separate, final clause.
+        trailing = (
+            rf"[,，。.!！;；\n]\s*{command}\s*"
+            r"[^,，。.!！;；?？\n]*[。.!！\s]*$"
+        )
+        if not (re.match(command, instruction, re.I) or re.search(trailing, instruction, re.I)):
             raise ValueError("仅在用户明确要求保存时，才可写入常用信息")
         label, value = label.strip(), value.strip()
         if not label or not value or len(label) > 80 or len(value) > 4000:

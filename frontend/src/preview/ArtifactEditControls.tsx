@@ -238,11 +238,15 @@ export function ArtifactMissing({
           const cell = address ? cells.get(address) : undefined;
           const staged = edit?.draft.resolved.has(item);
           const open = !!edit && active === item && !!cell?.editable;
+          const unavailable =
+            !!address && !cell?.editable && !cell?.value.trim();
           const action = staged
             ? "取消标记"
-            : cell?.editable
-              ? "补填"
-              : "标记已补充";
+            : unavailable
+              ? "目标位置不可填写"
+              : cell?.editable
+                ? "补填"
+                : "标记已补充";
           return (
             <li key={`${index}-${item}`}>
               {edit ? (
@@ -252,7 +256,7 @@ export function ArtifactMissing({
                   data-missing-item={index}
                   aria-expanded={cell?.editable ? open : undefined}
                   aria-label={`${action} ${item}`}
-                  disabled={edit.saving}
+                  disabled={edit.saving || unavailable}
                   onClick={() => {
                     if (staged) edit.resolve(item, false);
                     else if (cell?.editable) setActive(open ? undefined : item);

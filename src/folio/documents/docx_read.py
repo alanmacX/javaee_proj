@@ -26,16 +26,24 @@ def _table_targets(table, prefix):
 
 
 def word_targets(doc):
-    seen = set()
+    seen_parts = set()
     for index, section in enumerate(doc.sections):
-        for kind, part in (("header", section.header), ("footer", section.footer)):
-            if part.is_linked_to_previous:
+        for kind in (
+            "header",
+            "footer",
+            "first_page_header",
+            "first_page_footer",
+            "even_page_header",
+            "even_page_footer",
+        ):
+            part = getattr(section, kind)
+            if part.is_linked_to_previous or part.part in seen_parts:
                 continue
+            seen_parts.add(part.part)
             for paragraph_index, paragraph in enumerate(part.paragraphs):
-                value = paragraph.text.strip()
-                if value and value not in seen:
-                    seen.add(value)
-                    yield f"{kind}:{index}/paragraph:{paragraph_index}", paragraph
+                yield f"{kind}:{index}/paragraph:{paragraph_index}", paragraph
+            for table_index, table in enumerate(part.tables):
+                yield from _table_targets(table, f"{kind}:{index}/table:{table_index}")
     for index, paragraph in enumerate(doc.paragraphs):
         yield f"paragraph:{index}", paragraph
     for index, table in enumerate(doc.tables):

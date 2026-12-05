@@ -65,7 +65,10 @@ export function useSupplement(
       setSupplement(null);
       onSaved(
         `用刚补充的《${name}》继续把《${supplement.name}》填完。`,
-        supplement.report.template_id,
+        docs.find(
+          (doc) =>
+            doc.id === supplement.report.template_id && doc.role === "template",
+        )?.id,
       );
     } catch (error) {
       if (!scope.signal.aborted) {

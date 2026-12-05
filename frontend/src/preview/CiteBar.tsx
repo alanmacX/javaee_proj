@@ -3,8 +3,15 @@ import { useState } from "react";
 
 export type CiteSelection = {
   label: string;
-  addresses: string[];
   preview: string;
+} & ({ addresses: string[]; range?: never } | { range: SheetRange; addresses?: never });
+
+export type SheetRange = {
+  sheet: string;
+  firstRow: number;
+  lastRow: number;
+  firstCol: number;
+  lastCol: number;
 };
 
 export function formatCiteText(

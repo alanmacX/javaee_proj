@@ -42,7 +42,7 @@ export function WorkspaceDialogs({
       {removal.target && (
         <ConfirmDialog
           title="删除对话"
-          description={`删除「${removal.target.title}」？此操作无法撤销。`}
+          description={`删除「${removal.target.title}」？该对话的消息、任务记录和全部版本的生成文件将一并删除。`}
           confirmLabel="确认删除"
           destructive
           busy={removal.busy}

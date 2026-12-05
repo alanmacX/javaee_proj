@@ -13,7 +13,14 @@ from openpyxl.utils.cell import coordinate_to_tuple
 from openpyxl.worksheet.cell_range import CellRange
 
 from folio.documents.metadata import scalar_type, typed_value
-from folio.documents.slots import edit_metadata, revision_span, slot_span, writable
+from folio.documents.slots import (
+    check_remaining_slot,
+    edit_metadata,
+    ordered_slots,
+    revision_span,
+    slot_span,
+    writable,
+)
 from folio.documents.xlsx_read import (
     EXCEL_ADDR_RE,
     EXCEL_COLUMNS,
@@ -97,16 +104,9 @@ def _replace_rich(text, start, end, value):
     return CellRichText(parts) if inserted else CellRichText(value)
 
 
-def _set_value(cell, patch, span=None, rich_template=None):
+def _set_value(cell, patch, span, rich_template=None):
     original = "" if cell.value is None else str(cell.value)
     address = patch["address"]
-    if span is None:
-        if isinstance(cell, MergedCell) or cell.data_type == "f":
-            raise ValueError(f"位置包含公式或为合并从属单元格，禁止覆盖：{address}")
-        try:
-            span = slot_span(original, patch.get("placeholder", ""))
-        except ValueError as exc:
-            raise ValueError(f"{exc}：{address}") from exc
     start, end = span
     value = typed_value(patch["value"], patch.get("data_type"), address)
     if rich_template is not None:
@@ -144,6 +144,10 @@ def _contains(regions, row, col):
 
 def _cell_text(cell):
     return "" if cell is None or cell.value is None else str(cell.value)
+
+
+def _locked(sheet, cell):
+    return sheet.protection.sheet and (cell is None or cell.protection.locked)
 
 
 class _XlsxRevisions:
@@ -187,7 +191,7 @@ class _XlsxRevisions:
         if (
             (self.generated and row <= 2)
             or _contains(self.headers[sheet.title], row, col)
-            or (sheet.protection.sheet and (cell is None or cell.protection.locked))
+            or _locked(sheet, cell)
         ):
             raise ValueError("位置属于受保护的表头或单元格，禁止覆盖")
         if (
@@ -200,10 +204,12 @@ class _XlsxRevisions:
         original_cell = self.original_cell(sheet, row, col)
         original = _cell_text(original_cell) if original_cell is not None else None
         if prior := self.previous.get(address):
+            if prior.get("multiple_slots"):
+                raise ValueError("该位置含多个已填占位符，无法确定人工修订目标")
             value = prior["value"]
             kind = prior.get("data_type") or scalar_type(value)
             written = typed_value(value, kind, address)
-            expected = text if cell is not None and _same_value(cell, written) else str(written)
+            expected = text if cell is not None and same_cell_value(cell, written) else str(written)
             span = revision_span(text, expected, original, prior.get("placeholder", ""))
             return span, value, kind
         if original is not None and original != text:
@@ -279,7 +285,7 @@ def _next_rows(layouts, bounds, appended):
     return starts
 
 
-def _write_cells(book, patches, layouts):
+def _write_cells(book, patches, layouts, template, prior_patches):
     bounds = {}
     protected_ranges = {}
     for sheet in book:
@@ -292,12 +298,17 @@ def _write_cells(book, patches, layouts):
                 raise ValueError(f"追加工作表的表头或合并布局与原模板不一致：{sheet.title}")
     expected = {}
     appended = defaultdict(set)
-    positions = [(_coordinates(patch["address"], book), patch) for patch in patches]
-    for (sheet, row, col), patch in sorted(positions, key=lambda item: item[0][1:]):
+    previous = defaultdict(list)
+    for patch in prior_patches:
+        previous[patch["address"]].append(patch)
+    positions = defaultdict(list)
+    for patch in patches:
+        sheet, row, col = _coordinates(patch["address"], book)
+        positions[sheet.title, row, col].append(patch)
+    for key, entries in sorted(positions.items()):
+        sheet_name, row, col = key
+        sheet = book[sheet_name]
         address = f"{sheet.title}!{get_column_letter(col)}{row}"
-        key = sheet.title, row, col
-        if key in expected:
-            raise ValueError(f"重复写入位置：{address}")
         if _contains(protected_ranges[sheet.title], row, col):
             raise ValueError(f"位置属于公式范围，禁止覆盖：{address}")
         last, width = bounds[sheet.title]
@@ -313,20 +324,53 @@ def _write_cells(book, patches, layouts):
         ):
             raise ValueError(f"不存在的位置：{address}")
         cell = sheet.cell(row, col)
+        if _locked(sheet, cell):
+            raise ValueError(f"位置属于受保护的单元格，禁止覆盖：{address}")
+        if isinstance(cell, MergedCell) or cell.data_type == "f":
+            raise ValueError(f"位置包含公式或为合并从属单元格，禁止覆盖：{address}")
         if layout and row > last and row > layout[0] + 1 and not cell.has_style:
             cell._style = copy(sheet.cell(row - 1, col)._style)
-        patch["address"] = address
-        expected[key] = _set_value(cell, patch)
+        text = _cell_text(cell)
+        planned = []
+        try:
+            for patch in entries:
+                patch["address"] = address
+                start, end = slot_span(text, patch.get("placeholder", ""))
+                if text[start:end].strip():
+                    patch["placeholder"] = text[start:end]
+                if prior := previous.get(address):
+                    check_remaining_slot(
+                        _cell_text(template[sheet_name]._cells.get((row, col))),
+                        text,
+                        (start, end),
+                        [
+                            (
+                                p.get("placeholder", ""),
+                                str(typed_value(p["value"], p.get("data_type"), address)),
+                            )
+                            for p in prior
+                        ],
+                    )
+                planned.append(((start, end), patch))
+            for span, patch in ordered_slots(planned, address):
+                expected[key] = _set_value(cell, patch, span)
+        except ValueError as exc:
+            raise ValueError(f"{exc}：{address}") from exc
     return expected, _next_rows(layouts, bounds, appended)
 
 
-def _same_value(cell, value):
+def same_cell_value(cell, value):
     if isinstance(value, (str, CellRichText)) and not str(value):
         return cell.value is None or cell.value == value
     if type(value) is float:
         return type(cell.value) in (int, float) and math.isclose(cell.value, value, rel_tol=1e-12)
     if isinstance(value, (str, CellRichText)):
         return cell.data_type == "s" and cell.value == value
+    if isinstance(value, datetime):
+        # Excel serializes timestamps with millisecond resolution.
+        return (
+            isinstance(cell.value, datetime) and abs((cell.value - value).total_seconds()) <= 0.0005
+        )
     return type(cell.value) is type(value) and cell.value == value
 
 
@@ -348,28 +392,22 @@ def _protected_structure(book):
     }
 
 
-def write_xlsx(source, target, patches, batches, *, original, revisions=None, generated=False):
-    if revisions is None and source != original:
-        original_book = load_workbook(original)
-        try:
-            layouts = _header_layouts(original_book)
-        finally:
-            original_book.close()
-    book = load_workbook(source, rich_text=True)
-    try:
+def write_xlsx(
+    source, target, patches, batches, *, original, revisions=None, generated=False, prior_patches=()
+):
+    with ExitStack() as resources:
+        book = resources.enter_context(closing(load_workbook(source, rich_text=True)))
         protected = _protected_structure(book)
         if revisions is None:
-            if source == original:
-                layouts = _header_layouts(book)
+            template = book if source == original else _load_template(resources, original)
+            layouts = _header_layouts(template)
             added, expected_cells, expected_rows = _batch_patches(book, batches, layouts)
             patches = [*patches, *added]
-            expected, next_rows = _write_cells(book, patches, layouts)
+            expected, next_rows = _write_cells(book, patches, layouts, template, prior_patches)
         else:
             expected = _revise_cells(book, original, patches, revisions, generated)
             next_rows = {}
         book.save(target)
-    finally:
-        book.close()
 
     verified = load_workbook(target, rich_text=True)
     try:
@@ -377,7 +415,7 @@ def write_xlsx(source, target, patches, batches, *, original, revisions=None, ge
             raise ValueError("Excel 公式或合并区域回读校验失败")
         for (name, row, col), value in expected.items():
             cell = verified[name].cell(row, col)
-            if not _same_value(cell, value):
+            if not same_cell_value(cell, value):
                 raise ValueError(f"写入 Excel 后回读失败：{name}!{cell.coordinate}")
     finally:
         verified.close()
@@ -387,7 +425,7 @@ def write_xlsx(source, target, patches, batches, *, original, revisions=None, ge
         written_rows = expected_rows & {(sheet, row) for sheet, row, _ in expected}
         if written_rows != expected_rows:
             raise ValueError("写入行与批次计划不一致")
-        written_cells = sum(patch["address"] in expected_cells for patch in patches)
+        written_cells = len({patch["address"] for patch in patches} & expected_cells)
         validation = {
             "expected_rows": len(expected_rows),
             "written_rows": len(written_rows),

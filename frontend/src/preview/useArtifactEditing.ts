@@ -97,6 +97,13 @@ export function useArtifactEditing(
       if (value === (cell.edit_value ?? cell.value)) edits.delete(address);
       else edits.set(address, value);
       if (missing) resolved.add(missing);
+      if (typeof value === "string" && !value.trim()) {
+        for (const [item, targetAddress] of Object.entries(
+          preview?.missing_addresses ?? {},
+        )) {
+          if (targetAddress === address) resolved.delete(item);
+        }
+      }
       return { edits, resolved };
     });
   }

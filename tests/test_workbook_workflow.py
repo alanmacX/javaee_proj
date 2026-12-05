@@ -139,7 +139,7 @@ def test_fill_template_appends_more_than_100_rows_to_an_immutable_copy(tmp_path)
     first_object = store.artifact(workspace, first["artifact_id"])
     first_path = Path(first_object["path"])
     first_bytes = first_path.read_bytes()
-    store.finish_task(task["id"], "completed")
+    store.finish_task(workspace, task["id"], "completed")
 
     next_task = store.create_task(workspace, "Continue entries.", None, conversation)
     operations = DocumentTools(store, workspace, next_task["id"])
@@ -264,7 +264,7 @@ def test_append_rejects_gaps_wrong_template_and_structure_changes(tmp_path):
 
 def test_same_task_batch_chain_keeps_only_the_latest_download(tmp_path):
     app = create_app(Settings(data_dir=tmp_path))
-    store = app.state.store
+    store = Store(tmp_path)
     workspace = store.create_workspace("Work")["id"]
     base_url = f"/api/workspaces/{workspace}"
     form = Workbook()
@@ -332,11 +332,13 @@ def test_same_task_batch_chain_keeps_only_the_latest_download(tmp_path):
             ids[-1]
         ]
         # A task completed before visibility filtering may still contain the old snapshot.
-        store.finish_task(task_id, "completed", result={"artifacts": before_replacement})
+        store.finish_task(workspace, task_id, "completed", result={"artifacts": before_replacement})
         detail = client.get(f"{base_url}/tasks/{task_id}").json()
         assert [item["id"] for item in detail["artifacts"]] == [ids[-1]]
         assert [item["id"] for item in detail["result"]["artifacts"]] == [ids[-1]]
-        assert client.get(f"{base_url}/artifacts/{ids[0]}/download").status_code == 200
+        for obsolete in ids[:-1]:
+            assert client.get(f"{base_url}/artifacts/{obsolete}/download").status_code == 404
+            assert not (store.root / workspace / "outputs" / f"{obsolete}.xlsx").exists()
         workbook = load_workbook(
             io.BytesIO(client.get(detail["artifacts"][0]["download_url"]).content)
         )

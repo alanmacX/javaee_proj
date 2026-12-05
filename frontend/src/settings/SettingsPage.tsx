@@ -7,6 +7,14 @@ import {
   type RuntimeDraft,
 } from "./AdvancedRuntimeSettings";
 
+function sameOrigin(left: string, right: string) {
+  try {
+    return new URL(left).origin === new URL(right).origin;
+  } catch {
+    return false;
+  }
+}
+
 export function SettingsPage({
   initialSection,
   onSectionChange,
@@ -43,6 +51,7 @@ export function SettingsPage({
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const modelInputId = useId();
   const request = useRef<AbortController | null>(null);
+  const canReuseKey = provider?.configured && sameOrigin(url, provider.base_url);
 
   useEffect(() => () => request.current?.abort(), []);
   useEffect(() => {
@@ -252,9 +261,16 @@ export function SettingsPage({
                   clearModelList();
                 }}
                 placeholder={
-                  provider?.configured ? "已保存，留空不变" : "sk-..."
+                  canReuseKey
+                    ? "已保存，留空不变"
+                    : provider?.configured
+                      ? "请输入新服务商的 API Key"
+                      : "sk-..."
                 }
               />
+              {provider?.configured && !canReuseKey && !key.trim() && (
+                <small>留空保存后，使用此服务商的模型任务需要先补充 API Key。</small>
+              )}
             </label>
             <div className="settings-model-field">
               <label htmlFor={modelInputId}>模型</label>

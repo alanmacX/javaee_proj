@@ -277,7 +277,7 @@ th.artifact-grid-cell {
 
 .grid-review-value {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-columns: fit-content(50%) minmax(0, 1fr);
   gap: var(--space-2);
   margin: 0;
 }
@@ -285,6 +285,9 @@ th.artifact-grid-cell {
 .grid-review-value dt,
 .grid-review-origin > span {
   color: var(--color-label-secondary);
+}
+.grid-review-value dt {
+  overflow-wrap: anywhere;
 }
 
 .grid-review-value dd,

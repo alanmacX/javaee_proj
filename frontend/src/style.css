@@ -1349,6 +1349,25 @@ small {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.upload-feedback {
+  position: relative;
+  z-index: var(--z-feedback);
+  margin: var(--space-18) var(--space-4) calc(-1 * var(--space-16));
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--material-ornament);
+  color: var(--color-label-primary);
+  font-size: var(--font-label);
+  overflow-wrap: anywhere;
+}
+.upload-feedback ul {
+  max-height: var(--layout-sidebar-compact);
+  overflow: auto;
+  list-style: none;
+}
+.upload-feedback .heading-actions {
+  margin-top: var(--space-2);
+}
 .error-banner .icon-button {
   width: var(--space-6);
   height: var(--space-6);

@@ -20,10 +20,10 @@ def upload_document(store: Store, workspace: str, name: str, role: str, content:
     try:
         document = store.add_document(workspace, name, role, content)
     except Exception as exc:
-        logger.exception(
-            "Upload parse failed workspace=%s file=%r duration_ms=%.1f",
+        logger.warning(
+            "Upload parse failed workspace=%s error_type=%s duration_ms=%.1f",
             workspace,
-            name,
+            type(exc).__name__,
             (perf_counter() - started_at) * 1000,
         )
         if isinstance(exc, (NotFoundError, ValueError)):

@@ -8,7 +8,9 @@ from shutil import copyfile
 from folio.documents import TEMPLATE_FORMATS, generate_summary_table
 from folio.documents.artifact_read import artifact_blocks
 from folio.documents.docx_write import docx_editable_cells, write_docx
+from folio.documents.metadata import typed_value
 from folio.documents.preview_grid import table_grids
+from folio.documents.slots import INLINE_MUSTACHE_RE, INLINE_UNDERLINE_RE, writable
 from folio.documents.xlsx_write import write_xlsx, xlsx_editable_cells
 from folio.errors import ArtifactSuperseded, NotFoundError
 from folio.store import Store, uid
@@ -48,13 +50,12 @@ def _original_template(store, workspace, report, path):
 
 
 def _patches(report):
-    return {
-        patch["address"]: patch
-        for patch in report.get("patches") or ()
-        if isinstance(patch, dict)
-        and isinstance(patch.get("address"), str)
-        and "value" in patch
-    }
+    previous = {}
+    for patch in report.get("patches") or ():
+        if isinstance(patch, dict) and isinstance(patch.get("address"), str) and "value" in patch:
+            address = patch["address"]
+            previous[address] = {"multiple_slots": True} if address in previous else patch
+    return previous
 
 
 def _missing_cells(path, grids, missing):
@@ -97,6 +98,30 @@ def _grid_cells(grids):
     }
 
 
+def _validate_resolved(path, resolved, report):
+    if not resolved:
+        return
+    grids = table_grids(path)
+    targets = _missing_cells(path, grids, resolved)
+    if not targets:
+        return
+    cells = _grid_cells(grids)
+    empty_slots = {
+        patch.get("address")
+        for patch in report.get("patches") or ()
+        if isinstance(patch, dict) and writable(str(patch.get("value", "")))
+    }
+    for address in targets.values():
+        text = cells.get(address, {}).get("value", "")
+        if (
+            writable(text)
+            or INLINE_MUSTACHE_RE.search(text)
+            or INLINE_UNDERLINE_RE.search(text)
+            or address in empty_slots
+        ):
+            raise ValueError(f"待补项的目标位置仍缺少内容：{address}")
+
+
 def _preview_edits(store, workspace, path, report, grids, previous, generated):
     cells = _grid_cells(grids)
     missing = _missing_cells(path, grids, report.get("missing") or ())
@@ -104,8 +129,7 @@ def _preview_edits(store, workspace, path, report, grids, previous, generated):
     editable_cells = xlsx_editable_cells if path.suffix.lower() == ".xlsx" else docx_editable_cells
     candidates = cells.keys() | missing.values()
     editable = editable_cells(path, original, previous, generated, candidates)
-    missing = {item: address for item, address in missing.items() if address in editable}
-    if extra := set(missing.values()) - cells.keys():
+    if extra := (set(missing.values()) & editable.keys()) - cells.keys():
         grids = table_grids(path, generated=generated, written_addresses=previous.keys() | extra)
         cells = _grid_cells(grids)
         if additional := cells.keys() - candidates:
@@ -119,11 +143,26 @@ def _preview_edits(store, workspace, path, report, grids, previous, generated):
 def task_detail(store: Store, workspace: str, task_id: str):
     task = store.task(workspace, task_id)
     task["artifacts"] = store.artifacts(workspace, task_id)
-    if task["result"] and "artifacts" in task["result"]:
-        task["result"]["artifacts"] = [artifact.copy() for artifact in task["artifacts"]]
     for artifact in task["artifacts"]:
         artifact["download_url"] = _download_url(workspace, artifact["id"])
+    if task["result"] is not None:
+        task["result"]["artifacts"] = [
+            {key: artifact[key] for key in ("id", "name", "download_url")}
+            for artifact in task["artifacts"]
+        ]
     return task
+
+
+def conversation_history(store: Store, workspace: str, conversation: str, limit: int, before):
+    session = store.conversation(workspace, conversation)
+    tasks, cursor = store.conversation_tasks(workspace, conversation, limit, before)
+    by_task = {task["id"]: [] for task in tasks}
+    for artifact in store.artifact_summaries(workspace, list(by_task)):
+        artifact["download_url"] = _download_url(workspace, artifact["id"])
+        by_task[artifact.pop("task")].append(artifact)
+    for task in tasks:
+        task["artifacts"] = by_task[task["id"]]
+    return {**session, "tasks": tasks, "next_before": cursor}
 
 
 def read_artifact(store: Store, workspace: str, artifact_id: str, offset: int, limit: int):
@@ -189,13 +228,21 @@ def edit_artifact(store: Store, workspace: str, artifact_id: str, edits, resolve
                 revisions=previous,
                 generated=report.get("kind") == "generated_table",
             )
-            for patch in written:
-                previous[patch["address"]] = {**patch, "source": "人工修订", "sources": []}
-            report["patches"] = list(previous.values())
+            revised = {
+                patch["address"]: {**patch, "source": "人工修订", "sources": []}
+                for patch in written
+            }
+            report["patches"] = [
+                revised.get(patch["address"], patch) for patch in report.get("patches", [])
+            ]
+            report["patches"].extend(
+                patch for address, patch in revised.items() if address not in previous
+            )
             if "total_written_cells" in (report.get("validation") or {}):
-                report["validation"]["total_written_cells"] = len(previous)
+                report["validation"]["total_written_cells"] = len(previous.keys() | revised.keys())
         else:
             copyfile(path, output)
+        _validate_resolved(output, resolved, report)
         report["missing"] = [item for item in missing if item not in resolved]
         report.pop("base_artifact_id", None)
         report["parent_artifact_id"] = artifact_id
@@ -210,6 +257,22 @@ def edit_artifact(store: Store, workspace: str, artifact_id: str, edits, resolve
         "report": report,
         "versions": _version_list(store, workspace, task, version_id),
     }
+
+
+def _export_value(record):
+    value = record["field_value"]
+    kind = record["data_type"]
+    try:
+        if kind == "number":
+            return typed_value(json.loads(value), kind, record["field_name"])
+        if kind == "boolean" and value in {"True", "False"}:
+            return value == "True"
+        if kind == "date":
+            return typed_value(value, kind, record["field_name"])
+    except ValueError:
+        # Older extraction records may contain free text under a numeric or date label.
+        pass
+    return value
 
 
 def export_extractions(store: Store, workspace: str) -> Path:
@@ -237,7 +300,7 @@ def export_extractions(store: Store, workspace: str) -> Path:
         [
             r["record_group"] or "—",
             r["field_name"],
-            r["field_value"],
+            _export_value(r),
             type_labels.get(r["data_type"], r["data_type"]),
             r["document_name"],
             r["address"],

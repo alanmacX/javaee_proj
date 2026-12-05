@@ -42,9 +42,30 @@ export function useLibraryClassification({
   notify,
 }: Options) {
   const [job, setJob] = useState<{ id?: string } | null>(null);
+  const [recovering, setRecovering] = useState(true);
+
+  useEffect(() => {
+    if (!enabled || scope.signal.aborted) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([scope.signal, controller.signal]);
+    setRecovering(true);
+    workspaceRequest<ClassificationJob | null>(scope, "/classify", { signal })
+      .then((active) => {
+        if (!signal.aborted && active)
+          setJob((current) => current ?? { id: active.id });
+      })
+      .catch((error: unknown) => {
+        if (!signal.aborted) fail(error);
+      })
+      .finally(() => {
+        if (!signal.aborted) setRecovering(false);
+      });
+    return () => controller.abort();
+  }, [scope, enabled, fail]);
 
   function classify() {
-    if (!enabled || !hasDocuments || job || scope.signal.aborted) return;
+    if (!enabled || !hasDocuments || recovering || job || scope.signal.aborted)
+      return;
     setError("");
     setJob((current) => current ?? {});
   }
@@ -123,5 +144,5 @@ export function useLibraryClassification({
     };
   }, [scope, enabled, job, refresh, fail, notify]);
 
-  return { classify, isClassifying: job !== null };
+  return { classify, recovering, isClassifying: job !== null };
 }

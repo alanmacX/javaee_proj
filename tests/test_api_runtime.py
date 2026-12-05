@@ -2,6 +2,7 @@ import io
 import json
 import logging
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
@@ -113,10 +114,10 @@ def test_deployment_limits_load_from_env_file(tmp_path, monkeypatch):
     started, release = Event(), Event()
 
     def classify(store, workspace, job_id, doc_ids, settings, model):
-        store.set_classification(job_id, "running")
+        store.set_classification(workspace, job_id, "running")
         started.set()
         assert release.wait(5)
-        store.set_classification(job_id, "completed")
+        store.set_classification(workspace, job_id, "completed")
 
     monkeypatch.setattr(classification, "run_classification", classify)
     with TestClient(create_app(settings)) as client:
@@ -125,13 +126,53 @@ def test_deployment_limits_load_from_env_file(tmp_path, monkeypatch):
         assert client.post(base + "/classify").status_code == 202
         try:
             assert started.wait(5)
-            assert client.post(base + "/classify").status_code == 429
+            other = client.post("/api/workspaces", json={"name": "Other"}).json()["id"]
+            assert client.post(f"/api/workspaces/{other}/classify").status_code == 429
             large = client.post(base + "/documents", files={"file": ("large.txt", b"123456")})
             small = client.post(base + "/documents", files={"file": ("small.txt", b"12345")})
             assert large.status_code == 413
             assert small.status_code == 201
         finally:
             release.set()
+
+
+def test_classification_recovers_and_reuses_same_workspace_batch(tmp_path, monkeypatch):
+    calls = []
+    release = Event()
+
+    def classify(store, workspace, job_id, doc_ids, settings, model):
+        calls.append(doc_ids)
+        store.set_classification(workspace, job_id, "running")
+        assert release.wait(10)
+        store.set_classification(workspace, job_id, "completed")
+
+    monkeypatch.setattr(classification, "run_classification", classify)
+    app = create_app(Settings(data_dir=tmp_path, task_workers=1, max_queued_tasks=0))
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=2) as pool:
+        workspace = app.state.store.create_workspace("A")["id"]
+        other = app.state.store.create_workspace("B")["id"]
+        base = f"/api/workspaces/{workspace}/classify"
+        other_base = f"/api/workspaces/{other}/classify"
+        ids = [
+            app.state.store.add_document(workspace, f"{i}.txt", "source", b"test")["id"]
+            for i in range(2)
+        ]
+        try:
+            requests = [
+                pool.submit(client.post, base),
+                pool.submit(client.post, base, json={"document_ids": [*reversed(ids), ids[0]]}),
+            ]
+            tickets = [future.result(timeout=5).json() for future in requests]
+            job_id = tickets[0]["id"]
+            assert tickets[1]["id"] == client.get(base).json()["id"] == job_id
+            assert client.get(other_base).json() is None
+            assert client.get(f"{other_base}/{job_id}").status_code == 404
+            assert client.post(other_base, json={"document_ids": ids}).status_code == 404
+            assert client.post(base, json={"document_ids": ids[:1]}).status_code == 429
+        finally:
+            release.set()
+    assert calls == [sorted(ids)]
+    assert app.state.store.active_classification(workspace) is None
 
 
 def test_model_list_reuses_server_key_only_on_same_origin(tmp_path, monkeypatch):
@@ -214,7 +255,7 @@ def test_queued_classification_keeps_its_settings_snapshot(tmp_path, monkeypatch
 
     def classify(store, workspace, job_id, doc_ids, settings, model):
         captured.append(settings)
-        store.set_classification(job_id, "completed")
+        store.set_classification(workspace, job_id, "completed")
 
     monkeypatch.setattr(classification, "run_classification", classify)
     settings = Settings(
@@ -268,7 +309,7 @@ def test_running_task_blocks_config_changes(tmp_path, monkeypatch):
         store.set_task(task_id, "running")
         started.set()
         assert release.wait(5)
-        store.finish_task(task_id, "completed")
+        store.finish_task(workspace, task_id, "completed")
 
     monkeypatch.setattr(tasks, "run_task", run_task)
     app = create_app(Settings(data_dir=tmp_path, api_key="saved-key"))
@@ -316,6 +357,12 @@ def test_indexes_are_added_after_legacy_schema_migration(tmp_path):
             );
             INSERT INTO tasks (id,workspace,request,status)
             VALUES ('old-task','old-workspace','saved request','completed');
+            CREATE TABLE classifications (
+                id TEXT PRIMARY KEY, workspace TEXT NOT NULL, status TEXT NOT NULL,
+                items TEXT NOT NULL DEFAULT '[]', error TEXT, created_at TEXT
+            );
+            INSERT INTO classifications (id,workspace,status)
+            VALUES ('old-job','old-workspace','completed');
         """)
 
     for _ in range(2):
@@ -324,6 +371,9 @@ def test_indexes_are_added_after_legacy_schema_migration(tmp_path):
         assert task["request"] == "saved request"
         assert task["conversation_id"] is None and task["duration_ms"] is None
         with store.connect() as conn:
+            assert conn.execute(
+                "SELECT document_ids FROM classifications WHERE id='old-job'"
+            ).fetchone()[0] == "[]"
             plan = conn.execute(
                 "EXPLAIN QUERY PLAN SELECT id FROM tasks WHERE workspace=? AND conversation_id=? "
                 "ORDER BY rowid",

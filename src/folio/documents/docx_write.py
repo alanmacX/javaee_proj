@@ -15,7 +15,13 @@ from folio.documents.docx_read import (
     writable_row,
 )
 from folio.documents.metadata import scalar_type, typed_value
-from folio.documents.slots import edit_metadata, revision_span, slot_span
+from folio.documents.slots import (
+    check_remaining_slot,
+    edit_metadata,
+    ordered_slots,
+    revision_span,
+    slot_span,
+)
 from folio.documents.word_text import replace_span, span_runs
 
 _TABLE_CELL = re.compile(r"table:(\d+)/row:(\d+)/cell:(\d+)")
@@ -44,6 +50,7 @@ def batch_patches(doc, batches):
                         {
                             "address": f"table:{index}/row:{row_index}/cell:{column}",
                             "value": value,
+                            "data_type": batch["column_types"].get(labels[column], ""),
                             "sources": record["sources"],
                         }
                     )
@@ -134,6 +141,8 @@ class _DocxRevisions:
 
         original = self.originals.get(address)
         if prior is not None:
+            if prior.get("multiple_slots"):
+                raise ValueError("该位置含多个已填占位符，无法确定人工修订目标")
             value = prior["value"]
             kind = prior.get("data_type") or scalar_type(value)
             written = str(value)
@@ -154,7 +163,7 @@ class _DocxRevisions:
                 candidates = [p for p in _paragraphs(item) if p.text == written]
                 if len(candidates) != 1:
                     raise ValueError("无法确认原有填写值的位置，禁止覆盖")
-                paragraph, = candidates
+                (paragraph,) = candidates
                 span = 0, len(written)
         else:
             if original is not None and target_text(original) != target_text(item):
@@ -186,24 +195,33 @@ def docx_editable_cells(source, original, previous, generated, addresses):
     return editable
 
 
-def write_docx(source, target, patches, batches, *, original, revisions=None, generated=False):
+def write_docx(
+    source, target, patches, batches, *, original, revisions=None, generated=False, prior_patches=()
+):
     doc = Document(source)
+    previous_by_address = defaultdict(list)
+    for patch in prior_patches:
+        previous_by_address[patch["address"]].append(patch)
+    originals = {}
     if revisions is None:
         template = doc if source == original else Document(original)
         if len(doc.tables) != len(template.tables):
             raise ValueError("续填 Word 产物的表格数量与原模板不一致")
         patches = [*patches, *batch_patches(doc, batches)]
         _expand_tables(doc, template, patches)
+        if previous_by_address:
+            originals = dict(word_targets(template))
     targets = dict(word_targets(doc))
     if revisions is not None:
         previous = revisions
         revisions = _DocxRevisions(
             targets, Document(original) if original is not None else None, previous, generated
         )
-    expected = {}
+    planned = defaultdict(list)
+    changed = set()
     for patch in patches:
         address = patch["address"]
-        if address in expected:
+        if revisions is not None and address in changed:
             raise ValueError(f"重复写入位置：{address}")
         if address not in targets:
             raise ValueError(f"不存在或不可写的位置：{address}")
@@ -211,24 +229,42 @@ def write_docx(source, target, patches, batches, *, original, revisions=None, ge
         try:
             if revisions is None:
                 paragraph, (start, end) = _paragraph_slot(item, patch.get("placeholder", ""))
+                marker = paragraph.text[start:end]
+                if marker.strip():
+                    patch["placeholder"] = marker
+                if prior := previous_by_address.get(address):
+                    if address not in originals:
+                        raise ValueError("禁止覆盖已有产物中的已填写位置")
+                    offset = 0
+                    for p in _paragraphs(item):
+                        if p._p is paragraph._p:
+                            break
+                        offset += len(p.text) + 1
+                    check_remaining_slot(
+                        originals[address].text,
+                        item.text,
+                        (offset + start, offset + end),
+                        [(p.get("placeholder", ""), str(p["value"])) for p in prior],
+                    )
             else:
                 paragraph, (start, end), _, kind = revisions.slot(address)
-                kind = kind or scalar_type(patch["value"])
-                typed_value(patch["value"], kind, address)
-                patch["data_type"] = kind
+                patch["data_type"] = kind or scalar_type(patch["value"])
                 if placeholder := previous.get(address, {}).get("placeholder"):
                     patch["placeholder"] = placeholder
-            value = str(patch["value"])
+            typed_value(patch["value"], patch.get("data_type"), address)
+            planned[address, paragraph._p].append(((start, end), (paragraph, str(patch["value"]))))
+            changed.add(address)
+        except ValueError as exc:
+            raise ValueError(f"{exc}：{address}") from exc
+    for (address, _), entries in planned.items():
+        for (start, end), (paragraph, value) in ordered_slots(entries, address):
             text = paragraph.text
             replace_span(paragraph, start, end, value)
             if paragraph.text != text[:start] + value + text[end:]:
-                raise ValueError("Word 文字写入校验失败")
-        except ValueError as exc:
-            raise ValueError(f"{exc}：{address}") from exc
-        expected[address] = target_text(item)
+                raise ValueError(f"Word 文字写入校验失败：{address}")
     doc.save(target)
     written = dict(word_targets(Document(target)))
-    for address, text in expected.items():
-        if address not in written or target_text(written[address]) != text:
+    for address in changed:
+        if address not in written or target_text(written[address]) != target_text(targets[address]):
             raise ValueError(f"写入 Word 后回读失败：{address}")
     return patches, None

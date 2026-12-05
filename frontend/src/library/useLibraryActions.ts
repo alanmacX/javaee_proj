@@ -22,6 +22,34 @@ export type LibraryRemoval = {
   name: string;
 };
 
+export type UploadItem = {
+  file: File;
+  status: "queued" | "uploading" | "done" | "failed";
+  error?: string;
+};
+
+type UploadBatch = { role: Doc["role"]; items: UploadItem[] };
+
+async function sameFile(first: File, second: File) {
+  if (first === second) return true;
+  if (
+    first.name !== second.name ||
+    first.size !== second.size ||
+    first.lastModified !== second.lastModified
+  )
+    return false;
+  try {
+    const [left, right] = await Promise.all([
+      first.arrayBuffer(),
+      second.arrayBuffer(),
+    ]);
+    const other = new Uint8Array(right);
+    return new Uint8Array(left).every((value, index) => value === other[index]);
+  } catch {
+    return false;
+  }
+}
+
 export function useLibraryActions({
   scope,
   refresh,
@@ -33,6 +61,8 @@ export function useLibraryActions({
   onDeleteDocument,
 }: Options) {
   const [uploading, setUploading] = useState(false);
+  const [batch, setBatch] = useState<UploadBatch | null>(null);
+  const uploadBusy = useRef(false);
   const [seeding, setSeeding] = useState(false);
   const [removalTarget, setRemovalTarget] = useState<LibraryRemoval | null>(
     null,
@@ -44,37 +74,87 @@ export function useLibraryActions({
   const pickSource = () => sourceInput.current?.click();
   const pickTemplate = () => templateInput.current?.click();
 
-  async function upload(files: FileList, role: "source" | "template") {
-    if (scope.signal.aborted || uploading || !files.length) return;
+  async function runBatch(
+    { role, items }: UploadBatch,
+    imported: UploadItem[] = [],
+  ) {
+    if (scope.signal.aborted || uploadBusy.current) return;
+    uploadBusy.current = true;
     setUploading(true);
     setError("");
-    let completed = 0;
+    const progress = items.map((item): UploadItem =>
+      item.status === "done" ? item : { file: item.file, status: "queued" },
+    );
+    const publish = () => setBatch({ role, items: [...progress] });
     try {
-      for (const file of Array.from(files)) {
-        const body = new FormData();
-        body.append("file", file);
-        body.append("role", role);
-        const doc = await workspaceRequest<Doc>(scope, "/documents", {
-          method: "POST",
-          body,
-        });
+      for (const [index, item] of progress.entries()) {
+        if (item.status === "done") continue;
+        for (const [match, previous] of imported.entries()) {
+          if (await sameFile(previous.file, item.file)) {
+            [progress[index]] = imported.splice(match, 1);
+            break;
+          }
+        }
         if (scope.signal.aborted) return;
-        if (role === "template") onTemplateUpload(doc.id);
-        completed++;
+        if (progress[index].status === "done") continue;
+        progress[index] = { file: item.file, status: "uploading" };
+        publish();
+        const body = new FormData();
+        body.append("file", item.file);
+        body.append("role", role);
+        try {
+          const doc = await workspaceRequest<Doc>(scope, "/documents", {
+            method: "POST",
+            body,
+          });
+          if (scope.signal.aborted) return;
+          progress[index] = { file: item.file, status: "done" };
+          if (role === "template") onTemplateUpload(doc.id);
+        } catch (error) {
+          if (scope.signal.aborted) return;
+          progress[index] = {
+            file: item.file,
+            status: "failed",
+            error: error instanceof Error ? error.message : "上传失败",
+          };
+        }
+        publish();
       }
-      setNotice(
-        `已添加 ${completed} 份${role === "template" ? "待填表格" : "资料"}`,
-      );
-    } catch (error) {
-      fail(error);
+      if (progress.every((item) => item.status === "done")) {
+        setNotice(
+          `已添加 ${progress.length} 份${role === "template" ? "待填表格" : "资料"}`,
+        );
+        setBatch(null);
+      } else publish();
     } finally {
       if (!scope.signal.aborted) await refresh().catch(fail);
+      uploadBusy.current = false;
       if (!scope.signal.aborted) {
         setUploading(false);
         if (sourceInput.current) sourceInput.current.value = "";
         if (templateInput.current) templateInput.current.value = "";
       }
     }
+  }
+
+  function upload(files: FileList, role: Doc["role"]) {
+    if (!files.length || uploadBusy.current) return;
+    const selected = Array.from(files);
+    const retrying =
+      batch?.role === role &&
+      batch.items.some(
+        ({ file, status }) =>
+          status === "failed" &&
+          selected.some((candidate) => candidate.name === file.name),
+      );
+    const imported = retrying
+      ? batch.items.filter((item) => item.status === "done")
+      : [];
+    const items = selected.map((file): UploadItem => ({
+      file,
+      status: "queued",
+    }));
+    return runBatch({ role, items }, imported);
   }
 
   async function seedCampusSamples() {
@@ -140,6 +220,9 @@ export function useLibraryActions({
     pickTemplate,
     upload,
     uploading,
+    batch,
+    retryUpload: () => batch && runBatch(batch),
+    dismissUpload: () => setBatch(null),
     seeding,
     seedCampusSamples,
     removal: {

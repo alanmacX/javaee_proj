@@ -18,7 +18,7 @@ import type { useAppearance } from "../settings/useAppearance";
 import { Sheet } from "../Sheet";
 import { Spotlight, SpotlightTrigger, useSpotlight } from "./Spotlight";
 import { WorkspaceDialogs } from "./WorkspaceDialogs";
-import { ErrorBanner, Loading } from "./WorkspaceFeedback";
+import { ErrorBanner, Loading, UploadFeedback } from "./WorkspaceFeedback";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import type { useNavigation } from "./useNavigation";
@@ -107,6 +107,19 @@ export function WorkspaceView({
     refreshResources: resources.refresh,
   });
   const { removal } = conversation;
+  const resourceView = page === "agent" ? `agent/${conversation.selected}` : page;
+  const previousView = useRef(resourceView);
+  const refreshResources = resources.refresh;
+  useEffect(() => {
+    if (previousView.current === resourceView) return;
+    previousView.current = resourceView;
+    if (page === "settings") return;
+    const controller = new AbortController();
+    refreshResources(controller.signal).catch((error) => {
+      if (!controller.signal.aborted) fail(error);
+    });
+    return () => controller.abort();
+  }, [resourceView, page, refreshResources, fail]);
   const preview = usePreview();
   const artifactReview = useArtifactReview(scope.id);
   const { target, openPreview, closePreview, forgetDocument } = preview;
@@ -150,7 +163,7 @@ export function WorkspaceView({
     resources.refresh,
     (draft, templateId) => {
       conversation.setDraft(draft);
-      if (templateId) conversation.setTemplateId(templateId);
+      conversation.setTemplateId(templateId ?? "");
       returnToComposer();
     },
   );
@@ -330,6 +343,14 @@ export function WorkspaceView({
           />
         )}
         <ErrorBanner error={error} dismiss={() => setError("")} />
+        {library.batch && (
+          <UploadFeedback
+            items={library.batch.items}
+            uploading={library.uploading}
+            retry={library.retryUpload}
+            dismiss={library.dismissUpload}
+          />
+        )}
         {resources.loading && page !== "settings" ? (
           <Loading />
         ) : page === "agent" ? (
@@ -373,6 +394,7 @@ export function WorkspaceView({
             uploading={library.uploading}
             seeding={library.seeding}
             isClassifying={classification.isClassifying}
+            checkingClassification={classification.recovering}
             onClassify={classification.classify}
             onUpload={library.upload}
             active={!!conversation.active}

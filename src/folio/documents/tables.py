@@ -1,4 +1,6 @@
 import re
+from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 
 from docx import Document
@@ -7,11 +9,12 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Pt
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from folio.documents.word_text import set_east_asia_font
+from folio.documents.xlsx_write import same_cell_value
 
 
 def _display_width(text: str) -> int:
@@ -88,7 +91,7 @@ def generate_summary_table(
             for c_idx in range(1, col_count + 1):
                 raw = row_values[c_idx - 1] if c_idx - 1 < len(row_values) else ""
                 cell = sheet.cell(row=r_offset, column=c_idx)
-                if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                if isinstance(raw, (int, float, datetime)):
                     cell.value = raw
                     cell.alignment = Alignment(horizontal="right", vertical="center")
                 else:
@@ -120,6 +123,17 @@ def generate_summary_table(
         sheet.freeze_panes = "A3"
         book.save(target)
         book.close()
+        with closing(load_workbook(target, read_only=True)) as verified:
+            written = verified[safe_sheet].iter_rows(
+                min_row=3, max_row=2 + len(rows), max_col=col_count
+            )
+            for index, (cells, values) in enumerate(zip(written, rows, strict=True), 3):
+                for column, cell in enumerate(cells):
+                    raw = values[column] if column < len(values) else ""
+                    expected = "" if raw is None else raw
+                    if not same_cell_value(cell, expected):
+                        address = f"{safe_sheet}!{get_column_letter(column + 1)}{index}"
+                        raise ValueError(f"生成 Excel 汇总表后回读失败：{address}")
     elif suffix == ".docx":
         doc = Document()
         heading = doc.add_paragraph()

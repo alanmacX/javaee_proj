@@ -3,6 +3,7 @@ import sqlite3
 from contextlib import ExitStack, closing
 from time import perf_counter
 
+from langgraph.checkpoint.serde.types import ERROR
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END
 
@@ -17,6 +18,16 @@ logger = logging.getLogger(__name__)
 
 class ModelNotConfigured(Exception):
     pass
+
+
+class _TaskCheckpointer(SqliteSaver):
+    def put_writes(self, config, writes, task_id, task_path=""):
+        # LangGraph normally serializes exceptions with repr(), including provider payloads.
+        writes = [
+            (channel, type(value).__name__ if channel == ERROR else value)
+            for channel, value in writes
+        ]
+        super().put_writes(config, writes, task_id, task_path)
 
 
 def submit_task(
@@ -78,8 +89,8 @@ def _friendly_task_error(exc: Exception) -> str:
     return "模型请求失败，请检查接口配置或查看终端日志"
 
 
-def _restore_cancelled_checkpoint(cancellation, agent, checkpointer, config, previous):
-    if not cancellation.requested.is_set():
+def _restore_checkpoint(rollback_needed, agent, checkpointer, config, previous):
+    if not rollback_needed():
         return
     # An interrupted turn may leave tool calls without matching responses.
     if previous is None:
@@ -88,7 +99,7 @@ def _restore_cancelled_checkpoint(cancellation, agent, checkpointer, config, pre
         agent.update_state(previous.config, None, as_node=END)
 
 
-def _execute_task(store, task, settings, model, cancellation, resources):
+def _execute_task(store, task, settings, model, cancellation, resources, rollback_needed):
     cancellation.check()
     workspace, task_id = task["workspace"], task["id"]
     tools = DocumentTools(store, workspace, task_id)
@@ -100,7 +111,7 @@ def _execute_task(store, task, settings, model, cancellation, resources):
     connection = resources.enter_context(
         closing(sqlite3.connect(store.root / "checkpoints.sqlite", check_same_thread=False))
     )
-    checkpointer = SqliteSaver(connection)
+    checkpointer = _TaskCheckpointer(connection)
     agent = build_agent(
         settings,
         tools,
@@ -114,8 +125,8 @@ def _execute_task(store, task, settings, model, cancellation, resources):
         "recursion_limit": settings.max_steps,
     }
     resources.callback(
-        _restore_cancelled_checkpoint,
-        cancellation,
+        _restore_checkpoint,
+        rollback_needed,
         agent,
         checkpointer,
         config,
@@ -144,10 +155,7 @@ def _execute_task(store, task, settings, model, cancellation, resources):
                                 store.event(task_id, "delegation", call["args"])
     cancellation.check()
     state = agent.get_state(config).values
-    return {
-        "message": state["messages"][-1].content,
-        "artifacts": store.artifacts(workspace, task_id),
-    }
+    return {"message": state["messages"][-1].content}
 
 
 def run_task(
@@ -173,7 +181,15 @@ def run_task(
                 (started_at - queued_at) * 1000,
             )
             task = store.task(workspace, task_id)
-            result = _execute_task(store, task, settings, model, cancellation, resources)
+            result = _execute_task(
+                store,
+                task,
+                settings,
+                model,
+                cancellation,
+                resources,
+                lambda: failure is not None or cancellation.requested.is_set(),
+            )
         except Exception as exc:
             failure = exc
 
@@ -181,7 +197,12 @@ def run_task(
             try:
                 resources.close()
             except Exception as exc:
-                logger.exception("Task cleanup failed workspace=%s task_id=%s", workspace, task_id)
+                logger.error(
+                    "Task cleanup failed workspace=%s task_id=%s error_type=%s",
+                    workspace,
+                    task_id,
+                    type(exc).__name__,
+                )
                 failure = exc
 
             finished_at = perf_counter()
@@ -193,15 +214,17 @@ def run_task(
             else:
                 status, error = "completed", None
                 result["duration_ms"] = elapsed_ms
-            store.finish_task(task_id, status, result=result, error=error, duration_ms=elapsed_ms)
+            store.finish_task(
+                workspace, task_id, status, result=result, error=error, duration_ms=elapsed_ms
+            )
 
     logger.log(
         logging.ERROR if status == "failed" else logging.INFO,
-        "Task %s workspace=%s task_id=%s duration_ms=%d total_ms=%.1f",
+        "Task %s workspace=%s task_id=%s duration_ms=%d total_ms=%.1f error_type=%s",
         status,
         workspace,
         task_id,
         elapsed_ms,
         (finished_at - queued_at) * 1000,
-        exc_info=failure if status == "failed" else None,
+        type(failure).__name__ if failure is not None else None,
     )

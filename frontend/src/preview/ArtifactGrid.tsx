@@ -1,5 +1,5 @@
 import { ArrowUpRight, Check, X } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import type {
   Artifact,
   ArtifactGridCell,
@@ -42,7 +42,7 @@ function findCell(viewport: HTMLElement | null, address: string) {
 }
 
 function CellReview({
-  patch,
+  patches,
   docs,
   reviewed,
   reviewId,
@@ -51,7 +51,7 @@ function CellReview({
   onOpenSource,
   onEdit,
 }: {
-  patch: Patch;
+  patches: Patch[];
   docs: Doc[];
   reviewed: boolean;
   reviewId: string;
@@ -68,7 +68,7 @@ function CellReview({
     >
       <div className="grid-review-heading">
         <h3 tabIndex={-1} id={`${reviewId}-cell`}>
-          {addressLabel(patch.address)}
+          {addressLabel(patches[0].address)}
         </h3>
         <button
           type="button"
@@ -79,52 +79,56 @@ function CellReview({
           <X size="var(--icon-sm)" />
         </button>
       </div>
-      <dl className="grid-review-value">
-        <dt>填入值</dt>
-        <dd>{String(patch.value)}</dd>
-      </dl>
-      {patch.source && (
-        <span className="grid-review-provenance">{patch.source}</span>
-      )}
-      {!!patch.sources.length && (
-        <div className="grid-review-sources">
-          {patch.sources.map((source, i) => {
-            const taskInput = source.document_id === "task_input";
-            const name = taskInput
-              ? "本次指令"
-              : (docs.find((doc) => doc.id === source.document_id)?.name ??
-                "资料");
-            const location = taskInput
-              ? "用户消息"
-              : addressLabel(source.address);
-            const sourceLabelId = `${reviewId}-source-${i}`;
-            return (
-              <figure
-                className="grid-review-citation"
-                key={`${source.document_id}-${source.address}-${i}`}
-              >
-                <figcaption>
-                  <div className="grid-review-origin" id={sourceLabelId}>
-                    <strong title={name}>{name}</strong>
-                    <span title={source.address}>{location}</span>
-                  </div>
-                  {!taskInput && (
-                    <button
-                      type="button"
-                      className="grid-review-action"
-                      aria-describedby={sourceLabelId}
-                      onClick={() => onOpenSource(source)}
-                    >
-                      查看原文 <ArrowUpRight size="var(--icon-sm)" />
-                    </button>
-                  )}
-                </figcaption>
-                <blockquote>{source.quote}</blockquote>
-              </figure>
-            );
-          })}
-        </div>
-      )}
+      {patches.map((patch, index) => (
+        <Fragment key={index}>
+          <dl className="grid-review-value">
+            <dt>{patch.placeholder || "填入值"}</dt>
+            <dd>{String(patch.value)}</dd>
+          </dl>
+          {patch.source && (
+            <span className="grid-review-provenance">{patch.source}</span>
+          )}
+          {!!patch.sources.length && (
+            <div className="grid-review-sources">
+              {patch.sources.map((source, i) => {
+                const taskInput = source.document_id === "task_input";
+                const name = taskInput
+                  ? "本次指令"
+                  : (docs.find((doc) => doc.id === source.document_id)?.name ??
+                    "资料");
+                const location = taskInput
+                  ? "用户消息"
+                  : addressLabel(source.address);
+                const sourceLabelId = `${reviewId}-source-${index}-${i}`;
+                return (
+                  <figure
+                    className="grid-review-citation"
+                    key={`${source.document_id}-${source.address}-${i}`}
+                  >
+                    <figcaption>
+                      <div className="grid-review-origin" id={sourceLabelId}>
+                        <strong title={name}>{name}</strong>
+                        <span title={source.address}>{location}</span>
+                      </div>
+                      {!taskInput && (
+                        <button
+                          type="button"
+                          className="grid-review-action"
+                          aria-describedby={sourceLabelId}
+                          onClick={() => onOpenSource(source)}
+                        >
+                          查看原文 <ArrowUpRight size="var(--icon-sm)" />
+                        </button>
+                      )}
+                    </figcaption>
+                    <blockquote>{source.quote}</blockquote>
+                  </figure>
+                );
+              })}
+            </div>
+          )}
+        </Fragment>
+      ))}
       <div className="grid-review-controls">
         {onEdit && (
           <button type="button" className="grid-review-action" onClick={onEdit}>
@@ -184,15 +188,16 @@ export function ArtifactGrid({
     }
     return { gridIdsByAddress, cells };
   }, [grids, initialAddress, missingAddresses, reportPatches]);
-  const patches = useMemo(
-    () =>
-      new Map(
-        (reportPatches ?? [])
-          .filter(({ address }) => gridIdsByAddress.has(address))
-          .map((patch) => [patch.address, patch] as const),
-      ),
-    [gridIdsByAddress, reportPatches],
-  );
+  const patches = useMemo(() => {
+    const byAddress = new Map<string, Patch[]>();
+    for (const patch of reportPatches ?? []) {
+      if (!gridIdsByAddress.has(patch.address)) continue;
+      const group = byAddress.get(patch.address);
+      if (group) group.push(patch);
+      else byAddress.set(patch.address, [patch]);
+    }
+    return byAddress;
+  }, [gridIdsByAddress, reportPatches]);
   const [gridId, setGridId] = useState(
     () =>
       (initialAddress && gridIdsByAddress.get(initialAddress)) || grids[0]?.id,
@@ -203,7 +208,7 @@ export function ArtifactGrid({
   const [editingAddress, setEditingAddress] = useState<string>();
   const activeAddress = selection?.address;
   const grid = grids.find(({ id }) => id === gridId) ?? grids[0];
-  const activePatch =
+  const activePatches =
     activeAddress && gridIdsByAddress.get(activeAddress) === grid?.id
       ? patches.get(activeAddress)
       : undefined;
@@ -310,7 +315,7 @@ export function ArtifactGrid({
                     </th>
                     {row.cells.map((cell, index) => {
                       const address = cell.address ?? undefined;
-                      const patch = address ? patches.get(address) : undefined;
+                      const hasPatch = !!address && patches.has(address);
                       const editable = !!edit && !!cell.editable && !!address;
                       const editing =
                         editable && !edit.saving && address === editingAddress;
@@ -322,7 +327,7 @@ export function ArtifactGrid({
                           ? cell.value
                           : `${cell.edit_prefix ?? ""}${draft}${cell.edit_suffix ?? ""}`;
                       const checked = !!address && reviewed.has(address);
-                      const active = !!patch && address === activeAddress;
+                      const active = hasPatch && address === activeAddress;
                       const Cell = row.isHeader ? "th" : "td";
                       return (
                         <Cell
@@ -338,10 +343,10 @@ export function ArtifactGrid({
                           colSpan={cell.colSpan}
                           rowSpan={cell.rowSpan}
                           data-address={address}
-                          data-interactive={patch || editable ? "" : undefined}
-                          data-reviewable={patch ? "" : undefined}
+                          data-interactive={hasPatch || editable ? "" : undefined}
+                          data-reviewable={hasPatch ? "" : undefined}
                           data-editable={editable ? "" : undefined}
-                          data-pending={patch && !checked ? "" : undefined}
+                          data-pending={hasPatch && !checked ? "" : undefined}
                           data-unsaved={draft !== undefined ? "" : undefined}
                           title={address}
                           onDoubleClick={
@@ -362,14 +367,14 @@ export function ArtifactGrid({
                               }}
                               onCancel={(focus) => endEdit(address, focus)}
                             />
-                          ) : address && (patch || editable) ? (
+                          ) : address && (hasPatch || editable) ? (
                             <button
                               type="button"
                               className="artifact-grid-cell-button"
                               aria-label={[
                                 addressLabel(address),
                                 display,
-                                patch
+                                hasPatch
                                   ? checked
                                     ? "已核对"
                                     : "待核对"
@@ -378,7 +383,7 @@ export function ArtifactGrid({
                               ]
                                 .filter(Boolean)
                                 .join(" · ")}
-                              aria-expanded={patch ? active : undefined}
+                              aria-expanded={hasPatch ? active : undefined}
                               aria-controls={active ? reviewId : undefined}
                               aria-keyshortcuts={editable ? "F2" : undefined}
                               disabled={edit?.saving}
@@ -389,7 +394,7 @@ export function ArtifactGrid({
                                 }
                               }}
                               onClick={(event) => {
-                                if (!patch) {
+                                if (!hasPatch) {
                                   setSelection(undefined);
                                   setEditingAddress(address);
                                   return;
@@ -403,7 +408,7 @@ export function ArtifactGrid({
                                   return;
                                 }
                                 setSelection({
-                                  address: patch.address,
+                                  address,
                                   openedBy:
                                     event.detail === 0 ? "keyboard" : "pointer",
                                 });
@@ -426,23 +431,23 @@ export function ArtifactGrid({
         ) : (
           <p className="panel-empty">无单元格内容</p>
         ))}
-      {activePatch && editingAddress !== activePatch.address && (
+      {activePatches && activeAddress && editingAddress !== activeAddress && (
         <CellReview
-          patch={activePatch}
+          patches={activePatches}
           docs={docs}
-          reviewed={reviewed.has(activePatch.address)}
+          reviewed={reviewed.has(activeAddress)}
           reviewId={reviewId}
-          onClose={() => closeReview(activePatch.address)}
+          onClose={() => closeReview(activeAddress)}
           onMarkReviewed={() => {
-            onMarkReviewed(activePatch.address);
-            closeReview(activePatch.address);
+            onMarkReviewed(activeAddress);
+            closeReview(activeAddress);
           }}
-          onOpenSource={(source) => onOpenSource(source, activePatch.address)}
+          onOpenSource={(source) => onOpenSource(source, activeAddress)}
           onEdit={
-            edit && !edit.saving && cells.get(activePatch.address)?.editable
+            edit && !edit.saving && cells.get(activeAddress)?.editable
               ? () => {
-                  setEditingAddress(activePatch.address);
-                  findCell(scroll.current, activePatch.address)?.scrollIntoView(
+                  setEditingAddress(activeAddress);
+                  findCell(scroll.current, activeAddress)?.scrollIntoView(
                     {
                       block: "nearest",
                       inline: "nearest",

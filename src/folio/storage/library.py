@@ -1,4 +1,5 @@
 import json
+from contextlib import contextmanager
 from pathlib import Path
 
 from folio.errors import ConversationBusy, NotFoundError
@@ -129,6 +130,11 @@ class DocumentRecords:
         return sorted(results, key=lambda hit: hit["score"], reverse=True)[:limit]
 
     def add_document(self, workspace: str, name: str, role: str, content: bytes):
+        with self._document_transaction(workspace, name, role, content) as (_, document):
+            return document
+
+    @contextmanager
+    def _document_transaction(self, workspace: str, name: str, role: str, content: bytes):
         from folio.documents import TEMPLATE_FORMATS, parse
         from folio.documents.metadata import structural_metadata
 
@@ -140,8 +146,8 @@ class DocumentRecords:
         directory = self.root / workspace / "documents"
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / (document + suffix)
-        path.write_bytes(content)
         try:
+            path.write_bytes(content)
             blocks = parse(path)
             meta = structural_metadata(name, role, blocks)
             with self.connect() as conn:
@@ -163,18 +169,16 @@ class DocumentRecords:
                 )
                 if role == "source":
                     index_source(conn, workspace, document, blocks)
+                yield conn, {
+                    "id": document,
+                    "name": name,
+                    "role": role,
+                    "block_count": len(blocks),
+                    **meta,
+                }
         except BaseException:
             path.unlink(missing_ok=True)
             raise
-        return {
-            "id": document,
-            "name": name,
-            "role": role,
-            "block_count": len(blocks),
-            "doc_type": meta["doc_type"],
-            "data_types": meta["data_types"],
-            "summary": meta["summary"],
-        }
 
     def update_document_classification(
         self,

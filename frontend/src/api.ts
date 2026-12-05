@@ -33,6 +33,9 @@ export type Artifact = {
     missing?: string[];
     notices?: string[];
     operations?: string[];
+    field_count?: number;
+    source_count?: number;
+    operation_count?: number;
     replacements?: number;
     parent_artifact_id?: string;
   };
@@ -56,6 +59,7 @@ export type Conversation = {
   title: string;
   template_id: string | null;
   tasks?: Task[];
+  next_before?: string | null;
 };
 export type Memory = {
   id: string;

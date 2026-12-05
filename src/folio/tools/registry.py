@@ -175,6 +175,8 @@ def register_tools(ops, actor: str):
         append_paragraphs: list[str] | None = None,
         insert_after_paragraph: int | None = None,
         insert_text: str = "",
+        replace_addresses: list[str] | None = None,
+        base_artifact_id: str | None = None,
     ) -> dict:
         """Publish an edited/formatted copy of a document (.docx/.md/.txt) from instructions.
 
@@ -183,6 +185,8 @@ def register_tools(ops, actor: str):
         bold, italic, underline, alignment ('left','center','right','justify'),
         line_spacing (e.g. 1.5), first_line_indent_chars (e.g. 2), targeting either
         paragraph..paragraph_end (zero-based) or scope ('title','headings','body','all').
+        Use replace_addresses for replacements limited to specific Word blocks from read_document.
+        To continue a copy, pass its base_artifact_id and the original document_id.
         """
         rep_dicts = [r.model_dump() for r in replacements] if replacements else None
         return _receipt(
@@ -208,6 +212,8 @@ def register_tools(ops, actor: str):
                 append_paragraphs=append_paragraphs,
                 insert_after_paragraph=insert_after_paragraph,
                 insert_text=insert_text,
+                replace_addresses=replace_addresses,
+                base_artifact_id=base_artifact_id,
             )
         )
 

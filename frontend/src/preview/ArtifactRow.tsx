@@ -13,20 +13,23 @@ export function ArtifactRow({
   onContinue: () => void;
 }) {
   const fields = artifact.report.patches ?? artifact.report.fields ?? [];
-  const count = fields.length;
-  const operationsCount = artifact.report.operations?.length || 0;
-  const sourceCount = new Set(
-    fields.flatMap((field) =>
-      field.sources.map((source) => source.document_id),
-    ),
-  ).size;
+  const count = artifact.report.field_count ?? fields.length;
+  const operationsCount =
+    artifact.report.operation_count ?? artifact.report.operations?.length ?? 0;
+  const sourceCount =
+    artifact.report.source_count ??
+    new Set(
+      fields.flatMap((field) =>
+        field.sources.map((source) => source.document_id),
+      ),
+    ).size;
   const missing = artifact.report.missing?.length || 0;
   const notices = artifact.report.notices?.length || 0;
 
   let summary = "查看";
   if (operationsCount > 0) {
     summary = `${operationsCount} 处修改`;
-  } else if (artifact.report.fields?.length) {
+  } else if (count && artifact.report.kind === "extraction") {
     summary = `${count} 项字段`;
   } else if (count > 0) {
     summary = `${count} 项${sourceCount ? ` · ${sourceCount} 份来源` : ""}`;

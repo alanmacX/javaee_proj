@@ -38,6 +38,7 @@ type LibraryProps = {
   uploading: boolean;
   seeding: boolean;
   isClassifying: boolean;
+  checkingClassification: boolean;
   active: boolean;
   openPreview: OpenPreview;
   requestRemoval: (target: LibraryRemoval) => void;
@@ -60,6 +61,7 @@ export function LibraryPage({
   uploading,
   seeding,
   isClassifying,
+  checkingClassification,
   active,
   openPreview,
   requestRemoval,
@@ -243,7 +245,7 @@ export function LibraryPage({
             <button
               type="button"
               className="library-classify"
-              disabled={!hasDocuments || isClassifying || uploadBlocked}
+              disabled={!hasDocuments || checkingClassification || isClassifying || uploadBlocked}
               onClick={onClassify}
             >
               {isClassifying ? (

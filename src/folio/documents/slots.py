@@ -37,6 +37,38 @@ def slot_span(text: str, placeholder: str = "") -> tuple[int, int]:
     return matches[0].span()
 
 
+def ordered_slots(entries, address):
+    """Resolve all spans against the same text, then write from right to left."""
+    ordered = sorted(entries, key=lambda entry: entry[0], reverse=True)
+    for ((right, _), _), ((left, end), _) in zip(ordered, ordered[1:]):
+        if end > right or left == right:
+            raise ValueError(f"重复写入位置或占位符重叠：{address}")
+    return ordered
+
+
+def check_remaining_slot(original, current, span, previous):
+    """Verify a continuation only touches unchanged template text between earlier writes."""
+    replacements = sorted((slot_span(original, marker), value) for marker, value in previous)
+    offset = 0
+    parts = []
+    start, end = span
+    shift = 0
+    for (left, right), value in replacements:
+        filled_start = left + shift
+        filled_end = filled_start + len(value)
+        if (
+            left < offset
+            or (start < filled_end and end > filled_start)
+            or (start == end == filled_start)
+        ):
+            raise ValueError("禁止覆盖已有产物中的已填写位置")
+        parts.extend((original[offset:left], value))
+        offset = right
+        shift += len(value) - (right - left)
+    if "".join(parts) + original[offset:] != current:
+        raise ValueError("位置与原待填表格及填写记录不一致，禁止覆盖")
+
+
 def revision_span(
     current: str, previous: str, original: str | None, placeholder: str = ""
 ) -> tuple[int, int]:

@@ -20,7 +20,12 @@ INDEXES = (
     "CREATE INDEX IF NOT EXISTS artifact_continuations "
     "ON artifacts(task,workspace,json_extract(report,'$.base_artifact_id')) "
     "WHERE json_extract(report,'$.base_artifact_id') IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS artifacts_by_base ON artifacts("
+    "workspace,json_extract(report,'$.base_artifact_id')) "
+    "WHERE json_extract(report,'$.base_artifact_id') IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS extractions_by_workspace ON extractions(workspace)",
+    "CREATE INDEX IF NOT EXISTS pending_extractions_by_task "
+    "ON extractions(workspace,task_id,artifact_id) WHERE pending=1",
     "CREATE INDEX IF NOT EXISTS memories_by_document ON memories(workspace,document_id)",
 )
 
@@ -65,6 +70,7 @@ class Database:
                 CREATE TABLE IF NOT EXISTS conversations (
                     id TEXT PRIMARY KEY, workspace TEXT NOT NULL, title TEXT NOT NULL,
                     template_id TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    title_generated INTEGER NOT NULL DEFAULT 0,
                     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
                 );
                 CREATE TABLE IF NOT EXISTS memories (
@@ -94,13 +100,19 @@ class Database:
                     document_name TEXT NOT NULL,
                     address TEXT NOT NULL,
                     quote TEXT NOT NULL,
+                    pending INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS pending_cleanup (
+                    workspace TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL,
+                    PRIMARY KEY (workspace,kind,target)
                 );
                 CREATE TABLE IF NOT EXISTS classifications (
                     id TEXT PRIMARY KEY,
                     workspace TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'queued',
                     items TEXT NOT NULL DEFAULT '[]',
+                    document_ids TEXT NOT NULL DEFAULT '[]',
                     error TEXT,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
@@ -111,6 +123,34 @@ class Database:
                 conn.execute("ALTER TABLE tasks ADD COLUMN conversation_id TEXT")
             if "duration_ms" not in task_cols:
                 conn.execute("ALTER TABLE tasks ADD COLUMN duration_ms INTEGER")
+
+            conv_cols = {r[1] for r in conn.execute("PRAGMA table_info(conversations)")}
+            if "title_generated" not in conv_cols:
+                conn.execute(
+                    "ALTER TABLE conversations ADD COLUMN title_generated "
+                    "INTEGER NOT NULL DEFAULT 0"
+                )
+
+            extraction_cols = {r[1] for r in conn.execute("PRAGMA table_info(extractions)")}
+            if "pending" not in extraction_cols:
+                conn.execute(
+                    "ALTER TABLE extractions ADD COLUMN pending INTEGER NOT NULL DEFAULT 0"
+                )
+                conn.execute(
+                    "UPDATE extractions SET pending=1 WHERE EXISTS "
+                    "(SELECT 1 FROM tasks t WHERE t.workspace=extractions.workspace "
+                    "AND t.id=extractions.task_id AND t.status IN ('queued','running'))"
+                )
+
+            classification_cols = {r[1] for r in conn.execute("PRAGMA table_info(classifications)")}
+            if "document_ids" not in classification_cols:
+                conn.execute(
+                    "ALTER TABLE classifications ADD COLUMN document_ids TEXT NOT NULL DEFAULT '[]'"
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS active_classifications ON classifications(workspace) "
+                "WHERE status IN ('queued','running')"
+            )
 
             doc_cols = {r[1] for r in conn.execute("PRAGMA table_info(documents)")}
             if "doc_type" not in doc_cols:

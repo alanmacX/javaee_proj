@@ -1,5 +1,6 @@
+import sqlite3
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import ExitStack, asynccontextmanager, closing, contextmanager, nullcontext
 from threading import BoundedSemaphore, Event, Lock
 from time import perf_counter
 
@@ -9,6 +10,7 @@ from folio.config import Settings
 from folio.logging_config import business_logging
 from folio.services.provider import ProviderSettings
 from folio.services.titles import ConversationTitles
+from folio.storage.cleanup import drain_cleanup
 from folio.store import Store
 
 
@@ -18,6 +20,20 @@ class JobQueueFull(Exception):
 
 class TaskCancelled(GraphBubbleUp):
     """Propagate cancellation through nested LangGraph tool calls."""
+
+
+@contextmanager
+def _data_directory_lock(root):
+    # A separate database holds the OS lock without blocking application transactions.
+    root.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(root / "server-lock.sqlite", timeout=0)) as lock:
+        try:
+            lock.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise
+            raise RuntimeError("该数据目录已有 Folio 服务运行，请使用单个 API 进程") from None
+        yield
 
 
 class TaskCancellation:
@@ -32,8 +48,7 @@ class TaskCancellation:
 
 class Runtime:
     def __init__(self, settings: Settings, model):
-        self.store = Store(settings.data_dir)
-        self.provider = ProviderSettings(settings, self.store, injected_model=model is not None)
+        self._initial_settings = settings
         self.model = model
         self.max_upload_bytes = settings.max_upload_bytes
         self._task_jobs: dict[tuple[str, str], tuple[TaskCancellation, Future]] = {}
@@ -41,9 +56,18 @@ class Runtime:
 
     @asynccontextmanager
     async def lifespan(self, app):
-        settings = self.provider.snapshot()
-        with business_logging(settings):
+        initial = self._initial_settings
+        with _data_directory_lock(initial.data_dir), ExitStack() as resources:
+            self.store = Store(initial.data_dir)
+            app.state.store = self.store
+            self.provider = ProviderSettings(
+                initial, self.store, injected_model=self.model is not None
+            )
+            settings = self.provider.snapshot()
+            resources.enter_context(business_logging(settings))
             self.store.interrupt_pending_jobs()
+            for workspace in self.store.workspaces():
+                drain_cleanup(self.store, workspace["id"])
             self._slots = BoundedSemaphore(settings.task_workers + settings.max_queued_tasks)
             with (
                 ThreadPoolExecutor(max_workers=2, thread_name_prefix="folio-title") as titles,
@@ -90,7 +114,7 @@ class Runtime:
             if status not in {"queued", "running"}:
                 return
             if status == "queued":
-                self.store.finish_task(task_id, "cancelled")
+                self.store.finish_task(workspace, task_id, "cancelled")
             cancellation.requested.set()
         if status == "queued":
             future.cancel()

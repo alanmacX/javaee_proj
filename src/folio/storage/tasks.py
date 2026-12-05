@@ -1,6 +1,11 @@
 import json
 
 from folio.errors import ConversationBusy, NotFoundError
+from folio.storage.cleanup import (
+    discard_intermediate_artifacts,
+    discard_task_artifacts,
+    drain_cleanup,
+)
 from folio.storage.common import title_preview, uid
 
 
@@ -14,16 +19,25 @@ class TaskRecords:
         clear_template: bool = False,
     ):
         self.workspace(workspace)
-        if conversation:
-            session = self.conversation(workspace, conversation)
-            template = None if clear_template else template or session["template_id"]
-        if template:
-            doc = self.document(workspace, template)
-            if doc["role"] != "template":
-                raise ValueError("所选文件不是有效的待填表格")
         task = uid()
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if conversation:
+                session = conn.execute(
+                    "SELECT template_id FROM conversations WHERE workspace=? AND id=?",
+                    (workspace, conversation),
+                ).fetchone()
+                if session is None:
+                    raise NotFoundError("未找到该对话")
+                template = None if clear_template else template or session["template_id"]
+            if template:
+                doc = conn.execute(
+                    "SELECT role FROM documents WHERE workspace=? AND id=?", (workspace, template)
+                ).fetchone()
+                if doc is None:
+                    raise NotFoundError("未找到该文档")
+                if doc["role"] != "template":
+                    raise ValueError("所选文件不是有效的待填表格")
             if conversation:
                 active = conn.execute(
                     "SELECT id FROM tasks WHERE workspace=? AND conversation_id=? "
@@ -35,8 +49,8 @@ class TaskRecords:
                 conn.execute(
                     "UPDATE conversations SET title=CASE WHEN title IN ('新对话','新建对话') "
                     "THEN ? ELSE title END, "
-                    "template_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?",
-                    (title_preview(request), template, conversation),
+                    "template_id=?,updated_at=CURRENT_TIMESTAMP WHERE workspace=? AND id=?",
+                    (title_preview(request), template, workspace, conversation),
                 )
             conn.execute(
                 "INSERT INTO tasks (id,workspace,request,template_id,conversation_id) "
@@ -91,24 +105,40 @@ class TaskRecords:
                 self._add_status_event(conn, task, {"status": "running"})
         return bool(changed)
 
-    def finish_task(self, task: str, status: str, result=None, error=None, duration_ms=None):
+    def finish_task(
+        self, workspace: str, task: str, status: str, result=None, error=None, duration_ms=None
+    ):
         payload = {"status": status}
         if error:
             payload["error"] = error
         if duration_ms is not None:
             payload["duration_ms"] = duration_ms
         with self.connect() as conn:
-            conn.execute(
-                "UPDATE tasks SET status=?,result=?,error=?,duration_ms=? WHERE id=?",
+            updated = conn.execute(
+                "UPDATE tasks SET status=?,result=?,error=?,duration_ms=? "
+                "WHERE workspace=? AND id=?",
                 (
                     status,
                     json.dumps(result, ensure_ascii=False) if result is not None else None,
                     error,
                     duration_ms,
+                    workspace,
                     task,
                 ),
             )
+            if not updated.rowcount:
+                raise NotFoundError("未找到该任务")
+            if status == "completed":
+                conn.execute(
+                    "UPDATE extractions SET pending=0 "
+                    "WHERE workspace=? AND task_id=? AND pending=1",
+                    (workspace, task),
+                )
+            else:
+                discard_task_artifacts(conn, workspace, task, pending_only=True)
+            discard_intermediate_artifacts(conn, workspace, task)
             self._add_status_event(conn, task, payload)
+        drain_cleanup(self, workspace)
 
     @staticmethod
     def _add_status_event(conn, task: str, payload: dict):
@@ -145,6 +175,12 @@ class TaskRecords:
 
     def interrupt_pending_jobs(self):
         with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for row in conn.execute(
+                "SELECT workspace,id FROM tasks WHERE status IN ('queued','running')"
+            ).fetchall():
+                discard_task_artifacts(conn, row["workspace"], row["id"], pending_only=True)
+                discard_intermediate_artifacts(conn, row["workspace"], row["id"])
             conn.execute(
                 "UPDATE tasks SET status='interrupted',error=? "
                 "WHERE status IN ('queued','running')",

@@ -73,16 +73,27 @@ export function ConversationPage({
         {loadingTasks ? (
           <Loading />
         ) : hasTasks ? (
-          <Turns
-            scope={scope}
-            tasks={tasks}
-            eventHistory={eventHistory}
-            stoppingTaskId={stopping && active ? active.id : undefined}
-            openPreview={openPreview}
-            continueArtifact={continueArtifact}
-            setDraft={setDraft}
-            focusComposer={focusComposer}
-          />
+          <>
+            {conversation.hasOlder && (
+              <button
+                className="text-button"
+                onClick={conversation.loadOlder}
+                disabled={conversation.loadingOlder}
+              >
+                {conversation.loadingOlder ? "正在加载…" : "查看更早的对话"}
+              </button>
+            )}
+            <Turns
+              scope={scope}
+              tasks={tasks}
+              eventHistory={eventHistory}
+              stoppingTaskId={stopping && active ? active.id : undefined}
+              openPreview={openPreview}
+              continueArtifact={continueArtifact}
+              setDraft={setDraft}
+              focusComposer={focusComposer}
+            />
+          </>
         ) : (
           <Desk
             templates={templates}

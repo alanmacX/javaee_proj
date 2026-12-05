@@ -17,6 +17,7 @@ from workflow_support import ScriptedModel, call, template
 
 from folio.api import create_app
 from folio.config import Settings
+from folio.store import Store
 
 
 def main():
@@ -91,7 +92,7 @@ def main():
               style="border:0;flex-shrink:0"></iframe></body></html>""")
 
         app.router.routes.insert(0, Route("/__qa/mobile", mobile_preview))
-        store = app.state.store
+        store = Store(settings.data_dir)
         workspace = store.create_workspace("界面验收 · 演示资料")["id"]
         source = store.add_document(
             workspace,

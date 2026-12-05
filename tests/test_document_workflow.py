@@ -20,7 +20,7 @@ def test_deleted_document_is_hidden_from_library_and_search(tmp_path):
     app = create_app(
         Settings(data_dir=tmp_path), model=ScriptedModel(model="deepseek-flash", api_key="test")
     )
-    store: Store = app.state.store
+    store = Store(tmp_path)
     workspace = store.create_workspace("test")["id"]
     foreign = store.create_workspace("other")["id"]
     doc = store.add_document(workspace, "参考.txt", "source", "特殊检索词".encode())["id"]
@@ -29,7 +29,7 @@ def test_deleted_document_is_hidden_from_library_and_search(tmp_path):
         assert client.delete(f"/api/workspaces/{foreign}/documents/{doc}").status_code == 404
         task = store.create_task(workspace, "处理资料", None)["id"]
         assert client.delete(url).status_code == 409
-        store.finish_task(task, "completed")
+        store.finish_task(workspace, task, "completed")
         assert client.delete(url).status_code == 200
         assert client.get(f"/api/workspaces/{workspace}/documents").json() == []
         assert store.search_sources(workspace, ["特殊检索词"], 20) == []
@@ -321,7 +321,7 @@ def test_structured_extractions_database_and_excel_export(tmp_path):
                             "address": "批准经费",
                             "data_type": "number",
                             "record_group": "省级大创",
-                            "value": "12000 元",
+                            "value": 12000,
                             "sources": [
                                 {
                                     "document_id": src["id"],
@@ -378,6 +378,9 @@ def test_structured_extractions_database_and_excel_export(tmp_path):
         assert exported.status_code == 200
         wb = load_workbook(io.BytesIO(exported.content))
         assert wb.active.max_row == 5  # title + header + 3 rows
+        values = {label.value: value for _, label, value, *_ in wb.active.iter_rows(min_row=3)}
+        assert values["批准经费"].data_type == "n" and values["批准经费"].value == 12000
+        assert values["项目编号"].data_type == values["联系电话"].data_type == "s"
         wb.close()
 
         # Verify deletion endpoints

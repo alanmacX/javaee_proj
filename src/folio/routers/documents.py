@@ -85,6 +85,11 @@ def submit_classification(workspace: str, runtime: RuntimeDep, body: ClassifyInp
         raise HTTPException(429, str(exc)) from exc
 
 
+@router.get("/classify")
+def active_classification(workspace: str, runtime: RuntimeDep):
+    return runtime.store.active_classification(workspace)
+
+
 @router.get("/classify/{job_id}")
 def get_classification(workspace: str, job_id: str, runtime: RuntimeDep):
     return runtime.store.classification(workspace, job_id)
