@@ -3,8 +3,7 @@ from collections import defaultdict
 from pathlib import Path
 
 from folio.documents.metadata import typed_value
-
-_TEXT_SLOT = re.compile(r"\{\{[^{}\r\n]+\}\}|_{2,}|［\s*］|\[\s*\]")
+from folio.documents.slots import INLINE_PLACEHOLDER_RE
 
 
 def read_text(path: Path):
@@ -16,8 +15,8 @@ def read_text(path: Path):
         return raw.decode("gb18030"), "gb18030"
 
 
-def _line_slots(text: str):
-    marks = [(match.start(), match.end()) for match in _TEXT_SLOT.finditer(text)]
+def line_slots(text: str):
+    marks = [(match.start(), match.end()) for match in INLINE_PLACEHOLDER_RE.finditer(text)]
     if not marks and (not text.strip() or text.rstrip().endswith((":", "："))):
         start = len(text.rstrip())
         marks.append((start, start))
@@ -28,7 +27,7 @@ def text_form_structure(path: Path, limit: int = 40):
     text, _ = read_text(path)
     result = []
     for i, line in enumerate(text.splitlines()):
-        slots = _line_slots(line)
+        slots = line_slots(line)
         for j, (start, end) in enumerate(slots):
             address = f"line:{i}/offset:0"
             if len(slots) > 1:
@@ -48,7 +47,7 @@ def _text_updates(lines, patches):
             raise ValueError(f"不存在的位置：{address}")
         row = int(match[1])
         line = lines[row].rstrip("\r\n")
-        locations = _line_slots(line)
+        locations = line_slots(line)
         slot = int(match[2]) if match[2] is not None else 0
         if slot >= len(locations) or (match[2] is None and len(locations) != 1):
             raise ValueError(f"位置不是可填写的空字段：{address}")
@@ -90,6 +89,18 @@ def write_text_form(source, target, patches, *, original=None, prior_patches=())
     target.write_bytes(output.encode(encoding))
     if target.read_bytes().decode(encoding) != output:
         raise ValueError("纯文本表单写入校验失败")
+
+
+def text_fill_state(source, original, patches):
+    if original is None:
+        raise ValueError("缺少原待填表格，无法核验文本待补项目标")
+    text, _ = read_text(source)
+    template, _ = read_text(original)
+    lines = template.splitlines(keepends=True)
+    updates = _text_updates(lines, [dict(patch) for patch in patches])
+    if _render_text(lines, updates) != text:
+        raise ValueError("文件与原待填表格及填写记录不一致，无法确认待补项")
+    return template.splitlines(), text.splitlines(), updates
 
 
 def edit_text(source, target, pairs, append_paragraphs):

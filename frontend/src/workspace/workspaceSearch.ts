@@ -13,6 +13,8 @@ type ArtifactMatch = Pick<Artifact, "id" | "name"> & {
   summary: string;
   task_id: Task["id"];
   conversation_id: Conversation["id"] | null;
+  partial?: boolean;
+  partial_reason?: string;
 };
 
 type SearchResponse = {
@@ -41,7 +43,13 @@ export function resultGroups(response: SearchResponse | undefined) {
     },
     {
       label: "生成文件",
-      items: response.artifacts.map((item) => ({ kind: "artifact", item })),
+      items: response.artifacts.map((item) => ({
+        kind: "artifact",
+        item: {
+          ...item,
+          summary: item.partial ? `部分生成 · ${item.summary}` : item.summary,
+        },
+      })),
     },
     {
       label: "对话",

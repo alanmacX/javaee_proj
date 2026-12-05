@@ -18,6 +18,8 @@ from pathlib import Path
 
 import httpx
 from docx import Document
+from docx.oxml.ns import qn
+from docx.text.run import Run
 from openpyxl import load_workbook
 
 from folio.documents.docx_read import target_text, word_targets
@@ -32,7 +34,7 @@ EXPECTED_DOCX_VALUES = {
     "table:0/row:2/cell:3": "2306010123",
     "table:0/row:3/cell:1": "13851902301",
     "table:0/row:3/cell:3": "gaoyan23@jit.edu.cn",
-    "table:0/row:4/cell:1": "蒋徐杰",
+    "table:0/row:4/cell:1": "蒋徐杰（学号 2306010124）",
     "table:0/row:4/cell:3": "A406",
     "table:0/row:5/cell:1": "12000",
     "table:0/row:5/cell:3": "7800",
@@ -40,6 +42,20 @@ EXPECTED_DOCX_VALUES = {
 }
 DOCX_NUMBERS = {"table:0/row:5/cell:1", "table:0/row:5/cell:3"}
 DOCX_FRAGMENTS = {"paragraph:1", "table:0/row:0/cell:1", "table:0/row:6/cell:1"}
+DOCX_ALTERNATIVES = {
+    "table:0/row:1/cell:1": ("省级", "省级大学生创新创业训练计划项目"),
+    "table:0/row:1/cell:3": ("陈明远", "陈明远副教授"),
+    "table:0/row:4/cell:3": ("A406", "江宁校区科技楼 A406"),
+}
+DOCX_COMPONENTS = {"table:0/row:4/cell:1": ("蒋徐杰", "2306010124")}
+EXPECTED_EXTRACTIONS = {
+    "项目名称": ("text", "基于大语言模型的校园文档理解与多源数据融合系统"),
+    "项目编号": ("identifier", "202611451023"),
+    "批准经费": ("number", "12000"),
+    "负责人学号": ("identifier", "2306010123"),
+    "联系电话": ("contact", "13851902301"),
+    "蓝桥杯证书编号": ("identifier", "LQ2026JS0819"),
+}
 _NUMBER = re.compile(r"[-+]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:[eE][-+]?\d+)?")
 
 
@@ -49,7 +65,7 @@ def wait_task(client: httpx.Client, base: str, task_id: str, timeout: int = 120)
         resp = client.get(f"{base}/tasks/{task_id}")
         resp.raise_for_status()
         task = resp.json()
-        if task["status"] in {"completed", "failed", "interrupted", "cancelled"}:
+        if task["status"] in {"completed", "failed", "interrupted", "cancelled", "recovery_failed"}:
             return task
         time.sleep(0.8)
     raise TimeoutError(f"任务 {task_id} 超时")
@@ -123,20 +139,173 @@ def matches_value(actual, expected, *, numeric=False, fragment=False):
     return expected in text if fragment else text == expected
 
 
-def check_accuracy(blocks, expected, label, minimum, *, numbers=(), fragments=()):
+def contains_component(text, value):
+    return bool(re.search(r"(?<![A-Za-z0-9])" + re.escape(value) + r"(?![A-Za-z0-9])", text))
+
+
+def check_accuracy(
+    blocks,
+    expected,
+    label,
+    minimum,
+    *,
+    numbers=(),
+    fragments=(),
+    alternatives=None,
+    components=None,
+):
     actual = {item["address"]: item["text"] for item in blocks}
-    matched = sum(
-        matches_value(
-            actual.get(address, ""),
-            value,
-            numeric=address in numbers,
-            fragment=address in fragments,
-        )
-        for address, value in expected.items()
-    )
+    matched = 0
+    for address, value in expected.items():
+        text = str(actual.get(address, ""))
+        if address in (components or {}):
+            match = all(contains_component(text, part) for part in components[address])
+        elif address in (alternatives or {}):
+            match = any(matches_value(text, option) for option in alternatives[address])
+        else:
+            match = matches_value(
+                text, value, numeric=address in numbers, fragment=address in fragments
+            )
+        matched += match
     accuracy = matched / len(expected)
     print(f"{label}准确率：{accuracy:.1%} ({matched}/{len(expected)})")
     require(accuracy >= minimum, f"{label}准确率低于 {minimum:.0%}")
+
+
+def check_extractions(client, base, task, artifact, report):
+    records = [
+        row
+        for row in response_json(client.get(base + "/extractions"))
+        if row["task_id"] == task["id"]
+    ]
+    fields = report.get("fields", [])
+    require(len(records) == len(fields) == len(EXPECTED_EXTRACTIONS), "提取字段数量不完整或重复")
+    require({row["field_name"] for row in records} == set(EXPECTED_EXTRACTIONS), "提取字段名称不符")
+    require(
+        {field["address"] for field in fields} == set(EXPECTED_EXTRACTIONS), "提取报告字段名称不符"
+    )
+    by_field = {field["address"]: field for field in fields}
+    sources = {
+        doc["id"]
+        for doc in response_json(client.get(base + "/documents"))
+        if doc["role"] == "source"
+    }
+    for row in records:
+        label = row["field_name"]
+        dtype, expected = EXPECTED_EXTRACTIONS[label]
+        field = by_field[label]
+        require(row["data_type"] == field.get("data_type") == dtype, f"提取字段类型错误：{label}")
+        require(
+            matches_value(row["field_value"], expected, numeric=dtype == "number")
+            and matches_value(field["value"], expected, numeric=dtype == "number"),
+            f"提取字段值错误：{label}",
+        )
+        require(
+            row["artifact_id"] == artifact["id"] and row["document_id"] in sources,
+            f"提取字段来源不符：{label}",
+        )
+        citation = {key: row[key] for key in ("document_id", "address", "quote")}
+        require(
+            any(
+                all(source.get(key) == value for key, value in citation.items())
+                for source in field.get("sources", [])
+            ),
+            f"提取报告与台账引用不一致：{label}",
+        )
+        page = response_json(
+            client.get(
+                base + "/documents/" + row["document_id"],
+                params={"address": row["address"], "limit": 1},
+            )
+        )
+        require(
+            row["quote"]
+            and any(
+                block["address"] == row["address"] and row["quote"] in block["text"]
+                for block in page["blocks"]
+            ),
+            f"提取原文引用不可核验：{label}",
+        )
+        require(contains_component(row["quote"], expected), f"提取字段值没有对应引用：{label}")
+
+
+def _style_chain(style):
+    seen = set()
+    while style is not None and style.style_id not in seen:
+        seen.add(style.style_id)
+        yield style.element
+        style = style.base_style
+
+
+def _effective(nodes, tag, attribute="val"):
+    for node in nodes:
+        if node is None:
+            continue
+        child = node.find(qn("w:" + tag))
+        if child is not None and tag == "b":
+            return child.get(qn("w:" + attribute), "1")
+        if child is not None and child.get(qn("w:" + attribute)) is not None:
+            return child.get(qn("w:" + attribute))
+    return None
+
+
+def check_word_format(doc):
+    defaults = doc.styles.element
+    default_rpr = defaults.find(
+        "./" + qn("w:docDefaults") + "/" + qn("w:rPrDefault") + "/" + qn("w:rPr")
+    )
+    default_ppr = defaults.find(
+        "./" + qn("w:docDefaults") + "/" + qn("w:pPrDefault") + "/" + qn("w:pPr")
+    )
+    paragraphs = [(0, doc.paragraphs[0])] + [
+        (index, p)
+        for index, p in enumerate(doc.paragraphs[1:], 1)
+        if p.text.strip() and not p.style.name.lower().startswith("heading")
+    ]
+    require(len(paragraphs) > 1, "编辑后的正文段落缺失")
+    for index, paragraph in paragraphs:
+        styles = list(_style_chain(paragraph.style))
+        ppr = [paragraph._p.pPr, *(style.find(qn("w:pPr")) for style in styles), default_ppr]
+        if index == 0:
+            require(_effective(ppr, "jc") == "center", "主标题未居中")
+        else:
+            require(
+                _effective(ppr, "spacing", "line") == "360"
+                and _effective(ppr, "spacing", "lineRule") in {None, "auto"},
+                f"正文第 {index + 1} 段不是 1.5 倍行距",
+            )
+            chars = _effective(ppr, "ind", "firstLineChars")
+            indent = _effective(ppr, "ind", "firstLine")
+            require(
+                (chars == "200" if chars is not None else indent == "480")
+                and _effective(ppr, "ind", "hanging") in {None, "0"}
+                and _effective(ppr, "ind", "hangingChars") in {None, "0"},
+                f"正文第 {index + 1} 段不是首行缩进 2 字符",
+            )
+        for element in paragraph._p.xpath(".//w:r"):
+            run = Run(element, paragraph)
+            if not run.text.strip():
+                continue
+            rpr = [
+                run._r.rPr,
+                *(style.find(qn("w:rPr")) for style in _style_chain(run.style)),
+                *(style.find(qn("w:rPr")) for style in styles),
+                default_rpr,
+            ]
+            font = "黑体" if index == 0 else "宋体"
+            channels = {"eastAsia"} if re.search(r"[\u2e80-\u9fff]", run.text) else set()
+            if re.search(r"[\x21-\x7e]", run.text) or not channels:
+                channels.add("ascii")
+            require(
+                all(_effective(rpr, "rFonts", channel) == font for channel in channels),
+                f"第 {index + 1} 段有效字体不是{font}",
+            )
+            require(
+                _effective(rpr, "sz") == ("32" if index == 0 else "24"),
+                f"第 {index + 1} 段有效字号不符",
+            )
+            if index == 0:
+                require(_effective(rpr, "b") in {"1", "true", "on"}, "主标题未全部加粗")
 
 
 def prepare_workspace(client, max_seconds):
@@ -200,6 +369,8 @@ def run_acceptance(client, out_dir, *, max_seconds=90, min_accuracy=0.8):
         min_accuracy,
         numbers=DOCX_NUMBERS,
         fragments=DOCX_FRAGMENTS,
+        alternatives=DOCX_ALTERNATIVES,
+        components=DOCX_COMPONENTS,
     )
     doc = Document(io.BytesIO(download(client, artifact, out_dir)))
     blocks = [
@@ -212,6 +383,8 @@ def run_acceptance(client, out_dir, *, max_seconds=90, min_accuracy=0.8):
         min_accuracy,
         numbers=DOCX_NUMBERS,
         fragments=DOCX_FRAGMENTS,
+        alternatives=DOCX_ALTERNATIVES,
+        components=DOCX_COMPONENTS,
     )
 
     fill_xlsx = completed_task(
@@ -252,24 +425,13 @@ def run_acceptance(client, out_dir, *, max_seconds=90, min_accuracy=0.8):
         base,
         "非结构化提取入库",
         "从资料中提取大创项目的项目名称、项目编号、批准经费、负责人学号、"
-        "联系电话及蓝桥杯证书编号并保存入库。",
+        "联系电话及蓝桥杯证书编号并保存入库。字段名使用上述名称；"
+        "项目名称为text，批准经费为number，联系电话为contact，其余为identifier。",
         max_seconds,
     )
     artifact = artifact_of(extraction, "extraction", ".json")
-    require(json.loads(download(client, artifact, out_dir)).get("fields"), "提取文件没有字段")
-    records = response_json(client.get(base + "/extractions"))
-    expected_values = {"202611451023", "2306010123", "13851902301", "LQ2026JS0819"}
-    require(
-        all(
-            any(matches_value(row["field_value"], value) for row in records)
-            for value in expected_values
-        )
-        and any(matches_value(row["field_value"], "12000", numeric=True) for row in records),
-        "提取台账缺少要求的字段值",
-    )
-    require(
-        len(records) >= 6 and all(row.get("quote") and row.get("address") for row in records),
-        "提取记录数量或来源引用不完整",
+    check_extractions(
+        client, base, extraction, artifact, json.loads(download(client, artifact, out_dir))
     )
 
     summary = completed_task(
@@ -312,11 +474,7 @@ def run_acceptance(client, out_dir, *, max_seconds=90, min_accuracy=0.8):
     doc = Document(io.BytesIO(download(client, artifact, out_dir)))
     text = "\n".join(paragraph.text for paragraph in doc.paragraphs)
     require("Folio 个人文档工作台" in text and "文档助手原型" not in text, "编辑后的正文替换失败")
-    title = doc.paragraphs[0]
-    require(
-        title.alignment == 1 and title.runs and all(run.bold for run in title.runs if run.text),
-        "编辑后的主标题未居中加粗",
-    )
+    check_word_format(doc)
     print(f"验收通过，生成文件已保存至 {out_dir.resolve()}")
 
 

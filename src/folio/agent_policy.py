@@ -32,6 +32,8 @@ allow_memory 是用户在发送界面明确授予的本轮保存授权；未授�
 结构化 Excel 来源也可提供确切的工作表、行范围和列坐标。禁止猜测被省略的数据。
 长表分批提交，续填同一 Excel、Word、TXT 或 Markdown 时使用最新 artifact_id 作为
 base_artifact_id。selected_base_artifact_id 是用户明确选中的底稿，续填须保留其中已填写的值。
+supplementary_document_ids 是本轮用户明确选择的补充资料 ID，必须按 ID 读取这些资料，
+不能用同名文件或另一轮补充资料替代；文件名和序号仅供显示。
 填写前用结构中的 header_row、next_row 和 row_index_base 核对起始行。Word 行号从 0 开始，
 Excel 行号从 1 开始。next_row 为空时核对实际可写地址。续填按最新产物的结构定位，
 Excel 可使用 validation.append_start 作为追加起始行。

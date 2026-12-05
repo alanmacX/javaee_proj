@@ -17,6 +17,7 @@ function formatDuration(ms?: number | null) {
 
 function taskStatusLabel(task: Task, stopping: boolean) {
   if (task.status === "cancelled") return "已停止";
+  if (task.status === "recovery_failed") return "恢复失败";
   if (stopping) return "正在停止…";
   if (task.status === "queued") return "排队中";
   if (task.status === "running") return "处理中";
@@ -54,6 +55,8 @@ type TurnsProps = {
   continueArtifact: (artifact: Artifact) => void;
   setDraft: (draft: string) => void;
   focusComposer: () => void;
+  recoveringIds: string[];
+  retryRecovery: (taskId: string) => void;
 };
 
 export function Turns({
@@ -65,6 +68,8 @@ export function Turns({
   continueArtifact,
   setDraft,
   focusComposer,
+  recoveringIds,
+  retryRecovery,
 }: TurnsProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const latestTask = tasks.at(-1);
@@ -112,7 +117,22 @@ export function Turns({
               scope={scope}
               live={eventHistory[task.id]}
             />
-            {task.result?.message ? (
+            {task.status === "recovery_failed" ? (
+              <div className="task-error">
+                <div role="alert">
+                  {task.error || "任务收尾恢复失败，请重试恢复后继续对话。"}
+                </div>
+                <button
+                  className="text-button"
+                  disabled={recoveringIds.includes(task.id)}
+                  onClick={() => retryRecovery(task.id)}
+                >
+                  {recoveringIds.includes(task.id)
+                    ? "正在提交恢复…"
+                    : "重试恢复"}
+                </button>
+              </div>
+            ) : task.result?.message ? (
               <Markdown>
                 {typeof task.result.message === "string"
                   ? task.result.message

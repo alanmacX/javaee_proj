@@ -1,8 +1,9 @@
 import re
 from collections.abc import Iterable
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from functools import cached_property
+from functools import cached_property, wraps
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -18,6 +19,31 @@ from folio.store import Store
 from folio.tools.models import Citation
 
 _CELL = re.compile(r"\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})")
+_CALL_CONTEXT = ContextVar("folio_evidence_call", default=None)
+
+
+@contextmanager
+def _verification_context(store, workspace, task):
+    current = _CALL_CONTEXT.get()
+    if current is not None and current[:3] == (store, workspace, task):
+        yield current[3:]
+        return
+    with ExitStack() as files:
+        documents = {}
+        token = _CALL_CONTEXT.set((store, workspace, task, documents, files))
+        try:
+            yield documents, files
+        finally:
+            _CALL_CONTEXT.reset(token)
+
+
+def evidence_call(operation):
+    @wraps(operation)
+    def execute(ops, *args, **kwargs):
+        with _verification_context(ops.store, ops.workspace, ops.task):
+            return operation(ops, *args, **kwargs)
+
+    return execute
 
 
 @dataclass
@@ -104,9 +130,8 @@ def _load_evidence(store, workspace, task_id, document_id, files):
 def verify_citations(
     store: Store, workspace: str, task_id: str, citations: Iterable[Citation], *, target_id=None
 ):
-    documents = {}
     normalized = []
-    with ExitStack() as files:
+    with _verification_context(store, workspace, task_id) as (documents, files):
         for citation in citations:
             document_id = citation.document_id
             if document_id == target_id:

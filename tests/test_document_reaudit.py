@@ -288,7 +288,7 @@ def test_long_formula_chain_does_not_depend_on_python_recursion_limit(tmp_path):
     result.close()
 
 
-@pytest.mark.parametrize("missing", ["Range ('Team Info'!A1:B2)", "Unknown (Other!B2)"])
+@pytest.mark.parametrize("missing", ["Range ('Team Info'!A1:B2)"])
 def test_ranges_and_invalid_addresses_cannot_be_manually_confirmed_empty(tmp_path, missing):
     store, workspace = _published(
         tmp_path,

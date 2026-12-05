@@ -8,12 +8,14 @@ from time import perf_counter
 from langgraph.errors import GraphBubbleUp
 
 from folio.config import Settings
+from folio.errors import ConversationBusy
 from folio.logging_config import business_logging
 from folio.services.provider import ProviderSettings
 from folio.services.task_completion import recover_abandoned_task
 from folio.services.titles import ConversationTitles
 from folio.storage.checkpoints import recover_turns
 from folio.storage.cleanup import drain_cleanup
+from folio.storage.migrations import recover_document_imports
 from folio.store import Store
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,7 @@ class TaskCancellation:
     def __init__(self):
         self.requested = Event()
         self.lock = Lock()
+        self.completing = False
 
     def check(self):
         if self.requested.is_set():
@@ -70,6 +73,7 @@ class Runtime:
             )
             settings = self.provider.snapshot()
             resources.enter_context(business_logging(settings))
+            recover_document_imports(self.store)
             recover_turns(self.store)
             self.store.interrupt_pending_jobs()
             for workspace in self.store.workspaces():
@@ -101,19 +105,37 @@ class Runtime:
             raise
 
         def release_slot(finished):
-            if cancellation is not None:
-                if not finished.cancelled() and finished.exception() is not None:
-                    logger.error(
-                        "Task worker completion failed workspace=%s task_id=%s error_type=%s",
-                        *key, type(finished.exception()).__name__,
-                    )
-                    recover_abandoned_task(self.store, *key)
-                with self._task_jobs_lock:
-                    del self._task_jobs[key]
-            slots.release()
+            try:
+                if cancellation is not None:
+                    if not finished.cancelled() and finished.exception() is not None:
+                        logger.error(
+                            "Task worker completion failed workspace=%s task_id=%s error_type=%s",
+                            *key, type(finished.exception()).__name__,
+                        )
+                        recover_abandoned_task(self.store, *key)
+            finally:
+                if cancellation is not None:
+                    with self._task_jobs_lock:
+                        self._task_jobs.pop(key, None)
+                slots.release()
 
         future.add_done_callback(release_slot)
         return job
+
+    def retry_task_recovery(self, workspace, task_id):
+        self.store.task(workspace, task_id)
+
+        def create():
+            if (workspace, task_id) in self._task_jobs:
+                raise ConversationBusy("任务仍在收尾，请稍后重试恢复")
+            return self.store.begin_task_recovery(workspace, task_id)
+
+        cancellation = TaskCancellation()
+        cancellation.completing = True
+        return self.enqueue(
+            create, lambda _task, _queued: recover_abandoned_task(self.store, workspace, task_id),
+            cancellation=cancellation,
+        )
 
     def request_task_cancel(self, workspace: str, task_id: str):
         with self._task_jobs_lock:
@@ -122,6 +144,8 @@ class Runtime:
             return
         cancellation, future = job
         with cancellation.lock:
+            if cancellation.completing:
+                raise ConversationBusy("任务已进入提交或恢复阶段，无法取消，请等待完成或重试恢复")
             status = self.store.task(workspace, task_id)["status"]
             if status not in {"queued", "running"}:
                 return

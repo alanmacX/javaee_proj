@@ -51,7 +51,7 @@ class ConversationRecords:
         return self.conversation(workspace, conversation)
 
     def conversation_for_artifact(self, workspace: str, artifact_id: str):
-        """Resolve an owner or explicitly derive one from an unthreaded completed task."""
+        """Resolve an owner or derive a conversation from a final, usable output."""
         self.workspace(workspace)
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -64,8 +64,8 @@ class ConversationRecords:
             ).fetchone()
             if source is None:
                 raise NotFoundError("未找到所选生成文件")
-            if source["status"] != "completed":
-                raise ConversationBusy("生成文件所属任务尚未成功完成，请稍后再补全")
+            if source["status"] not in {"completed", "failed", "cancelled", "interrupted"}:
+                raise ConversationBusy("生成文件所属任务仍在执行或待恢复，请先完成任务恢复")
             conversation = source["conversation_id"]
             if not conversation:
                 existing = conn.execute(
@@ -195,18 +195,19 @@ class ConversationRecords:
             return [dict(row) for row in rows]
 
     def remember(self, workspace: str, label: str, value: str, *, only_if_absent: bool = False):
-        with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            old = conn.execute(
-                "SELECT id,label,value,document_id FROM memories WHERE workspace=? AND label=?",
-                (workspace, label),
-            ).fetchone()
-            if old and only_if_absent:
-                return {**dict(old), "created": False}
-            with self._document_transaction(
-                workspace, f"{label}.md", "source", f"{label}：{value}".encode("utf-8"),
-                connection=conn,
-            ) as (_, doc):
+        with self._prepared_document(
+            workspace, f"{label}.md", "source", f"{label}：{value}".encode("utf-8")
+        ) as prepared:
+            with self.connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                old = conn.execute(
+                    "SELECT id,label,value,document_id FROM memories WHERE workspace=? AND label=?",
+                    (workspace, label),
+                ).fetchone()
+                if old and only_if_absent:
+                    return {**dict(old), "created": False}
+                self._insert_prepared_document(conn, workspace, prepared)
+                doc = prepared["response"]
                 memory = old["id"] if old else uid()
                 if old:
                     conn.execute(
@@ -220,6 +221,7 @@ class ConversationRecords:
                     "document_id=excluded.document_id,updated_at=CURRENT_TIMESTAMP",
                     (memory, workspace, label, value, doc["id"]),
                 )
+            prepared["committed"] = True
         result = {"id": memory, "label": label, "value": value, "document_id": doc["id"]}
         if only_if_absent:
             result["created"] = True

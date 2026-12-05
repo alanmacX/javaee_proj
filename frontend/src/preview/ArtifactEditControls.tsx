@@ -195,6 +195,7 @@ export function ArtifactMissing({
   items,
   missingAddresses,
   missingTargets,
+  missingUnlocated,
   cells,
   focus,
   edit,
@@ -202,6 +203,7 @@ export function ArtifactMissing({
   items: string[];
   missingAddresses?: Record<string, string>;
   missingTargets?: Record<string, { address: string; placeholder?: string }[]>;
+  missingUnlocated?: Record<string, string>;
   cells: ReadonlyMap<string, ArtifactGridCell>;
   focus: number;
   edit?: ArtifactEditing;
@@ -254,10 +256,18 @@ export function ArtifactMissing({
             baseCell && slot
               ? { ...baseCell, ...slot, edit_slots: undefined }
               : baseCell;
-          const ambiguous = !!cell?.edit_slots?.length;
+          const completeCell =
+            !target?.placeholder &&
+            candidates.length > 0 &&
+            candidates.every((candidate) => !candidate.pending);
+          const ambiguous = !!cell?.edit_slots?.length && !completeCell;
           const staged = edit?.draft.resolved.has(item);
           const open =
-            !!edit && active === item && !!cell?.editable && !ambiguous;
+            !!edit &&
+            active === item &&
+            !!cell?.editable &&
+            !ambiguous &&
+            !completeCell;
           const unavailable =
             (!!address && !cell?.editable && !cell?.value.trim()) || ambiguous;
           const action = staged
@@ -266,7 +276,7 @@ export function ArtifactMissing({
               ? ambiguous
                 ? "请在单元格中逐项补填"
                 : "目标位置不可填写"
-              : cell?.editable
+              : cell?.editable && !completeCell
                 ? "补填"
                 : "标记已补充";
           return (
@@ -276,16 +286,22 @@ export function ArtifactMissing({
                   type="button"
                   className="artifact-missing-row"
                   data-missing-item={index}
-                  aria-expanded={cell?.editable ? open : undefined}
+                  aria-expanded={
+                    cell?.editable && !completeCell ? open : undefined
+                  }
                   aria-label={`${action} ${item}`}
                   disabled={edit.saving || unavailable}
                   onClick={() => {
                     if (staged) edit.resolve(item, false);
-                    else if (cell?.editable) setActive(open ? undefined : item);
+                    else if (cell?.editable && !completeCell)
+                      setActive(open ? undefined : item);
                     else edit.resolve(item, true);
                   }}
                 >
                   <span className="artifact-missing-label">{item}</span>
+                  {missingUnlocated?.[item] && (
+                    <small>{missingUnlocated[item]}</small>
+                  )}
                   {staged && <small>已补充 · 待保存</small>}
                   <span className="artifact-missing-action">{action}</span>
                 </button>

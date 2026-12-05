@@ -162,7 +162,7 @@ export function WorkspaceView({
     scope,
     resources.docs,
     resources.refresh,
-    (draft, artifact, source, templateId) => {
+    (draft, artifact, source, document, templateId) => {
       resources.setConversations((current) => [
         source,
         ...current.filter(({ id }) => id !== source.id),
@@ -172,6 +172,7 @@ export function WorkspaceView({
       conversation.setDraft(draft);
       conversation.setTemplateId(templateId ?? "");
       conversation.setBaseArtifact({ id: artifact.id, name: artifact.name });
+      conversation.setSupplementaryDocuments([document]);
       returnToComposer();
     },
   );

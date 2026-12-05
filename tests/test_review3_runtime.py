@@ -143,7 +143,7 @@ def test_checkpoint_write_lock_retries_completion_without_abandoning_task(tmp_pa
         assert model.inputs[-1] == ["Before", "After"]
 
 
-def test_future_failure_replays_durable_completion_before_releasing_slot(tmp_path, monkeypatch):
+def test_permanent_completion_errors_require_explicit_recovery(tmp_path, monkeypatch):
     original = task_completion.resume_completion
     calls = 0
 
@@ -162,6 +162,14 @@ def test_future_failure_replays_durable_completion_before_releasing_slot(tmp_pat
         ws = store.create_workspace("Recovery")["id"]
         base = f"/api/workspaces/{ws}"
         task = client.post(base + "/tasks", json={"instruction": "Run"}).json()["id"]
-        assert wait_task(client, base, task)["status"] == "completed"
+        assert wait_task(client, base, task)["status"] == "recovery_failed"
+        for attempt in range(3):
+            deadline = time.monotonic() + 5
+            while (ws, task) in app.state.runtime._task_jobs and time.monotonic() < deadline:
+                time.sleep(0.01)
+            response = client.post(f"{base}/tasks/{task}/recover")
+            assert response.status_code == 202
+            expected = "completed" if attempt == 2 else "recovery_failed"
+            assert wait_task(client, base, task)["status"] == expected
         assert calls >= 4
         assert store.pending_task_completion(ws, task) is None

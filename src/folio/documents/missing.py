@@ -4,6 +4,7 @@ import re
 
 from openpyxl.utils.cell import get_column_letter, range_boundaries
 
+from folio.documents.missing_validation import validate_missing_targets
 from folio.documents.preview_grid import table_grids
 from folio.documents.slots import PLACEHOLDER_FULL_RE
 from folio.documents.xlsx_read import EXCEL_ADDR_RE, EXCEL_COLUMNS, EXCEL_ROWS
@@ -151,12 +152,85 @@ def normalize_missing_targets(path, missing, targets=None, *, grids=None):
     return result
 
 
-def report_missing_targets(path, report, *, grids=None):
+def report_missing_state(path, report, *, grids=None):
     missing = report.get("missing") or []
+    if not missing:
+        return {}, {}
+    if path.suffix.lower() == ".xlsx" and grids is None:
+        grids = table_grids(path)
     if report.get("missing_targets_version") == 2:
-        return normalize_missing_targets(
-            path, missing, report.get("missing_targets") or {}, grids=grids
-        )
-    # Version 1 targets were inferred from prose, including false positives such as CS101.
-    legacy = missing_targets(path, missing, grids=grids)
-    return {item: [{"address": address} for address in legacy.get(item, [])] for item in missing}
+        raw = report.get("missing_targets") or {}
+    else:
+        # Version 1 targets were inferred from prose, including false positives such as CS101.
+        legacy = missing_targets(path, missing, grids=grids)
+        raw = {item: [{"address": address} for address in legacy.get(item, [])] for item in missing}
+    targets, unlocated = {}, {}
+    for item in missing:
+        entries = raw.get(item, [])
+        targets[item] = []
+        reason = (report.get("missing_unlocated") or {}).get(item)
+        if not isinstance(entries, list):
+            entries, reason = [], "原待补目标无法定位，请核对后人工确认"
+        for entry in entries:
+            try:
+                valid = normalize_missing_targets(path, [item], {item: [entry]}, grids=grids)[item]
+            except ValueError:
+                reason = "原待补目标无法定位，请核对后人工确认"
+                continue
+            targets[item].extend(target for target in valid if target not in targets[item])
+        if reason:
+            unlocated[item] = reason
+    return targets, unlocated
+
+
+def report_missing_targets(path, report, *, grids=None):
+    return report_missing_state(path, report, grids=grids)[0]
+
+
+def reconcile_missing(
+    path, report, *, original=None, prior=None, missing=None, targets=None, resolved=()
+):
+    """Preserve existing bindings; only remove located items after reading the final file."""
+    prior = prior or {}
+    previous_items = prior.get("missing") or []
+    requested = list(dict.fromkeys(previous_items if missing is None else missing))
+    resolved = set(resolved)
+    if resolved - set(previous_items):
+        raise ValueError("待补项已变更，请刷新生成文件后重试")
+    requested = [item for item in requested if item not in resolved]
+    if targets is not None and (not isinstance(targets, dict) or set(targets) - set(requested)):
+        raise ValueError("待补项目标的名称须属于 missing 列表")
+    grids = (
+        table_grids(path) if path.suffix.lower() == ".xlsx" and requested + previous_items else None
+    )
+    previous_targets, previous_unlocated = report_missing_state(path, prior, grids=grids)
+    removed = [item for item in previous_items if item not in requested]
+    if any(item in previous_unlocated and item not in resolved for item in removed):
+        raise ValueError("旧待补项目标尚未定位，须保留说明并由用户核对后确认")
+    validate_missing_targets(
+        path,
+        {item: previous_targets[item] for item in removed},
+        report,
+        original=original,
+    )
+    # An incremental mapping changes only its named entries; [] cannot erase a known binding.
+    merged, unlocated = {}, {}
+    for item in requested:
+        inherited = previous_targets.get(item, [])
+        if targets is not None and item in targets:
+            additions = normalize_missing_targets(path, [item], {item: targets[item]}, grids=grids)[
+                item
+            ]
+        elif item in previous_targets:
+            additions = []
+        else:
+            additions = normalize_missing_targets(path, [item], grids=grids)[item]
+        merged[item] = [*inherited, *(target for target in additions if target not in inherited)]
+        if item in previous_unlocated and not additions:
+            unlocated[item] = previous_unlocated[item]
+    return {
+        "missing": requested,
+        "missing_targets": merged,
+        "missing_targets_version": 2,
+        "missing_unlocated": unlocated,
+    }

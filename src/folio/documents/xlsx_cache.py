@@ -12,6 +12,8 @@ from openpyxl.formula import Tokenizer
 from openpyxl.formula.tokenizer import TokenizerError
 from openpyxl.utils.cell import range_boundaries
 
+from folio.documents.xlsx_read import EXCEL_COLUMNS, EXCEL_ROWS
+
 _NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 _REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _SAFE_FUNCTIONS = {
@@ -69,7 +71,7 @@ def _sheets(archive):
     }
 
 
-def _dependencies(formula, sheet, names):
+def _dependencies(formula, sheet, names, defined_names):
     references = []
     try:
         for token in Tokenizer("=" + formula).items:
@@ -81,10 +83,17 @@ def _dependencies(formula, sheet, names):
             match = _REFERENCE.fullmatch(token.value)
             name = (match[1] or match[2] or sheet).replace("''", "'")
             reference = match[3] or match[4]
+            # Defined names can resemble coordinates outside Excel's valid grid (e.g. YTD1).
+            # Their definitions may be scoped, dynamic or indirect; do not guess dependencies.
+            if reference.casefold() in defined_names:
+                return None
             if name not in names or "[" in reference or "]" in reference:
                 return None
             bounds = range_boundaries(reference)
             if any(value is None for value in bounds):
+                return None
+            left, top, right, bottom = bounds
+            if not (1 <= left <= right <= EXCEL_COLUMNS and 1 <= top <= bottom <= EXCEL_ROWS):
                 return None
             references.append((name, bounds))
     except (ValueError, TypeError, AttributeError, TokenizerError):
@@ -96,6 +105,11 @@ def preserve_formula_caches(source, target, changed):
     """Unknown functions, named/external references and cyclic dependencies invalidate caches."""
     with ZipFile(source) as archive:
         source_sheets = _sheets(archive)
+        workbook = ET.fromstring(archive.read("xl/workbook.xml"))
+        defined_names = {
+            entry.attrib["name"].casefold()
+            for entry in workbook.findall("s:definedNames/s:definedName", _NS)
+        }
         formulas, opaque_regions = {}, defaultdict(list)
         for sheet, member in source_sheets.items():
             root = ET.fromstring(archive.read(member))
@@ -146,7 +160,7 @@ def preserve_formula_caches(source, target, changed):
         # A cacheless or opaque formula can never contribute a trusted cached value.
         if value is None or attributes or kind not in {"n", "b", "e", "str"}:
             continue
-        references = _dependencies(formula, key[0], source_sheets)
+        references = _dependencies(formula, key[0], source_sheets, defined_names)
         if references is None or any(
             opaque_dependency(name, bounds)
             or any(True for _ in in_range(changed_positions, name, bounds))

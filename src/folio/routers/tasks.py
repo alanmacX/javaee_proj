@@ -21,6 +21,8 @@ class TaskInput(BaseModel):
     clear_template: bool = False
     base_artifact_id: str | None = None
     allow_memory: bool = False
+    operation_id: str | None = Field(default=None, min_length=1, max_length=200)
+    supplementary_document_ids: list[str] = Field(default_factory=list, max_length=100)
 
 
 class ArtifactCellEdit(BaseModel):
@@ -46,6 +48,8 @@ def submit_task(workspace: str, body: TaskInput, runtime: RuntimeDep):
             body.clear_template,
             base_artifact_id=body.base_artifact_id,
             allow_memory=body.allow_memory,
+            operation_id=body.operation_id,
+            supplementary_document_ids=body.supplementary_document_ids,
         )
     except ModelNotConfigured as exc:
         raise HTTPException(503, str(exc)) from exc
@@ -67,6 +71,14 @@ def get_task(workspace: str, task_id: str, runtime: RuntimeDep):
 def cancel_task(workspace: str, task_id: str, runtime: RuntimeDep):
     runtime.request_task_cancel(workspace, task_id)
     return task_detail(runtime.store, workspace, task_id)
+
+
+@router.post("/tasks/{task_id}/recover", status_code=202)
+def recover_task(workspace: str, task_id: str, runtime: RuntimeDep):
+    try:
+        return runtime.retry_task_recovery(workspace, task_id)
+    except JobQueueFull as exc:
+        raise HTTPException(429, str(exc)) from exc
 
 
 @router.get("/tasks/{task_id}/stream")

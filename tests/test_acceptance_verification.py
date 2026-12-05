@@ -7,6 +7,8 @@ from pathlib import Path
 import httpx
 import pytest
 from docx import Document
+from docx.enum.style import WD_STYLE_TYPE
+from docx.shared import Pt
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from openpyxl import load_workbook
@@ -14,8 +16,10 @@ from openpyxl import load_workbook
 from folio.api import create_app
 from folio.campus_seed import campus_sample_files
 from folio.config import Settings
+from folio.documents import parse
 from folio.documents.docx_read import target_text, word_targets
 from folio.documents.tables import generate_summary_table
+from folio.documents.word_text import apply_paragraph_style, set_east_asia_font
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_acceptance.py"
 SPEC = importlib.util.spec_from_file_location("acceptance_verification", SCRIPT)
@@ -36,6 +40,13 @@ def acceptance_service(tmp_path):
         {"id": str(index), "name": name, "role": role}
         for index, (name, role, _) in enumerate(files)
     ]
+    source_blocks = {}
+    for index, (name, role, content) in enumerate(files):
+        if role != "source":
+            continue
+        path = tmp_path / name
+        path.write_bytes(content)
+        source_blocks[str(index)] = parse(path)
     filled = Document(io.BytesIO(files[4][2]))
     targets = dict(word_targets(filled))
     for address, text in acceptance.EXPECTED_DOCX_VALUES.items():
@@ -57,6 +68,11 @@ def acceptance_service(tmp_path):
         paragraph.text = paragraph.text.replace("文档助手原型", "Folio 个人文档工作台")
     edited.paragraphs[0].alignment = 1
     edited.paragraphs[0].runs[0].bold = True
+    apply_paragraph_style(edited.paragraphs[0], font_name="黑体", font_size=16, bold=True)
+    for paragraph in edited.paragraphs[1:]:
+        apply_paragraph_style(
+            paragraph, font_name="宋体", font_size=12, line_spacing=1.5, first_line_indent_chars=2
+        )
     summary = tmp_path / "summary.xlsx"
     generate_summary_table(
         summary,
@@ -67,12 +83,30 @@ def acceptance_service(tmp_path):
             ["蒋徐杰", "2306010124", 95],
         ],
     )
-    values = ["项目名称", "202611451023", "12000", "2306010123", "13851902301", "LQ2026JS0819"]
-    records = [{"field_value": value, "quote": value, "address": "paragraph:1"} for value in values]
+    records, fields = [], []
+    for label, (dtype, value) in acceptance.EXPECTED_EXTRACTIONS.items():
+        document_id, block = next(
+            (document_id, block)
+            for document_id, blocks in source_blocks.items()
+            for block in blocks
+            if value in block["text"]
+        )
+        sources = [{"document_id": document_id, "quote": value, "address": block["address"]}]
+        records.append(
+            {
+                "field_name": label,
+                "field_value": value,
+                "data_type": dtype,
+                "task_id": "2",
+                "artifact_id": "2",
+                **sources[0],
+            }
+        )
+        fields.append({"address": label, "value": value, "data_type": dtype, "sources": sources})
     artifacts = [
         ("template_fill", "fill.docx", save_bytes(filled)),
         ("template_fill", "fill.xlsx", save_bytes(xlsx)),
-        ("extraction", "extract.json", json.dumps({"fields": records}).encode()),
+        ("extraction", "extract.json", json.dumps({"fields": fields}).encode()),
         ("generated_table", "summary.xlsx", summary.read_bytes()),
         ("document_edit", "edit.docx", save_bytes(edited)),
     ]
@@ -90,6 +124,13 @@ def acceptance_service(tmp_path):
             data = {"added_sources": 4, "added_templates": 2}
         elif path.endswith("/documents"):
             data = docs
+        elif "/documents/" in path:
+            blocks = source_blocks[path.rsplit("/", 1)[1]]
+            data = {
+                "blocks": [
+                    block for block in blocks if block["address"] == request.url.params["address"]
+                ]
+            }
         elif path.endswith("/memories"):
             data = []
         elif path.endswith("/classify"):
@@ -113,6 +154,7 @@ def acceptance_service(tmp_path):
             kind, name, _ = artifacts[index]
             stage = ["word", "excel", "extraction", "summary", "edit"][index]
             data = {
+                "id": str(index),
                 "status": "failed" if failure == stage else "completed",
                 "artifacts": [
                     {
@@ -139,6 +181,12 @@ def acceptance_service(tmp_path):
             data = [] if failure == "empty_extraction" else records
             if failure == "extraction_prefix":
                 data = [{**row, "field_value": "9" + row["field_value"]} for row in records]
+            if failure == "extraction_labels":
+                data = [{**row, "field_name": "未区分字段"} for row in records]
+            if failure == "extraction_type":
+                data = [{**row, "data_type": "text"} for row in records]
+            if failure == "extraction_quote":
+                data = [{**row, "quote": "unrelated quote"} for row in records]
         elif path.startswith("/download/"):
             index = int(path.rsplit("/", 1)[1])
             state["downloaded"].append(index)
@@ -151,6 +199,17 @@ def acceptance_service(tmp_path):
                 raw = files[5][2]
             if failure == "edit_content" and index == 4:
                 raw = files[0][2]
+            if failure in {"title_font", "body_spacing", "body_indent", "body_font"} and index == 4:
+                document = Document(io.BytesIO(raw))
+                if failure == "title_font":
+                    set_east_asia_font(document.paragraphs[0].runs[0], "宋体")
+                elif failure == "body_spacing":
+                    document.paragraphs[1].paragraph_format.line_spacing = None
+                elif failure == "body_indent":
+                    document.paragraphs[1].paragraph_format.first_line_indent = None
+                else:
+                    set_east_asia_font(document.paragraphs[1].runs[0], "黑体")
+                raw = save_bytes(document)
             if failure == "wrong_scores" and index == 1:
                 workbook = load_workbook(io.BytesIO(raw))
                 workbook.active["E6"] = 194
@@ -199,6 +258,13 @@ def test_acceptance_executes_all_modules_and_validates_downloads(
         "download",
         "wrong_scores",
         "extraction_prefix",
+        "extraction_labels",
+        "extraction_type",
+        "extraction_quote",
+        "title_font",
+        "body_spacing",
+        "body_indent",
+        "body_font",
     ],
 )
 def test_acceptance_cli_exits_nonzero_on_required_failure(
@@ -314,3 +380,46 @@ def test_only_explicit_descriptive_fields_allow_fragment_matching():
     )
     with pytest.raises(acceptance.AcceptanceFailure):
         acceptance.check_accuracy(blocks, {"paragraph:1": "软件工程学院"}, "完整文本", 1.0)
+
+
+def test_word_effective_format_accepts_inherited_styles_and_checks_direct_overrides():
+    document = Document()
+    title = document.add_paragraph("主标题")
+    body = document.add_paragraph("正文内容")
+    title_style = document.styles.add_style("Acceptance Title", WD_STYLE_TYPE.PARAGRAPH)
+    set_east_asia_font(title_style, "黑体")
+    title_style.font.size = Pt(16)
+    title_style.font.bold = True
+    title_style.paragraph_format.alignment = 1
+    title.style = title_style
+    body_base = document.styles.add_style("Acceptance Body Base", WD_STYLE_TYPE.PARAGRAPH)
+    set_east_asia_font(body_base, "宋体")
+    body_base.font.size = Pt(12)
+    body_base.paragraph_format.line_spacing = 1.5
+    body_base.paragraph_format.first_line_indent = Pt(24)
+    body_style = document.styles.add_style("Acceptance Body", WD_STYLE_TYPE.PARAGRAPH)
+    body_style.base_style = body_base
+    body.style = body_style
+    acceptance.check_word_format(Document(io.BytesIO(save_bytes(document))))
+    title.runs[0].bold = False
+    with pytest.raises(acceptance.AcceptanceFailure, match="加粗"):
+        acceptance.check_word_format(Document(io.BytesIO(save_bytes(document))))
+    title.runs[0].bold = None
+    set_east_asia_font(body.runs[0], "黑体")
+    with pytest.raises(acceptance.AcceptanceFailure, match="有效字体"):
+        acceptance.check_word_format(Document(io.BytesIO(save_bytes(document))))
+
+
+@pytest.mark.parametrize(
+    "member", ["蒋徐杰", "蒋徐杰（学号 12306010124）", "蒋徐杰（学号 23060101240）"]
+)
+def test_composite_word_field_requires_complete_member_identifier(member):
+    address = "table:0/row:4/cell:1"
+    with pytest.raises(acceptance.AcceptanceFailure):
+        acceptance.check_accuracy(
+            [{"address": address, "text": member}],
+            {address: acceptance.EXPECTED_DOCX_VALUES[address]},
+            "成员及学号",
+            1,
+            components=acceptance.DOCX_COMPONENTS,
+        )

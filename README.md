@@ -13,6 +13,7 @@
    - 提供异步智能分类识别接口 `POST /api/workspaces/{w}/classify`，支持结合大模型细化文档类别与结构摘要。
    - 提取结果经过类型、逐字引用与数值核验，随任务成功一起入账。直接抄录保留完整数值边界；算术推导保存输入、单位、操作和来源。导出的 Excel 台账保留数值、布尔值及文本编号的前导零。
    - 数值字段引用须无歧义，多列通过 `cell_sources` 分别绑定来源。推导加减要求同单位，乘除核对单位代数，单位声明还需与原文或 `unit_sources` 引用一致。未实现自动单位换算，不能核验时列入待补项。
+   - 金额符号、前后置币种与数值作为同一段证据核验；不能把负退款抄成正数，也不能用别处的币种覆盖该金额自身的币种。
    - 提取台账与导出均保存 `source_task_id`，区分执行轮次和指令来源；旧记录缺少来源轮次时明确显示未知。
    - PDF 资料可在原件和解析文本预览之间切换。可提取文本按页定位、检索和引用，纯扫描件可查看原件。
 3. **表格自定义数据填写与汇总生成模块**
@@ -22,6 +23,7 @@
    - 在生成的 Word / Excel 表格中双击可编辑单元格，或从审阅卡片修改。待补项可直接填到对应单元格，没有明确位置的项可确认消减。保存会发布新版本，保留旧版供预览和下载。
    - 同格多个占位符可分别修订；有明确地址的待补项须通过最终文件回读后才能确认完成。TXT / Markdown 续填沿用所选底稿和原始位置，保留已填内容。
    - 同格部分字段已填时仍可单独补录其余占位符。待补项通过 `missing_targets` 明确传入位置和占位符，不从普通说明中的课程号等业务编号推断地址。
+   - 自动续填继承旧待补项绑定，删除旧事项必须通过最终文件回读；旧版无法解析的地址会显示为未定位事项供人工处理。没有历史写入记录的多槽格也可逐项编辑。
    - Excel 保留可证明未受修改影响的公式缓存；相关依赖变动或无法证明安全的公式交由 Excel 打开后重算，不声称已在服务端重新计算。
 
 ## 快速启动
@@ -36,12 +38,14 @@ uv run uvicorn folio.api:app --host 127.0.0.1 --port 8000
 ```
 
 每个数据目录运行一个 API 进程。服务启动时独占该目录，线程池可以并行处理不同对话的任务。
-任务进入 running 和构建模型前持久化检查点快照，进程异常退出时同时恢复台账和模型上下文。任务收尾先持久化提交意图，数据库暂时写忙时保留执行者并退避重试。升级旧数据后，可疑的已发布台账保留供核对；迁移清单保存在 `data/migration-review.json`，不包含资料正文。
+任务进入 running 和构建模型前持久化检查点快照，进程异常退出时同时恢复台账和模型上下文。准备阶段和收尾阶段仅对临时 SQLite 忙锁有界重试；永久错误或持续写忙进入可见的 `recovery_failed` 状态，保留恢复记录并释放工作线程。点击“重试恢复”只提交原收尾意图，不重跑模型；提交或恢复阶段不接受取消。升级旧数据后，可疑的已发布台账保留供核对；迁移清单保存在 `data/migration-review.json`，不包含资料正文。
+
+上传在写入原文件前持久化导入意图，启动时取得独占锁后回收确定没有资料记录的受管文件，保留已归档资料和不属于应用管理的文件。
 
 1. 打开 [Folio 工作台](http://127.0.0.1:8000)，点击左侧导航 **设置 → 模型接口**，填写服务商地址（默认 `https://api.deepseek.com`）、API Key，可点击“获取模型列表”选择 `deepseek-chat` 并保存。密钥仅保存在本机 `data/provider.json`。
 2. 回到 **工作台**，点击 **载入校园演示资料**，一键导入四格式校园样本集（大创阶段报告 `.docx`、课程成绩与学时 `.xlsx`、竞赛获奖清单 `.md`、团队通讯录 `.txt`）及两份 Word/Excel 申报模板。
 3. 可直接选用模板填表，或点击下方三张引导卡片体验**生成多源汇总表**、**提取关键信息入库**与**指令化文档排版**。
-4. 本轮需要保存新告知的常用信息时，勾选发送区的“允许保存常用信息”。从搜索结果补全生成文件，会在上传补充资料前读取真实来源对话；无会话的 API 产物会创建独立派生对话，原任务保持不变。发送区显示所选底稿。
+4. 本轮需要保存新告知的常用信息时，勾选发送区的“允许保存常用信息”。从搜索结果补全生成文件，会在上传补充资料前读取真实来源对话；无会话的 API 产物会创建独立派生对话，原任务保持不变。发送区显示所选底稿和补充资料，任务按文档 ID 绑定资料，不靠名称或序号区分。
 
 ### 命令行演示与验收脚本
 
@@ -53,7 +57,7 @@ uv run python scripts/demo.py
 uv run python scripts/verify_acceptance.py --url http://127.0.0.1:8000
 ```
 
-验收脚本实际执行 Word/Excel 填表、提取、无模板制表和编辑，并检查下载回读、准确率及耗时。分类预期排除常用信息资料，与后端候选集合一致；数值按规范化值比较，编号/电话完整匹配，仅明确的描述字段允许片段匹配。任一必测项失败返回非零；可用 `--min-accuracy`、`--max-seconds` 显式设置阈值。
+验收脚本实际执行 Word/Excel 填表、提取、无模板制表和编辑，并检查下载回读、准确率及耗时。分类预期排除常用信息资料，与后端候选集合一致；提取按字段名、类型、值与引用核验，Word 按有效字体、字号、行距及缩进核验。数值、编号和电话保持严格匹配，模板组合字段允许有依据的完整表达。任一必测项失败返回非零；可用 `--min-accuracy`、`--max-seconds` 显式设置阈值。
 
 ## 核心 API 接口说明
 
@@ -74,8 +78,9 @@ uv run python scripts/verify_acceptance.py --url http://127.0.0.1:8000
 | GET | `/api/workspaces/{w}/extractions/export` | 将已入库的提取数据导出为格式规范的 `.xlsx` 台账 |
 | GET / PUT / DELETE | `/api/workspaces/{w}/memories[/{id}]` | 管理跨对话生效的个人常用信息与填表偏好 |
 | GET / POST / DELETE | `/api/workspaces/{w}/conversations[/{id}]` | 详情默认返回最近 30 轮。用 `limit`（1–100）设置页大小，将上页的 `next_before` 传给 `before` 可读取更早轮次。每页含生成文件摘要，完整依据可在文件预览中查看 |
-| GET / POST | `/api/workspaces/{w}/tasks` | GET 读取当前工作区在途任务；POST 异步提交任务，可传 `base_artifact_id` 绑定来源对话底稿、`allow_memory` 授予本轮常用信息保存授权 |
+| GET / POST | `/api/workspaces/{w}/tasks` | GET 读取在途任务；POST 支持 `operation_id` 幂等重试、`base_artifact_id` 底稿、`supplementary_document_ids` 补充资料及 `allow_memory` 本轮保存授权 |
 | POST | `/api/workspaces/{w}/tasks/{id}/cancel` | 停止排队或运行中的任务，返回任务当前状态 |
+| POST | `/api/workspaces/{w}/tasks/{id}/recover` | 重试 `recovery_failed` 任务的持久收尾操作（返回 202）；不重新执行模型 |
 | GET | `/api/workspaces/{w}/tasks/{id}` | 查询任务状态、耗时（`duration_ms`）、回复与生成文件 |
 | GET | `/api/workspaces/{w}/tasks/{id}/events?after=0` | 按序号增量获取主/子 Agent 工具调用轨迹 |
 | GET | `/api/workspaces/{w}/artifacts/{id}[/download]` | 预览生成文件、二维表格网格与原文依据报告 / 下载生成文件 |
@@ -84,6 +89,7 @@ uv run python scripts/verify_acceptance.py --url http://127.0.0.1:8000
 | GET | `/api/workspaces/{w}/migration-review` | 查看当前工作区旧数据升级的核对清单，仅含记录 ID 与处理动作 |
 
 删除对话会清理该对话的生成文件、各次修订、任务记录和模型检查点。已入账的提取记录、原始资料与常用信息归属工作区，可分别管理。
+失败任务已生成的可用文件会标注为部分生成文件，并允许安全续填；尚待恢复的任务产物暂不进入正式文件入口。重复发送相同 `operation_id` 返回原任务，用户明确发起另一操作时即使文字相同也可以执行。
 
 ## 代码结构
 
@@ -92,20 +98,23 @@ src/folio/
   agent.py         Deep Agents 编排配置、子 Agent 边界与高效执行提示词
   tools/           八个自定义工具、混合检索、逐字引用与数值核验、跨轮指令来源及入库落盘
     values.py      抄录数值的完整原文边界与显式算术推导核验
+    quantities.py  数值、正负号与前后置币种的统一证据区间
     units.py       通用单位代数与原文单位证据核验，不推断业务口径或换算系数
+    evidence.py    单次工具调用共用的来源上下文、逐字引用及工作区校验
   services/artifacts.py 生成文件预览、人工修订发布、版本历史与原文依据报告
   services/classification.py 按工作区和资料集合复用在途作业、异步分类与结构回退
   services/runtime.py 数据目录进程锁、工作队列与取消
-  services/task_completion.py 持久化收尾意图、写忙重试与后台 Future 异常补偿
+  services/task_completion.py 持久收尾意图、有界忙锁重试、故障状态及显式恢复
   services/search.py 工作区聚合搜索与原文摘录
   documents/       五种格式的结构化解析、表格网格、类型识别、模板写回、汇总制表与中文排版
     missing.py     v2 结构化待补位置及占位符、旧报告明确地址格式兼容
+    missing_validation.py 自动续填与人工确认共用的最终文件核验
     xlsx_cache.py  按依赖保守保留未受修改影响的公式缓存
   campus_seed.py   纯校园场景（大创/竞赛/成绩/通讯录）四格式样本与双模板生成
   store.py         工作区存储门面
   storage/         SQLite 持久化、台账提交、分页历史，以及生成文件和模型检查点的回收
     checkpoints.py 任务前持久化快照、成功提交与异常恢复
-    migrations.py  旧失败台账核对、孤立产物和检查点清理清单
+    migrations.py  旧失败台账核对、孤立产物/上传原件/检查点清理清单
   api.py           FastAPI 异步服务、智能分类接口、台账导出与静态前端托管
   config.py        环境变量与默认配置
 frontend/          React 19 + TypeScript + Vite visionOS 分层玻璃工作台

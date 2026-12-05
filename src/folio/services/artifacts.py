@@ -5,16 +5,12 @@ import tempfile
 from pathlib import Path
 from shutil import copyfile
 
-from docx import Document
-
 from folio.documents import TEMPLATE_FORMATS, generate_summary_table
 from folio.documents.artifact_read import artifact_blocks
-from folio.documents.docx_read import target_text, word_targets
 from folio.documents.docx_write import docx_editable_cells, write_docx
 from folio.documents.metadata import typed_value
-from folio.documents.missing import report_missing_targets
+from folio.documents.missing import reconcile_missing, report_missing_state, report_missing_targets
 from folio.documents.preview_grid import table_grids
-from folio.documents.slots import placeholder_spans, writable
 from folio.documents.xlsx_write import write_xlsx, xlsx_editable_cells
 from folio.errors import ArtifactSuperseded, NotFoundError
 from folio.store import Store, uid
@@ -73,62 +69,6 @@ def _grid_cells(grids):
         for cell in row["cells"]
         if cell["address"] is not None
     }
-
-
-def _validate_resolved(path, resolved, report, original):
-    if not resolved:
-        return
-    grids = table_grids(path)
-    all_targets = report_missing_targets(path, report, grids=grids)
-    targets = [target for item in resolved for target in all_targets.get(item, [])]
-    if not targets:
-        return
-    cells = _grid_cells(grids)
-    if path.suffix.lower() == ".docx":
-        cells.update({a: {"value": target_text(t)} for a, t in word_targets(Document(path))})
-    previous = _patches(report)
-    editable_cells = xlsx_editable_cells if path.suffix.lower() == ".xlsx" else docx_editable_cells
-    verified = editable_cells(
-        path,
-        original,
-        previous,
-        report.get("kind") == "generated_table",
-        {target["address"] for target in targets},
-    )
-    for target in targets:
-        address, marker = target["address"], target.get("placeholder", "")
-        text = cells.get(address, {}).get("value", "")
-        if marker:
-            metadata = verified.get(address, {})
-            choices = metadata.get("edit_slots", [metadata])
-            field = next(
-                (choice for choice in choices if choice.get("placeholder") == marker), None
-            )
-            if field is None and len(choices) == 1 and metadata.get("editable"):
-                field = metadata
-            written = next(
-                (
-                    patch
-                    for patch in report.get("patches", [])
-                    if patch.get("address") == address and patch.get("placeholder") == marker
-                ),
-                None,
-            )
-            incomplete = (
-                field is None
-                or written is None
-                or field.get("pending")
-                or bool(placeholder_spans(str(written["value"])))
-            )
-        else:
-            incomplete = bool(placeholder_spans(text)) or any(
-                patch.get("address") == address and writable(str(patch.get("value", "")))
-                for patch in report.get("patches") or ()
-            )
-        if incomplete:
-            raise ValueError(
-                f"待补项的目标位置仍缺少内容：{address}{' · ' + marker if marker else ''}"
-            )
 
 
 def _preview_edits(store, workspace, path, report, grids, previous, generated):
@@ -190,13 +130,14 @@ def read_artifact(store: Store, workspace: str, artifact_id: str, offset: int, l
     }
     previous = _patches(report)
     generated = report.get("kind") == "generated_table"
-    targets = report_missing_targets(path, report)
+    targets, unlocated = report_missing_state(path, report)
     requested = previous.keys() | {
         target["address"] for addresses in targets.values() for target in addresses
     }
     grids = table_grids(path, generated=generated, written_addresses=requested)
     missing = _missing_cells(path, grids, report)
     preview["missing_targets"] = targets
+    preview["missing_unlocated"] = unlocated
     if missing:
         preview["missing_addresses"] = missing
     if grids:
@@ -271,11 +212,15 @@ def edit_artifact(store: Store, workspace: str, artifact_id: str, edits, resolve
         else:
             copyfile(path, output)
         original = _original_template(store, workspace, report, path)
-        _validate_resolved(output, resolved, report, original)
-        targets = report_missing_targets(output, report)
-        report["missing"] = [item for item in missing if item not in resolved]
-        report["missing_targets"] = {item: targets[item] for item in report["missing"]}
-        report["missing_targets_version"] = 2
+        report.update(
+            reconcile_missing(
+                output,
+                report,
+                original=original,
+                prior=report,
+                resolved=resolved,
+            )
+        )
         report.pop("base_artifact_id", None)
         report["parent_artifact_id"] = artifact_id
         store.save_artifact(workspace, task, version_id, output, report, artifact["name"])

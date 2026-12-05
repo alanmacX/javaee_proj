@@ -19,6 +19,7 @@ export function useSupplement(
     draft: string,
     artifact: Supplement,
     conversation: Conversation,
+    document: Doc,
     templateId?: string,
   ) => void,
 ) {
@@ -86,7 +87,7 @@ export function useSupplement(
       );
       body.append("role", "source");
       body.append("operation_id", attempt.operationId);
-      await workspaceRequest<Doc>(scope, "/documents", {
+      const document = await workspaceRequest<Doc>(scope, "/documents", {
         method: "POST",
         body,
       });
@@ -96,6 +97,7 @@ export function useSupplement(
         `用刚补充的《${attempt.name}》继续把《${supplement.name}》填完。`,
         { ...supplement, conversation_id: conversation.id },
         conversation,
+        document,
         docs.find(
           (doc) =>
             doc.id === supplement.report.template_id && doc.role === "template",

@@ -43,16 +43,26 @@ export type Artifact = {
     operation_count?: number;
     replacements?: number;
     parent_artifact_id?: string;
+    partial?: boolean;
+    partial_reason?: string;
   };
 };
 export type ArtifactVersion = Pick<Artifact, "id" | "name" | "download_url"> & {
   version: number;
 };
+export type TaskStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "interrupted"
+  | "cancelled"
+  | "recovery_failed";
 export type Task = {
   id: string;
   conversation_id?: string | null;
   request: string;
-  status: string;
+  status: TaskStatus;
   result: { message: string; duration_ms?: number } | null;
   error: string | null;
   artifacts: Artifact[];
@@ -185,6 +195,7 @@ export type Preview = {
   versions?: ArtifactVersion[];
   missing_addresses?: Record<string, string>;
   missing_targets?: Record<string, { address: string; placeholder?: string }[]>;
+  missing_unlocated?: Record<string, string>;
 };
 
 export async function api<T>(url: string, options?: RequestInit): Promise<T> {

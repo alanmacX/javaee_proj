@@ -121,18 +121,39 @@ def find_source_hits(
         hits = store.search_sources(workspace, terms, limit)
     else:
         hits = store.search_sources(workspace, terms, limit, include_memory_documents=False)
-    if hits:
-        if include_row_context:
-            _add_row_context(store, workspace, hits)
-        return hits
-    return _fallback_search(
-        store,
-        workspace,
-        terms,
-        limit,
-        include_memory_documents=include_memory_documents,
-        include_row_context=include_row_context,
-    )
+    name_hits = []
+    for summary in store.documents(workspace, include_memory_documents=include_memory_documents):
+        if summary["role"] != "source":
+            continue
+        name = summary["name"].casefold()
+        exact = any(term == name for term in terms)
+        if not exact and not any(term in name for term in terms):
+            continue
+        doc = store.document(workspace, summary["id"])
+        offset, block = next(
+            ((index, block) for index, block in enumerate(doc["blocks"]) if block["text"].strip()),
+            (None, None),
+        )
+        if block is not None:
+            name_hits.append({
+                "document_id": doc["id"], "name": doc["name"], **block,
+                "offset": offset, "score": 1000 if exact else 100,
+            })
+    if not hits and not name_hits:
+        hits = _fallback_search(
+            store, workspace, terms, limit,
+            include_memory_documents=include_memory_documents,
+            include_row_context=include_row_context,
+        )
+    merged = {}
+    for hit in [*hits, *name_hits]:
+        key = hit["document_id"], hit["address"]
+        if key not in merged or hit["score"] > merged[key]["score"]:
+            merged[key] = hit
+    result = sorted(merged.values(), key=lambda hit: hit["score"], reverse=True)[:limit]
+    if include_row_context:
+        _add_row_context(store, workspace, result)
+    return result
 
 
 def search_sources(store: Store, workspace: str, queries: list[str], limit: int):

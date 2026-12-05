@@ -20,6 +20,13 @@ def unit_factors(unit):
             sign = 1 if part == "*" else -1
             continue
         match = _TERM.fullmatch(part.strip())
+        if match is None and part.strip():
+            symbol = part.strip()
+            if unicodedata.category(symbol[-1]) == "Sc" and (
+                len(symbol) == 1 or symbol[:-1].isascii() and symbol[:-1].isupper()
+            ):
+                factors[symbol] = factors.get(symbol, 0) + sign
+                continue
         if match is None:
             raise ValueError("单位无法核验，请使用明确单位及 *、/、^ 表达；无量纲写 1")
         symbol, exponent = match[1], int(match[2] or 1) * sign
@@ -49,9 +56,18 @@ def verify_units(derivation):
 def verify_input_unit(entry, occurrences):
     declared = unit_factors(entry.unit)
     attached = []
-    for text, end in occurrences:
-        if match := _ATTACHED_UNIT.match(text, end):
-            attached.append(unit_factors(match[1]))
+    for occurrence in occurrences:
+        if occurrence.currency:
+            attached.append(unit_factors(occurrence.currency))
+        if occurrence.currency_after:
+            attached.append(unit_factors(occurrence.currency_after))
+        if match := _ATTACHED_UNIT.match(occurrence.text, occurrence.end):
+            # A prefix currency is already authoritative. Only an additional currency code
+            # can contradict it here; ordinary prose following the amount is not its unit.
+            if not (occurrence.currency or occurrence.currency_after) or re.fullmatch(
+                r"[A-Z]{3}", match[1]
+            ):
+                attached.append(unit_factors(match[1]))
     if any(unit != declared for unit in attached):
         raise ValueError("输入单位与数值原文相邻的单位不一致；请提供准确单位或列入待补项")
     if not declared:

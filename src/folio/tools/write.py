@@ -11,11 +11,11 @@ from folio.documents import TEMPLATE_FORMATS, generate_summary_table
 from folio.documents.docx_edit import edit_docx
 from folio.documents.docx_write import write_docx
 from folio.documents.metadata import scalar_type
-from folio.documents.missing import normalize_missing_targets
+from folio.documents.missing import normalize_missing_targets, reconcile_missing
 from folio.documents.text import edit_text, write_text_form
 from folio.documents.xlsx_write import write_xlsx
 from folio.store import uid
-from folio.tools.evidence import verify_citations
+from folio.tools.evidence import evidence_call, verify_citations
 from folio.tools.models import MissingTarget, Patch, RowBatch, SummaryRow
 from folio.tools.source_rows import read_source_rows
 from folio.tools.values import verify_patch
@@ -57,6 +57,7 @@ class WriteOperations:
                 return base_id
         return None
 
+    @evidence_call
     def fill(
         self,
         template_id: str,
@@ -165,14 +166,10 @@ class WriteOperations:
             if validation:
                 count = len({p["address"] for p in report["patches"]})
                 report["validation"] = {**validation, "total_written_cells": count}
-            report["missing_targets"] = normalize_missing_targets(
-                output, report["missing"], _target_payload(missing_targets)
-            )
-            if missing_targets is None and prior.get("missing_targets_version") == 2:
-                for item, targets in prior.get("missing_targets", {}).items():
-                    if item in report["missing"]:
-                        report["missing_targets"][item] = targets
-            report["missing_targets_version"] = 2
+            report.update(reconcile_missing(
+                output, report, original=original, prior=prior, missing=missing,
+                targets=_target_payload(missing_targets),
+            ))
             if base_artifact_id:
                 report["base_artifact_id"] = base_artifact_id
             display = f"{Path(document['name']).stem} · 已填写{original.suffix}"
@@ -181,6 +178,7 @@ class WriteOperations:
             output.unlink(missing_ok=True)
             raise
 
+    @evidence_call
     def create_table(
         self,
         title: str,
@@ -261,6 +259,7 @@ class WriteOperations:
             output.unlink(missing_ok=True)
             raise
 
+    @evidence_call
     def extract(self, fields: list[Patch], title: str = ""):
         if not fields:
             raise ValueError("请至少指定一个提取字段")

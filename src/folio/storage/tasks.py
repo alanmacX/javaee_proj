@@ -1,4 +1,5 @@
 import json
+from hashlib import sha256
 
 from folio.errors import ConversationBusy, NotFoundError
 from folio.storage.cleanup import (
@@ -7,6 +8,16 @@ from folio.storage.cleanup import (
     drain_cleanup,
 )
 from folio.storage.common import title_preview, uid
+
+
+def task_request_fingerprint(
+    request, template, conversation, clear_template, base_artifact_id, allow_memory,
+    supplementary_document_ids,
+):
+    return sha256(json.dumps([
+        request, template, conversation, clear_template, base_artifact_id, allow_memory,
+        sorted(set(supplementary_document_ids or [])),
+    ], ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
 class TaskRecords:
@@ -20,11 +31,32 @@ class TaskRecords:
         *,
         base_artifact_id: str | None = None,
         allow_memory: bool = False,
+        operation_id: str | None = None,
+        supplementary_document_ids: list[str] | None = None,
     ):
         self.workspace(workspace)
+        supplementary = sorted(set(supplementary_document_ids or []))
+        fingerprint = task_request_fingerprint(
+            request, template, conversation, clear_template, base_artifact_id,
+            allow_memory, supplementary,
+        )
+        if operation_id is not None and (not operation_id.strip() or len(operation_id) > 200):
+            raise ValueError("发送操作标识须为 1 至 200 个字符")
         task = uid()
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if operation_id and (existing := self._task_operation(
+                conn, workspace, operation_id, fingerprint
+            )):
+                return self.task(workspace, existing)
+            for document_id in supplementary:
+                if not conn.execute(
+                    "SELECT 1 FROM documents d WHERE d.workspace=? AND d.id=? "
+                    "AND d.role='source' AND NOT EXISTS (SELECT 1 FROM memories m "
+                    "WHERE m.workspace=d.workspace AND m.document_id=d.id)",
+                    (workspace, document_id),
+                ).fetchone():
+                    raise NotFoundError("未找到所选的有效补充资料")
             if conversation:
                 session = conn.execute(
                     "SELECT template_id FROM conversations WHERE workspace=? AND id=?",
@@ -43,12 +75,14 @@ class TaskRecords:
                     raise ValueError("所选文件不是有效的待填表格")
             if base_artifact_id:
                 base = conn.execute(
-                    "SELECT t.id,t.conversation_id FROM artifacts a JOIN tasks t "
+                    "SELECT t.id,t.conversation_id,t.status FROM artifacts a JOIN tasks t "
                     "ON t.workspace=a.workspace AND t.id=a.task WHERE a.workspace=? AND a.id=?",
                     (workspace, base_artifact_id),
                 ).fetchone()
                 if base is None:
                     raise NotFoundError("未找到所选生成文件")
+                if base["status"] == "recovery_failed":
+                    raise ConversationBusy("生成文件所属任务尚待恢复，请先重试任务收尾")
                 derived = base["conversation_id"] is None and conn.execute(
                     "SELECT 1 FROM conversations WHERE workspace=? AND id=? AND origin_task_id=?",
                     (workspace, conversation, base["id"]),
@@ -57,11 +91,15 @@ class TaskRecords:
                     raise ValueError("请在生成文件所属对话中继续补全")
             if conversation:
                 active = conn.execute(
-                    "SELECT id FROM tasks WHERE workspace=? AND conversation_id=? "
-                    "AND status IN ('queued','running')",
+                    "SELECT id,status FROM tasks WHERE workspace=? AND conversation_id=? "
+                    "AND (status IN ('queued','running') OR (status='recovery_failed' "
+                    "AND EXISTS (SELECT 1 FROM pending_task_completions p "
+                    "WHERE p.workspace=tasks.workspace AND p.task=tasks.id)))",
                     (workspace, conversation),
                 ).fetchone()
                 if active:
+                    if active["status"] == "recovery_failed":
+                        raise ConversationBusy("该对话有待恢复的任务，请先重试恢复")
                     raise ConversationBusy("请等待当前回复生成完毕")
                 conn.execute(
                     "UPDATE conversations SET title=CASE WHEN title IN ('新对话','新建对话') "
@@ -71,11 +109,33 @@ class TaskRecords:
                 )
             conn.execute(
                 "INSERT INTO tasks "
-                "(id,workspace,request,template_id,conversation_id,base_artifact_id,allow_memory) "
-                "VALUES (?,?,?,?,?,?,?)",
-                (task, workspace, request, template, conversation, base_artifact_id, allow_memory),
+                "(id,workspace,request,template_id,conversation_id,base_artifact_id,allow_memory,"
+                "supplementary_document_ids) VALUES (?,?,?,?,?,?,?,?)",
+                (task, workspace, request, template, conversation, base_artifact_id, allow_memory,
+                 json.dumps(supplementary)),
             )
+            if operation_id:
+                conn.execute("INSERT INTO task_operations VALUES (?,?,?,?)",
+                             (workspace, operation_id, fingerprint, task))
         return self.task(workspace, task)
+
+    @staticmethod
+    def _task_operation(conn, workspace, operation_id, fingerprint):
+        receipt = conn.execute(
+            "SELECT task_id,fingerprint FROM task_operations WHERE workspace=? AND operation_id=?",
+            (workspace, operation_id),
+        ).fetchone()
+        if receipt and receipt["fingerprint"] != fingerprint:
+            raise ValueError("该发送操作标识已用于不同内容，请开始新一次发送")
+        return receipt["task_id"] if receipt else None
+
+    def replayed_task(self, workspace, operation_id, fingerprint):
+        self.workspace(workspace)
+        if not operation_id:
+            return None
+        with self.connect() as conn:
+            task = self._task_operation(conn, workspace, operation_id, fingerprint)
+        return self.task(workspace, task) if task else None
 
     def active_tasks(self, workspace: str):
         self.workspace(workspace)
@@ -95,6 +155,7 @@ class TaskRecords:
             raise NotFoundError("未找到该任务")
         item = dict(row)
         item["result"] = json.loads(item["result"]) if item["result"] else None
+        item["supplementary_document_ids"] = json.loads(item["supplementary_document_ids"] or "[]")
         return item
 
     def set_task(
@@ -195,6 +256,64 @@ class TaskRecords:
         if row is None:
             return None
         return {**dict(row), "result": json.loads(row["result"]) if row["result"] else None}
+
+    def fail_task_recovery(self, workspace, task, error):
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            current = conn.execute(
+                "SELECT status FROM tasks WHERE workspace=? AND id=?", (workspace, task)
+            ).fetchone()
+            if current is None:
+                return
+            if current["status"] not in {"queued", "running", "recovery_failed"}:
+                return  # Business commit succeeded; checkpoint cleanup can wait.
+            conn.execute(
+                "INSERT OR IGNORE INTO pending_task_completions "
+                "(workspace,task,status,error) VALUES (?,?,'failed',?)",
+                (workspace, task, "任务执行中断，请重新发送"),
+            )
+            conn.execute(
+                "UPDATE tasks SET status='recovery_failed',error=? WHERE workspace=? AND id=?",
+                (error, workspace, task),
+            )
+            self._add_status_event(conn, task, {"status": "recovery_failed", "error": error})
+
+    def begin_task_recovery(self, workspace, task):
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            changed = conn.execute(
+                "UPDATE tasks SET status='running',error=NULL WHERE workspace=? AND id=? "
+                "AND status='recovery_failed' AND EXISTS (SELECT 1 FROM pending_task_completions p "
+                "WHERE p.workspace=tasks.workspace AND p.task=tasks.id)", (workspace, task),
+            )
+            if not changed.rowcount:
+                self.task(workspace, task)
+                raise ConversationBusy("该任务当前无需恢复或已在恢复中")
+            conn.execute(
+                "UPDATE pending_task_completions SET recovery_attempted=1 "
+                "WHERE workspace=? AND task=?", (workspace, task),
+            )
+            self._add_status_event(conn, task, {"status": "running"})
+        return self.task(workspace, task)
+
+    def interrupt_recovery_attempts(self, workspace):
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            rows = conn.execute(
+                "SELECT id FROM tasks t WHERE workspace=? AND status IN ('queued','running') "
+                "AND EXISTS (SELECT 1 FROM pending_task_completions p "
+                "WHERE p.workspace=t.workspace "
+                "AND p.task=t.id AND p.recovery_attempted=1)", (workspace,),
+            ).fetchall()
+            for row in rows:
+                error = "恢复过程已中断，恢复记录已保留，请重试恢复"
+                conn.execute(
+                    "UPDATE tasks SET status='recovery_failed',error=? WHERE workspace=? AND id=?",
+                    (error, workspace, row["id"]),
+                )
+                self._add_status_event(
+                    conn, row["id"], {"status": "recovery_failed", "error": error}
+                )
 
     @staticmethod
     def _add_status_event(conn, task: str, payload: dict):

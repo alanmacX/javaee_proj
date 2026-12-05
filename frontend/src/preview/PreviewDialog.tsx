@@ -156,6 +156,12 @@ export function PreviewDialog({
             selectVersion(id);
           }}
         />
+        {preview?.report?.partial && (
+          <p className="sheet-context" role="status">
+            {preview.report.partial_reason ||
+              "任务未完成，已生成文件保留；继续处理前请核对内容"}
+          </p>
+        )}
         {(isPdf || preview?.report || hasGridView) && (
           <div className="preview-tabs" role="group" aria-label="视图切换">
             {hasGridView && (
@@ -224,6 +230,7 @@ export function PreviewDialog({
                     initialAddress={target.address}
                     missingAddresses={preview.missing_addresses}
                     missingTargets={preview.missing_targets}
+                    missingUnlocated={preview.missing_unlocated}
                     missingFocus={missingFocus}
                     edit={edit}
                     reviewed={artifactReview.reviewedFor(target.id)}

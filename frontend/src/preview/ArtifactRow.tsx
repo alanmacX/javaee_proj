@@ -35,6 +35,7 @@ export function ArtifactRow({
     summary = `${count} 项${sourceCount ? ` · ${sourceCount} 份来源` : ""}`;
   }
   if (missing) summary += ` · 待补项 ${missing}`;
+  if (artifact.report.partial) summary = `部分生成 · ${summary}`;
   const fillDirectly = !!missing && supportsArtifactEditing(artifact.name);
 
   return (

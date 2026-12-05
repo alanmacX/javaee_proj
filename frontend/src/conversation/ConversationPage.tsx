@@ -92,6 +92,8 @@ export function ConversationPage({
               continueArtifact={continueArtifact}
               setDraft={setDraft}
               focusComposer={focusComposer}
+              recoveringIds={conversation.recoveringIds}
+              retryRecovery={conversation.retryRecovery}
             />
           </>
         ) : (
@@ -128,7 +130,10 @@ export function ConversationPage({
         templates={templates}
         templateId={templateId}
         baseArtifact={conversation.baseArtifact}
-        clearBaseArtifact={() => conversation.setBaseArtifact(null)}
+        clearBaseArtifact={() => {
+          conversation.setBaseArtifact(null);
+          conversation.setSupplementaryDocuments([]);
+        }}
         allowMemory={conversation.allowMemory}
         setAllowMemory={conversation.setAllowMemory}
         draft={draft}

@@ -50,6 +50,18 @@ function mount(file, exportName, props, request, globals = {}) {
       ref.current = callback;
       return (...args) => ref.current(...args);
     },
+    useCallback(callback, dependencies) {
+      const ref = react.useRef();
+      if (
+        !ref.current ||
+        dependencies.some(
+          (value, index) => value !== ref.current.dependencies[index],
+        )
+      ) {
+        ref.current = { callback, dependencies };
+      }
+      return ref.current.callback;
+    },
   };
   const module = { exports: {} };
   const code = ts.transpileModule(
@@ -73,6 +85,14 @@ function mount(file, exportName, props, request, globals = {}) {
         if (name.endsWith("taskEvents"))
           return {
             running: (task) => ["queued", "running"].includes(task.status),
+          };
+        if (name.endsWith("useTaskStream"))
+          return {
+            useTaskStream: () => ({ eventHistory: {}, resumeTask() {} }),
+          };
+        if (name.endsWith("/api"))
+          return {
+            json: (method, body) => ({ method, body: JSON.stringify(body) }),
           };
         throw new Error(`Unexpected dependency ${name}`);
       },
@@ -288,6 +308,124 @@ test("supplement carries selected artifact and conversation and preserves its up
   assert.equal(saved[1].id, "selected-version");
   assert.equal(saved[1].conversation_id, "origin");
   assert.equal(saved[2].id, "origin");
+  assert.equal(saved[3].id, "supplement");
+  hook.unmount();
+});
+
+test("a lost task receipt reuses its operation and loads the completed task without repeating work", async () => {
+  const requests = [];
+  const completed = {
+    id: "task-saved",
+    status: "completed",
+    artifacts: [{ id: "output" }],
+  };
+  const options = {
+    scope: scope(),
+    conversations: [],
+    setConversations() {},
+    loading: false,
+    provider: { configured: true },
+    showModelSettings() {},
+    fail() {},
+    clearError() {},
+    notify() {},
+    refreshResources: async () => {},
+  };
+  const local = new Map();
+  const hook = mount(
+    "conversation/useConversation.ts",
+    "useConversation",
+    [options],
+    async (_, url, request) => {
+      if (url === "/conversations")
+        return { id: "conversation", title: "New", template_id: null };
+      if (url === "/tasks") {
+        requests.push(JSON.parse(request.body));
+        if (requests.length === 1)
+          throw new Error("receipt lost after task completed");
+        return completed;
+      }
+      if (url === "/tasks/task-saved") return completed;
+      if (url.endsWith("/title")) return { id: "conversation", title: "New" };
+      throw new Error(`Unexpected request ${url}`);
+    },
+    {
+      localStorage: {
+        getItem: (key) => local.get(key),
+        setItem: (key, value) => local.set(key, value),
+        removeItem: (key) => local.delete(key),
+      },
+    },
+  );
+  let conversation = hook.render();
+  conversation.setDraft("Save 7");
+  conversation.setSupplementaryDocuments([
+    { id: "selected-doc", name: "same-name.md" },
+  ]);
+  conversation = hook.render();
+  await conversation.send();
+  conversation = hook.render();
+  await conversation.send();
+  conversation = hook.render();
+  assert.equal(requests[0].operation_id, requests[1].operation_id);
+  assert.equal(requests[1].supplementary_document_ids[0], "selected-doc");
+  assert.equal(conversation.tasks.length, 1);
+  assert.equal(conversation.tasks[0].artifacts[0].id, "output");
+  conversation.setDraft("Save 7");
+  conversation = hook.render();
+  await conversation.send();
+  assert.notEqual(requests[2].operation_id, requests[1].operation_id);
+  hook.unmount();
+});
+
+test("explicit recovery reopens a terminal task stream with the same ID", async () => {
+  const streams = [];
+  class EventSource {
+    listeners = new Map();
+    closed = false;
+    constructor(url) {
+      this.url = url;
+      streams.push(this);
+    }
+    addEventListener(type, callback) {
+      this.listeners.set(type, callback);
+    }
+    close() {
+      this.closed = true;
+    }
+    emit(type, data) {
+      this.listeners.get(type)?.({ data: JSON.stringify(data) });
+    }
+  }
+  const options = {
+    scope: scope(),
+    latestTask: { id: "recover", status: "running" },
+    onTask() {},
+    onRunning() {},
+    refreshResources: async () => {},
+    fail(error) {
+      throw error;
+    },
+  };
+  const hook = mount(
+    "conversation/useTaskStream.ts",
+    "useTaskStream",
+    [options],
+    async () => [],
+    { EventSource },
+  );
+  let stream = hook.render();
+  await settle();
+  streams[0].emit("task", { id: "recover", status: "recovery_failed" });
+  assert.equal(streams[0].closed, true);
+  stream = hook.render([
+    { ...options, latestTask: { id: "recover", status: "recovery_failed" } },
+  ]);
+  stream.resumeTask({ id: "recover", status: "running" });
+  assert.equal(streams.length, 2);
+  assert.match(streams[1].url, /tasks\/recover\/stream/);
+  streams[1].emit("task", { id: "recover", status: "failed" });
+  assert.equal(streams[1].closed, true);
   hook.unmount();
 });
 

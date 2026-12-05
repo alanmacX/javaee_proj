@@ -10,6 +10,7 @@ import {
   json,
   type Artifact,
   type Conversation,
+  type Doc,
   type Provider,
   type Task,
 } from "../api";
@@ -59,6 +60,15 @@ export function useConversation({
     "id" | "name"
   > | null>(null);
   const [allowMemory, setAllowMemory] = useState(false);
+  const [supplementaryDocuments, setSupplementaryDocuments] = useState<Doc[]>(
+    [],
+  );
+  const pendingSend = useRef<{
+    fingerprint: string;
+    operationId: string;
+  } | null>(null);
+  const recoveryRequests = useRef(new Map<string, AbortController>());
+  const [recoveringIds, setRecoveringIds] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
   const [stoppingIds, setStoppingIds] = useState<string[]>([]);
   const [removalTarget, setRemovalTarget] = useState<Conversation | null>(null);
@@ -84,7 +94,7 @@ export function useConversation({
     [setConversations],
   );
 
-  const { eventHistory } = useTaskStream({
+  const { eventHistory, resumeTask } = useTaskStream({
     scope,
     latestTask,
     refreshResources,
@@ -249,6 +259,10 @@ export function useConversation({
   }, [scope, selected, titleRequestId, fail, updateTitle]);
 
   function selectConversation(conversation?: Conversation) {
+    recoveryRequests.current.forEach((controller) => controller.abort());
+    recoveryRequests.current.clear();
+    setRecoveringIds([]);
+    pendingSend.current = null;
     olderRequest.current?.abort();
     olderRequest.current = null;
     setOlderCursor(null);
@@ -262,6 +276,7 @@ export function useConversation({
     setTitleRequestId("");
     setTasks([]);
     setBaseArtifact(null);
+    setSupplementaryDocuments([]);
     setAllowMemory(false);
     setTemplateId(conversation?.template_id || "");
     setDraft("");
@@ -342,22 +357,36 @@ export function useConversation({
         setSelected(id);
         setConversations((old) => [conversation, ...old]);
       }
-      const task = await workspaceRequest<Task>(
+      const payload = {
+        instruction: draft.trim(),
+        template_id: templateId || null,
+        clear_template: !templateId,
+        conversation_id: id,
+        base_artifact_id: baseArtifact?.id ?? null,
+        supplementary_document_ids: supplementaryDocuments
+          .map((doc) => doc.id)
+          .sort(),
+        allow_memory: allowMemory,
+      };
+      const fingerprint = JSON.stringify(payload);
+      if (pendingSend.current?.fingerprint !== fingerprint) {
+        pendingSend.current = { fingerprint, operationId: crypto.randomUUID() };
+      }
+      const submitted = await workspaceRequest<Task>(
         scope,
         "/tasks",
         json("POST", {
-          instruction: draft.trim(),
-          template_id: templateId || null,
-          clear_template: !templateId,
-          conversation_id: id,
-          base_artifact_id: baseArtifact?.id ?? null,
-          allow_memory: allowMemory,
+          ...payload,
+          operation_id: pendingSend.current.operationId,
         }),
       );
+      const task = running(submitted)
+        ? submitted
+        : await workspaceRequest<Task>(scope, `/tasks/${submitted.id}`);
       if (scope.signal.aborted) return;
       setTasks((old) => [
         ...old.filter((item) => item.id !== task.id),
-        { ...task, artifacts: [] },
+        { ...task, artifacts: task.artifacts ?? [] },
       ]);
       setConversations((old) =>
         old.map((item) =>
@@ -372,8 +401,11 @@ export function useConversation({
       );
       if (!tasks.length) setTitleRequestId(id);
       setDraft("");
+      pendingSend.current = null;
       setBaseArtifact(null);
+      setSupplementaryDocuments([]);
       setAllowMemory(false);
+      if (!running(task)) void refreshResources().catch(fail);
     } catch (error) {
       fail(error);
     } finally {
@@ -399,6 +431,44 @@ export function useConversation({
     }
   }
 
+  async function retryRecovery(taskId: string) {
+    if (recoveryRequests.current.has(taskId) || scope.signal.aborted) return;
+    const controller = new AbortController();
+    recoveryRequests.current.set(taskId, controller);
+    setRecoveringIds((old) => [...old, taskId]);
+    clearError();
+    try {
+      const submitted = await workspaceRequest<Task>(
+        scope,
+        `/tasks/${taskId}/recover`,
+        {
+          method: "POST",
+          signal: controller.signal,
+        },
+      );
+      if (controller.signal.aborted || scope.signal.aborted) return;
+      const task = running(submitted)
+        ? submitted
+        : await workspaceRequest<Task>(scope, `/tasks/${taskId}`, {
+            signal: controller.signal,
+          });
+      if (controller.signal.aborted || scope.signal.aborted) return;
+      setTasks((old) =>
+        old.map((previous) => (previous.id === taskId ? task : previous)),
+      );
+      if (running(task)) resumeTask(task);
+      else await refreshResources();
+    } catch (error) {
+      if (!controller.signal.aborted && !scope.signal.aborted) fail(error);
+    } finally {
+      if (recoveryRequests.current.get(taskId) === controller) {
+        recoveryRequests.current.delete(taskId);
+        if (!scope.signal.aborted)
+          setRecoveringIds((old) => old.filter((id) => id !== taskId));
+      }
+    }
+  }
+
   return {
     selected,
     tasks,
@@ -416,6 +486,8 @@ export function useConversation({
     templateId,
     baseArtifact,
     setBaseArtifact,
+    supplementaryDocuments,
+    setSupplementaryDocuments,
     allowMemory,
     setAllowMemory,
     eventHistory,
@@ -434,5 +506,7 @@ export function useConversation({
     publishArtifact,
     send,
     stop,
+    recoveringIds,
+    retryRecovery,
   };
 }

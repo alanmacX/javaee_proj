@@ -9,8 +9,14 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from folio.agent import build_agent
 from folio.config import Settings
 from folio.services.runtime import Runtime, TaskCancellation
-from folio.services.task_completion import complete_task
+from folio.services.task_completion import (
+    PREPARE_RETRY_SECONDS,
+    StorageRetryTimeout,
+    complete_task,
+    retry_busy,
+)
 from folio.storage.checkpoints import begin_turn
+from folio.storage.tasks import task_request_fingerprint
 from folio.store import Store
 from folio.tools import DocumentTools
 
@@ -41,6 +47,8 @@ def submit_task(
     *,
     base_artifact_id: str | None = None,
     allow_memory: bool = False,
+    operation_id: str | None = None,
+    supplementary_document_ids: list[str] | None = None,
 ):
     store = runtime.store
     cancellation = TaskCancellation()
@@ -49,6 +57,7 @@ def submit_task(
         task = store.create_task(
             workspace, instruction, template_id, conversation_id, clear_template,
             base_artifact_id=base_artifact_id, allow_memory=allow_memory,
+            operation_id=operation_id, supplementary_document_ids=supplementary_document_ids,
         )
         logger.info(
             "Task queued workspace=%s task_id=%s conversation_id=%s",
@@ -59,6 +68,12 @@ def submit_task(
         return task
 
     with runtime.provider.task_snapshot() as settings:
+        fingerprint = task_request_fingerprint(
+            instruction, template_id, conversation_id, clear_template, base_artifact_id,
+            allow_memory, supplementary_document_ids,
+        )
+        if existing := store.replayed_task(workspace, operation_id, fingerprint):
+            return existing
         if not settings.api_key and runtime.model is None:
             raise ModelNotConfigured(
                 "尚未配置 API Key，请在设置中填写，或在 .env 中配置 FOLIO_API_KEY"
@@ -81,6 +96,8 @@ def _friendly_task_error(exc: Exception) -> str:
     """Map common provider/runtime failures to actionable Chinese hints without leaking secrets."""
     code = getattr(exc, "status_code", None)
     name = type(exc).__name__.lower()
+    if isinstance(exc, (sqlite3.Error, StorageRetryTimeout)):
+        return "本地存储暂时无法完成任务，请稍后重试；模型接口配置无需更改"
     if code in {401, 403} or "authentication" in name or "permissiondenied" in name:
         return "模型服务认证失败，请在设置中检查 API Key 是否有效"
     if code == 404 or "notfound" in name:
@@ -102,6 +119,7 @@ def _execute_task(store, task, settings, model, cancellation, connection):
     context["allow_memory"] = bool(task.get("allow_memory"))
     if task.get("base_artifact_id"):
         context["selected_base_artifact_id"] = task["base_artifact_id"]
+    context["supplementary_document_ids"] = task.get("supplementary_document_ids") or []
     context["confirmed_memories"] = [
         {key: memory[key] for key in ("label", "value", "document_id")}
         for memory in store.memories(workspace)
@@ -163,13 +181,18 @@ def run_task(
                 if task["status"] != "queued":
                     return
                 cancellation.check()
-                connection = resources.enter_context(closing(sqlite3.connect(
-                    store.root / "checkpoints.sqlite", check_same_thread=False
-                )))
-                # Until this commits the task stays queued and no model can mutate history.
-                begin_turn(
+            connection = resources.enter_context(closing(sqlite3.connect(
+                store.root / "checkpoints.sqlite", timeout=1, check_same_thread=False
+            )))
+            # No cancellation mutex is held while waiting for local storage.
+            retry_busy(
+                lambda: begin_turn(
                     connection, store, workspace, task_id, task["conversation_id"] or task_id
-                )
+                ),
+                workspace, task_id, timeout=PREPARE_RETRY_SECONDS, check=cancellation.check,
+            )
+            with cancellation.lock:
+                cancellation.check()
                 if not store.start_task(task_id):
                     return
             logger.info(
@@ -190,19 +213,18 @@ def run_task(
         except Exception as exc:
             failure = exc
 
-        with cancellation.lock:
-            try:
-                resources.close()
-            except Exception as exc:
-                logger.error(
-                    "Task cleanup failed workspace=%s task_id=%s error_type=%s",
-                    workspace,
-                    task_id,
-                    type(exc).__name__,
-                )
-                failure = exc
+        try:
+            resources.close()
+        except Exception as exc:
+            logger.error(
+                "Task cleanup failed workspace=%s task_id=%s error_type=%s",
+                workspace, task_id, type(exc).__name__,
+            )
+            failure = exc
 
+        with cancellation.lock:
             finished_at = perf_counter()
+            cancellation.completing = True
             elapsed_ms = int((finished_at - started_at) * 1000)
             if cancellation.requested.is_set():
                 status, result, error = "cancelled", None, None
@@ -211,13 +233,14 @@ def run_task(
             else:
                 status, error = "completed", None
                 result["duration_ms"] = elapsed_ms
-            complete_task(
-                store, workspace, task_id, status=status,
-                result=result, error=error, duration_ms=elapsed_ms,
-            )
+        complete_task(
+            store, workspace, task_id, status=status,
+            result=result, error=error, duration_ms=elapsed_ms,
+        )
+        status = store.task(workspace, task_id)["status"]
 
     logger.log(
-        logging.ERROR if status == "failed" else logging.INFO,
+        logging.ERROR if status in {"failed", "recovery_failed"} else logging.INFO,
         "Task %s workspace=%s task_id=%s duration_ms=%d total_ms=%.1f error_type=%s",
         status,
         workspace,

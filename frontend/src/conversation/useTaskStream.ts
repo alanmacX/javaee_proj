@@ -33,6 +33,7 @@ export function useTaskStream({
   const reloadResources = useEffectEvent(refreshResources);
   const reportError = useEffectEvent(fail);
   const watch = useRef<(task: Task) => void>(() => undefined);
+  const forgetTerminal = useRef<(id: string) => void>(() => undefined);
   const taskId = latestTask && running(latestTask) ? latestTask.id : undefined;
 
   useEffect(() => {
@@ -46,6 +47,7 @@ export function useTaskStream({
 
     const subscriptions = new Map<string, () => void>();
     const completed = new Set<string>();
+    forgetTerminal.current = (id) => completed.delete(id);
     const controller = new AbortController();
     function subscribe(task: Task) {
       const id = task.id;
@@ -169,6 +171,7 @@ export function useTaskStream({
       scope.signal.removeEventListener("abort", disposeAll);
       disposeAll();
       watch.current = () => undefined;
+      forgetTerminal.current = () => undefined;
     };
   }, [scope]);
 
@@ -176,5 +179,15 @@ export function useTaskStream({
     if (latestTask && taskId) watch.current(latestTask);
   }, [scope, latestTask, taskId]);
 
-  return { eventHistory };
+  return {
+    eventHistory,
+    resumeTask(task: Task) {
+      forgetTerminal.current(task.id);
+      setEventHistory((old) => ({
+        ...old,
+        [task.id]: { rows: [], complete: false },
+      }));
+      watch.current(task);
+    },
+  };
 }

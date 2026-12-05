@@ -1,5 +1,5 @@
 import json
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 
@@ -231,6 +231,11 @@ class DocumentRecords:
         path = directory / (document + suffix)
         prepared = {"committed": False}
         try:
+            with self.connect() as conn:
+                conn.execute(
+                    "INSERT INTO pending_document_imports VALUES (?,?,?)",
+                    (workspace, document, str(path)),
+                )
             path.write_bytes(content)
             blocks = parse(path)
             meta = structural_metadata(name, role, blocks)
@@ -249,7 +254,18 @@ class DocumentRecords:
             yield prepared
         finally:
             if not prepared["committed"]:
-                path.unlink(missing_ok=True)
+                with self.connect() as conn:
+                    registered = conn.execute(
+                        "SELECT path FROM documents WHERE workspace=? AND id=?",
+                        (workspace, document),
+                    ).fetchone()
+                if registered is None or registered["path"] != str(path):
+                    path.unlink(missing_ok=True)
+                with self.connect() as conn:
+                    conn.execute(
+                        "DELETE FROM pending_document_imports WHERE workspace=? AND document_id=?",
+                        (workspace, document),
+                    )
 
     @staticmethod
     def _insert_prepared_document(conn, workspace, prepared):
@@ -261,13 +277,17 @@ class DocumentRecords:
         document = prepared["response"]
         if document["role"] == "source":
             index_source(conn, workspace, document["id"], prepared["blocks"])
+        conn.execute(
+            "DELETE FROM pending_document_imports WHERE workspace=? AND document_id=?",
+            (workspace, document["id"]),
+        )
 
     @contextmanager
     def _document_transaction(
-        self, workspace: str, name: str, role: str, content: bytes, *, connection=None
+        self, workspace: str, name: str, role: str, content: bytes
     ):
         with self._prepared_document(workspace, name, role, content) as prepared:
-            with self.connect() if connection is None else nullcontext(connection) as conn:
+            with self.connect() as conn:
                 self._insert_prepared_document(conn, workspace, prepared)
                 yield conn, prepared["response"]
             prepared["committed"] = True

@@ -28,6 +28,7 @@ type Props = {
   initialAddress?: string;
   missingAddresses?: Record<string, string>;
   missingTargets?: Record<string, { address: string; placeholder?: string }[]>;
+  missingUnlocated?: Record<string, string>;
   missingFocus: number;
   edit?: ArtifactEditing;
   onMarkReviewed: (address: string) => void;
@@ -230,6 +231,7 @@ export function ArtifactGrid({
   initialAddress,
   missingAddresses,
   missingTargets,
+  missingUnlocated,
   missingFocus,
   edit,
   onMarkReviewed,
@@ -244,14 +246,15 @@ export function ArtifactGrid({
     const requested = new Set(Object.values(missingAddresses ?? {}));
     for (const patch of reportPatches ?? []) requested.add(patch.address);
     if (initialAddress) requested.add(initialAddress);
-    if (!requested.size) return { gridIdsByAddress, cells };
     for (const grid of grids) {
       for (const row of grid.rows) {
         for (const cell of row.cells) {
-          if (cell.address && requested.delete(cell.address)) {
+          if (
+            cell.address &&
+            (requested.delete(cell.address) || cell.edit_slots?.length)
+          ) {
             gridIdsByAddress.set(cell.address, grid.id);
             cells.set(cell.address, cell);
-            if (!requested.size) return { gridIdsByAddress, cells };
           }
         }
       }
@@ -556,6 +559,7 @@ export function ArtifactGrid({
         items={report?.missing ?? []}
         missingAddresses={missingAddresses}
         missingTargets={missingTargets}
+        missingUnlocated={missingUnlocated}
         cells={cells}
         focus={missingFocus}
         edit={edit}

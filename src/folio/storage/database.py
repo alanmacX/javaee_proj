@@ -118,6 +118,15 @@ class Database:
                     response TEXT NOT NULL,
                     PRIMARY KEY (workspace,operation_id)
                 );
+                CREATE TABLE IF NOT EXISTS task_operations (
+                    workspace TEXT NOT NULL, operation_id TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL, task_id TEXT NOT NULL,
+                    PRIMARY KEY (workspace,operation_id)
+                );
+                CREATE TABLE IF NOT EXISTS pending_document_imports (
+                    workspace TEXT NOT NULL, document_id TEXT NOT NULL, path TEXT NOT NULL,
+                    PRIMARY KEY (workspace,document_id)
+                );
                 CREATE TABLE IF NOT EXISTS migration_review (
                     workspace TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL,
                     action TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -135,6 +144,14 @@ class Database:
             """)
             conn.execute("BEGIN IMMEDIATE")
             task_cols = {r[1] for r in conn.execute("PRAGMA table_info(tasks)")}
+            recovery_cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(pending_task_completions)")
+            }
+            if "recovery_attempted" not in recovery_cols:
+                conn.execute(
+                    "ALTER TABLE pending_task_completions ADD COLUMN "
+                    "recovery_attempted INTEGER NOT NULL DEFAULT 0"
+                )
             if "conversation_id" not in task_cols:
                 conn.execute("ALTER TABLE tasks ADD COLUMN conversation_id TEXT")
             if "duration_ms" not in task_cols:
@@ -143,6 +160,11 @@ class Database:
                 conn.execute("ALTER TABLE tasks ADD COLUMN base_artifact_id TEXT")
             if "allow_memory" not in task_cols:
                 conn.execute("ALTER TABLE tasks ADD COLUMN allow_memory INTEGER NOT NULL DEFAULT 0")
+            if "supplementary_document_ids" not in task_cols:
+                conn.execute(
+                    "ALTER TABLE tasks ADD COLUMN supplementary_document_ids "
+                    "TEXT NOT NULL DEFAULT '[]'"
+                )
 
             conv_cols = {r[1] for r in conn.execute("PRAGMA table_info(conversations)")}
             if "title_generated" not in conv_cols:

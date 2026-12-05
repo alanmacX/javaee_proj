@@ -1,18 +1,13 @@
 """Format-only checks tying numeric values to verified quotes and arithmetic."""
 
 import re
-import unicodedata
 from decimal import Decimal, InvalidOperation, localcontext
 from functools import reduce
 from operator import mul
 
 from folio.documents.metadata import scalar_type, typed_value
+from folio.tools.quantities import normalize_quantity_text, quantities
 from folio.tools.units import verify_input_unit, verify_units
-
-_NUMBER = re.compile(
-    r"(?<![A-Za-z0-9_.,+\-])[-+]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
-    r"(?:[eE][-+]?\d+)?(?!\d|[.,]\d|[eE][-+]?\d)"
-)
 
 
 def verify_number(value, citations, address):
@@ -22,15 +17,15 @@ def verify_number(value, citations, address):
     for citation in citations:
         if citation._verified_text is None:
             raise ValueError("数值核验前须核验引用地址与原文")
-        text = unicodedata.normalize("NFKC", citation._verified_text).replace("−", "-")
-        quote = unicodedata.normalize("NFKC", citation.quote).replace("−", "-")
+        text = normalize_quantity_text(citation._verified_text)
+        quote = normalize_quantity_text(citation.quote)
         spans = [(match.start(), match.end()) for match in re.finditer(re.escape(quote), text)]
-        for match in _NUMBER.finditer(text):
+        for occurrence in quantities(text):
             # A quote such as "25" inside "125" is not evidence for the number 25.
-            if any(start <= match.start() and match.end() <= end for start, end in spans):
-                numbers.add(Decimal(match[0].replace(",", "")))
-                if Decimal(match[0].replace(",", "")) == expected:
-                    occurrences.append((text, match.end()))
+            if any(start <= occurrence.start and occurrence.end <= end for start, end in spans):
+                numbers.add(occurrence.value)
+                if occurrence.value == expected:
+                    occurrences.append(occurrence)
     if not expected.is_finite() or expected not in numbers:
         raise ValueError(f"数值与引用原文不匹配：{address}。请修正抄录值或提供可核验的推导")
     if len(numbers) != 1:

@@ -77,6 +77,8 @@ def finish_turn(connection, workspace, task, *, rollback, release=True):
 
 def recover_turns(store):
     """A committed business result wins; every other unfinished turn is restored."""
+    for workspace in store.workspaces():
+        store.interrupt_recovery_attempts(workspace["id"])
     path = store.root / "checkpoints.sqlite"
     if not path.exists():
         return
@@ -90,6 +92,9 @@ def recover_turns(store):
             except NotFoundError:
                 # Deleted conversations must not be resurrected from their recovery copies.
                 status = "completed"
+            if status == "recovery_failed":
+                # Keep matching model state and intent for an explicit recovery attempt.
+                continue
             if status in {"running", "queued"}:
                 # Retain the journal until the business rollback is durable too. Repeating
                 # recovery after another process exit therefore restores the same boundary.
@@ -115,6 +120,6 @@ def recover_turns(store):
 def finalize_turn(store, workspace, task, *, completed, release=True):
     path = store.root / "checkpoints.sqlite"
     if path.exists():
-        with closing(sqlite3.connect(path)) as connection:
+        with closing(sqlite3.connect(path, timeout=1)) as connection:
             _setup(connection)
             finish_turn(connection, workspace, task, rollback=not completed, release=release)

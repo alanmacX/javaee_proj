@@ -306,23 +306,18 @@ def seed_campus_workspace(store: Store, workspace: str) -> dict:
             workspace, name, role, content, f"campus-sample:{role}:{name}",
             reuse_existing_name=True, restore_archived=True,
         )
+        if role == "template" and first_template_id is None:
+            first_template_id = created["id"]
         if not added:
             continue
         if role == "template":
             added_templates += 1
-            if first_template_id is None:
-                first_template_id = created["id"]
         else:
             added_sources += 1
 
     for label, value in memories:
         memory = store.remember(workspace, label, value, only_if_absent=True)
         added_memories += int(memory["created"])
-
-    if first_template_id is None:
-        templates = [d for d in store.documents(workspace) if d["role"] == "template"]
-        if templates:
-            first_template_id = templates[0]["id"]
 
     return {
         "added_sources": added_sources,

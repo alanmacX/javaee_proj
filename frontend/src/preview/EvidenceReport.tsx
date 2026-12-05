@@ -30,6 +30,7 @@ export function EvidenceReport({
     !patches.length &&
     !report.operations?.length &&
     !report.missing?.length &&
+    !report.partial &&
     !report.notices?.length
   ) {
     return <p className="panel-empty">暂无填写依据</p>;
@@ -37,6 +38,12 @@ export function EvidenceReport({
 
   return (
     <div className="evidence-report">
+      {report.partial && (
+        <p className="inline-error" role="status">
+          {report.partial_reason ||
+            "任务未完成，已生成文件保留；继续处理前请核对内容"}
+        </p>
+      )}
       {!!report.operations?.length && (
         <div className="operation-list">
           {report.operations.map((op, idx) => (

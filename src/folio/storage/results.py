@@ -13,6 +13,28 @@ _SUPERSEDED = """EXISTS (
 )"""
 
 
+def partial_artifact_metadata(status):
+    if status in {"failed", "cancelled", "interrupted"}:
+        return {
+            "partial": True,
+            "partial_reason": "任务未完成，已生成文件保留；继续处理前请核对内容",
+        }
+    return {}
+
+
+def _artifact_report(report, status):
+    parsed = json.loads(report)
+    parsed.pop("partial", None)
+    parsed.pop("partial_reason", None)
+    return {**parsed, **partial_artifact_metadata(status)}
+
+
+def _artifact_metadata(row):
+    item = dict(row)
+    status = item.pop("task_status")
+    return {**item, **partial_artifact_metadata(status)}
+
+
 def _searchable_report_summary(report_json: str) -> str:
     report = json.loads(report_json)
     parts = []
@@ -64,16 +86,18 @@ class ResultRecords:
     def recent_artifacts(self, workspace: str, conversation_id: str):
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT a.id,a.name,json_extract(a.report,'$.kind') AS kind,"
+                "SELECT a.id,a.name,t.status AS task_status,"
+                "json_extract(a.report,'$.kind') AS kind,"
                 "json_extract(a.report,'$.template_id') AS template_id,"
                 "json_extract(a.report,'$.document_id') AS document_id "
                 "FROM artifacts a JOIN tasks t ON t.id=a.task AND t.workspace=a.workspace "
                 "WHERE a.workspace=? AND (t.conversation_id=? OR t.id=(SELECT origin_task_id "
                 "FROM conversations WHERE workspace=? AND id=?)) "
-                f"AND NOT {_SUPERSEDED} ORDER BY a.rowid DESC LIMIT 20",
+                f"AND t.status!='recovery_failed' AND NOT {_SUPERSEDED} "
+                "ORDER BY a.rowid DESC LIMIT 20",
                 (workspace, conversation_id, workspace, conversation_id),
             ).fetchall()
-        return [dict(row) for row in rows]
+        return [_artifact_metadata(row) for row in rows]
 
     def search_artifacts(self, workspace: str, query: str, limit: int):
         with self.connect() as conn:
@@ -81,15 +105,16 @@ class ResultRecords:
                 "report_summary", 1, _searchable_report_summary, deterministic=True
             )
             rows = conn.execute(
-                "SELECT a.id,a.name,a.task AS task_id,t.conversation_id,"
+                "SELECT a.id,a.name,a.task AS task_id,t.conversation_id,t.status AS task_status,"
                 "report_summary(a.report) AS summary "
                 "FROM artifacts a JOIN tasks t ON t.id=a.task AND t.workspace=a.workspace "
                 "WHERE a.workspace=? AND (instr(casefold(a.name),?)>0 "
                 "OR instr(casefold(report_summary(a.report)),?)>0) "
-                f"AND NOT {_SUPERSEDED} ORDER BY a.rowid DESC LIMIT ?",
+                f"AND t.status!='recovery_failed' AND NOT {_SUPERSEDED} "
+                "ORDER BY a.rowid DESC LIMIT ?",
                 (workspace, query, query, limit),
             )
-            return [dict(row) for row in rows]
+            return [_artifact_metadata(row) for row in rows]
 
     @staticmethod
     def _save_extractions(conn, workspace, task_id, artifact_id, records):
@@ -249,7 +274,8 @@ class ResultRecords:
         slots = ",".join("?" for _ in task_ids)
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT a.task,a.id,a.name,json_extract(a.report,'$.kind') AS kind,"
+                "SELECT a.task,a.id,a.name,t.status AS task_status,"
+                "json_extract(a.report,'$.kind') AS kind,"
                 "json_extract(a.report,'$.template_id') AS template_id,"
                 "json_extract(a.report,'$.missing') AS missing,"
                 "json_extract(a.report,'$.notices') AS notices,"
@@ -259,9 +285,10 @@ class ResultRecords:
                 "(SELECT count(DISTINCT json_extract(s.value,'$.document_id')) "
                 "FROM json_each(a.report,CASE WHEN json_type(a.report,'$.fields')='array' "
                 "THEN '$.fields' ELSE '$.patches' END) f, json_each(f.value,'$.sources') s) "
-                "AS source_count FROM artifacts a "
+                "AS source_count FROM artifacts a JOIN tasks t "
+                "ON t.workspace=a.workspace AND t.id=a.task "
                 f"WHERE a.workspace=? AND a.task IN ({slots}) AND NOT {_SUPERSEDED} "
-                "ORDER BY a.rowid",
+                "AND t.status!='recovery_failed' ORDER BY a.rowid",
                 (workspace, *task_ids),
             ).fetchall()
         return [
@@ -270,6 +297,7 @@ class ResultRecords:
                 "id": row["id"],
                 "name": row["name"],
                 "report": {
+                    **partial_artifact_metadata(row["task_status"]),
                     "kind": row["kind"],
                     "template_id": row["template_id"],
                     "missing": json.loads(row["missing"] or "[]"),
@@ -285,20 +313,30 @@ class ResultRecords:
     def artifacts(self, workspace: str, task: str):
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT a.id,a.name,a.report FROM artifacts AS a "
-                f"WHERE a.workspace=? AND a.task=? AND NOT {_SUPERSEDED} ORDER BY a.rowid",
+                "SELECT a.id,a.name,a.report,t.status AS task_status FROM artifacts AS a "
+                "JOIN tasks t ON t.workspace=a.workspace AND t.id=a.task "
+                f"WHERE a.workspace=? AND a.task=? AND NOT {_SUPERSEDED} "
+                "AND t.status!='recovery_failed' ORDER BY a.rowid",
                 (workspace, task),
             ).fetchall()
-        return [{**dict(r), "report": json.loads(r["report"])} for r in rows]
+        return [
+            {"id": r["id"], "name": r["name"],
+             "report": _artifact_report(r["report"], r["task_status"])} for r in rows
+        ]
 
     def artifact(self, workspace: str, artifact: str):
         with self.connect() as conn:
             row = conn.execute(
-                "SELECT * FROM artifacts WHERE workspace=? AND id=?", (workspace, artifact)
+                "SELECT a.*,t.status AS task_status FROM artifacts a JOIN tasks t "
+                "ON t.workspace=a.workspace AND t.id=a.task "
+                "WHERE a.workspace=? AND a.id=? AND t.status!='recovery_failed'",
+                (workspace, artifact),
             ).fetchone()
         if row is None:
             raise NotFoundError("未找到生成的文件")
-        return dict(row)
+        return {**dict(row), "report": json.dumps(
+            _artifact_report(row["report"], row["task_status"]), ensure_ascii=False
+        )}
 
     def artifact_versions(self, workspace: str, task: str, artifact: str):
         with self.connect() as conn:
