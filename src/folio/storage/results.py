@@ -1,12 +1,15 @@
 import json
 
-from folio.errors import NotFoundError
+from folio.errors import ArtifactSuperseded, NotFoundError
 from folio.storage.common import uid
 
 _SUPERSEDED = """EXISTS (
     SELECT 1 FROM artifacts AS successor
     WHERE successor.task=a.task AND successor.workspace=a.workspace
-    AND json_extract(successor.report,'$.base_artifact_id')=a.id
+    AND (
+        json_extract(successor.report,'$.base_artifact_id')=a.id
+        OR json_extract(successor.report,'$.parent_artifact_id')=a.id
+    )
 )"""
 
 
@@ -23,14 +26,20 @@ def _searchable_report_summary(report_json: str) -> str:
 class ResultRecords:
     def save_artifact(self, workspace, task, artifact, path, report, name, records=()):
         with self.connect() as conn:
-            if base_id := report.get("base_artifact_id"):
+            parent_id = report.get("parent_artifact_id")
+            if base_id := parent_id or report.get("base_artifact_id"):
                 # Serialize competing continuations before publishing a new artifact.
                 conn.execute("BEGIN IMMEDIATE")
-                if conn.execute(
-                    "SELECT 1 FROM artifacts AS a WHERE a.id=? AND a.workspace=? AND a.task=? "
-                    f"AND {_SUPERSEDED}",
+                base = conn.execute(
+                    f"SELECT {_SUPERSEDED} AS superseded FROM artifacts AS a "
+                    "WHERE a.id=? AND a.workspace=? AND a.task=?",
                     (base_id, workspace, task),
-                ).fetchone():
+                ).fetchone()
+                if parent_id and base is None:
+                    raise NotFoundError("未找到生成的文件")
+                if base is not None and base["superseded"]:
+                    if parent_id:
+                        raise ArtifactSuperseded("该生成文件已有新版本，请在最新版本上修改")
                     raise ValueError("该基础产物在本任务中已有更新，请使用最新产物继续填写")
             conn.execute(
                 "INSERT INTO artifacts (id,workspace,task,name,path,report) VALUES (?,?,?,?,?,?)",
@@ -173,3 +182,23 @@ class ResultRecords:
         if row is None:
             raise NotFoundError("未找到生成的文件")
         return dict(row)
+
+    def artifact_versions(self, workspace: str, task: str, artifact: str):
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, name, json_extract(report,'$.parent_artifact_id') AS parent "
+                "FROM artifacts WHERE workspace=? AND task=?",
+                (workspace, task),
+            ).fetchall()
+        by_id = {row["id"]: row for row in rows}
+        by_parent = {row["parent"]: row["id"] for row in rows if row["parent"]}
+        current = artifact
+        if current not in by_id:
+            raise NotFoundError("未找到生成的文件")
+        while by_id[current]["parent"] in by_id:
+            current = by_id[current]["parent"]
+        versions = []
+        while current is not None:
+            versions.append({"id": current, "name": by_id[current]["name"]})
+            current = by_parent.get(current)
+        return versions

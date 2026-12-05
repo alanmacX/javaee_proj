@@ -8,13 +8,15 @@ from docx.text.paragraph import Paragraph
 from folio.documents.docx_read import (
     can_clone_row,
     header_labels,
+    is_table_header,
     regular_grid,
     target_text,
     word_targets,
     writable_row,
 )
-from folio.documents.slots import slot_span
-from folio.documents.word_text import replace_span
+from folio.documents.metadata import scalar_type, typed_value
+from folio.documents.slots import edit_metadata, revision_span, slot_span
+from folio.documents.word_text import replace_span, span_runs
 
 _TABLE_CELL = re.compile(r"table:(\d+)/row:(\d+)/cell:(\d+)")
 
@@ -104,14 +106,100 @@ def _paragraph_slot(target, placeholder):
     return candidates[0]
 
 
-def write_docx(source, target, patches, batches, *, original):
+def _paragraphs(item):
+    return [item] if isinstance(item, Paragraph) else item.paragraphs
+
+
+class _DocxRevisions:
+    def __init__(self, targets, template, previous, generated):
+        self.targets = targets
+        self.originals = dict(word_targets(template)) if template is not None else {}
+        self.previous = previous
+        self.generated = generated
+
+    def slot(self, address):
+        item = self.targets.get(address)
+        if item is None:
+            raise ValueError("不存在或不可写的位置")
+        prior = self.previous.get(address)
+        if isinstance(item, Paragraph):
+            if prior is None:
+                raise ValueError("位置属于未填写的正文、页眉或页脚，禁止覆盖")
+        elif is_table_header(item._tc.getparent()) or (
+            self.generated and address.startswith("table:0/row:0/")
+        ):
+            raise ValueError("位置属于受保护的表头，禁止覆盖")
+        if item._element.xpath(".//w:fldSimple | .//w:fldChar | .//w:instrText"):
+            raise ValueError("位置包含 Word 公式或域，禁止覆盖")
+
+        original = self.originals.get(address)
+        if prior is not None:
+            value = prior["value"]
+            kind = prior.get("data_type") or scalar_type(value)
+            written = str(value)
+            placeholder = prior.get("placeholder", "")
+            if original is not None:
+                original_paragraph, _ = _paragraph_slot(original, placeholder)
+                original_index = next(
+                    index
+                    for index, candidate in enumerate(_paragraphs(original))
+                    if candidate._p is original_paragraph._p
+                )
+                paragraphs = _paragraphs(item)
+                if original_index >= len(paragraphs):
+                    raise ValueError("无法确认原有填写值的位置，禁止覆盖")
+                paragraph = paragraphs[original_index]
+                span = revision_span(paragraph.text, written, original_paragraph.text, placeholder)
+            else:
+                candidates = [p for p in _paragraphs(item) if p.text == written]
+                if len(candidates) != 1:
+                    raise ValueError("无法确认原有填写值的位置，禁止覆盖")
+                paragraph, = candidates
+                span = 0, len(written)
+        else:
+            if original is not None and target_text(original) != target_text(item):
+                raise ValueError("位置与原待填表格不一致，禁止覆盖")
+            paragraph, span = _paragraph_slot(item, "")
+            value, kind = "", ""
+        span_runs(paragraph, *span)
+        return paragraph, span, value, kind
+
+
+def docx_editable_cells(source, original, previous, generated, addresses):
+    revisions = _DocxRevisions(
+        dict(word_targets(Document(source))),
+        Document(original) if original is not None else None,
+        previous,
+        generated,
+    )
+    editable = {}
+    for address in addresses:
+        try:
+            paragraph, (start, end), value, kind = revisions.slot(address)
+        except ValueError:
+            continue
+        paragraphs = _paragraphs(revisions.targets[address])
+        index = next(i for i, candidate in enumerate(paragraphs) if candidate._p is paragraph._p)
+        prefix = "\n".join([*(p.text for p in paragraphs[:index]), paragraph.text[:start]])
+        suffix = "\n".join([paragraph.text[end:], *(p.text for p in paragraphs[index + 1 :])])
+        editable[address] = edit_metadata(value, kind, prefix, suffix)
+    return editable
+
+
+def write_docx(source, target, patches, batches, *, original, revisions=None, generated=False):
     doc = Document(source)
-    template = doc if source == original else Document(original)
-    if len(doc.tables) != len(template.tables):
-        raise ValueError("续填 Word 产物的表格数量与原模板不一致")
-    patches = [*patches, *batch_patches(doc, batches)]
-    _expand_tables(doc, template, patches)
+    if revisions is None:
+        template = doc if source == original else Document(original)
+        if len(doc.tables) != len(template.tables):
+            raise ValueError("续填 Word 产物的表格数量与原模板不一致")
+        patches = [*patches, *batch_patches(doc, batches)]
+        _expand_tables(doc, template, patches)
     targets = dict(word_targets(doc))
+    if revisions is not None:
+        previous = revisions
+        revisions = _DocxRevisions(
+            targets, Document(original) if original is not None else None, previous, generated
+        )
     expected = {}
     for patch in patches:
         address = patch["address"]
@@ -121,7 +209,15 @@ def write_docx(source, target, patches, batches, *, original):
             raise ValueError(f"不存在或不可写的位置：{address}")
         item = targets[address]
         try:
-            paragraph, (start, end) = _paragraph_slot(item, patch.get("placeholder", ""))
+            if revisions is None:
+                paragraph, (start, end) = _paragraph_slot(item, patch.get("placeholder", ""))
+            else:
+                paragraph, (start, end), _, kind = revisions.slot(address)
+                kind = kind or scalar_type(patch["value"])
+                typed_value(patch["value"], kind, address)
+                patch["data_type"] = kind
+                if placeholder := previous.get(address, {}).get("placeholder"):
+                    patch["placeholder"] = placeholder
             value = str(patch["value"])
             text = paragraph.text
             replace_span(paragraph, start, end, value)

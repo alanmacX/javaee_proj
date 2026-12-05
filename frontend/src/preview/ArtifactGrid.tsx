@@ -1,7 +1,20 @@
 import { ArrowUpRight, Check, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { Artifact, ArtifactGridData, Citation, Doc, Patch } from "../api";
+import type {
+  Artifact,
+  ArtifactGridCell,
+  ArtifactGridData,
+  Citation,
+  Doc,
+  Patch,
+} from "../api";
 import { addressLabel } from "../library/documentLabels";
+import {
+  ArtifactChanges,
+  ArtifactMissing,
+  ArtifactValueInput,
+} from "./ArtifactEditControls";
+import type { ArtifactEditing } from "./useArtifactEditing";
 import "../artifact-grid.css";
 
 type Props = {
@@ -10,6 +23,9 @@ type Props = {
   docs: Doc[];
   reviewed: ReadonlySet<string>;
   initialAddress?: string;
+  missingAddresses?: Record<string, string>;
+  missingFocus: number;
+  edit?: ArtifactEditing;
   onMarkReviewed: (address: string) => void;
   onOpenSource: (source: Citation, cellAddress: string) => void;
 };
@@ -29,6 +45,7 @@ function CellReview({
   onClose,
   onMarkReviewed,
   onOpenSource,
+  onEdit,
 }: {
   patch: Patch;
   docs: Doc[];
@@ -38,6 +55,7 @@ function CellReview({
   onClose: () => void;
   onMarkReviewed: () => void;
   onOpenSource: (source: Citation) => void;
+  onEdit?: () => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -68,56 +86,68 @@ function CellReview({
         <dt>填入值</dt>
         <dd>{String(patch.value)}</dd>
       </dl>
-      <div className="grid-review-sources">
-        {patch.sources.map((source, i) => {
-          const taskInput = source.document_id === "task_input";
-          const name = taskInput
-            ? "本次指令"
-            : (docs.find((doc) => doc.id === source.document_id)?.name ??
-              "资料");
-          const location = taskInput
-            ? "用户消息"
-            : addressLabel(source.address);
-          const sourceLabelId = `${reviewId}-source-${i}`;
-          return (
-            <figure
-              className="grid-review-citation"
-              key={`${source.document_id}-${source.address}-${i}`}
-            >
-              <figcaption>
-                <div className="grid-review-origin" id={sourceLabelId}>
-                  <strong>{name}</strong>
-                  <span title={source.address}>{location}</span>
-                </div>
-                {!taskInput && (
-                  <button
-                    type="button"
-                    className="grid-review-action"
-                    aria-describedby={sourceLabelId}
-                    onClick={() => onOpenSource(source)}
-                  >
-                    查看原文 <ArrowUpRight size="var(--icon-sm)" />
-                  </button>
-                )}
-              </figcaption>
-              <blockquote>{source.quote}</blockquote>
-            </figure>
-          );
-        })}
-      </div>
-      {reviewed ? (
-        <span className="grid-review-checked">
-          <Check size="var(--icon-sm)" /> 已核对
-        </span>
-      ) : (
-        <button
-          type="button"
-          className="grid-review-action grid-review-mark"
-          onClick={onMarkReviewed}
-        >
-          <Check size="var(--icon-sm)" /> 标记已核对
-        </button>
+      {patch.source && (
+        <span className="grid-review-provenance">{patch.source}</span>
       )}
+      {!!patch.sources.length && (
+        <div className="grid-review-sources">
+          {patch.sources.map((source, i) => {
+            const taskInput = source.document_id === "task_input";
+            const name = taskInput
+              ? "本次指令"
+              : (docs.find((doc) => doc.id === source.document_id)?.name ??
+                "资料");
+            const location = taskInput
+              ? "用户消息"
+              : addressLabel(source.address);
+            const sourceLabelId = `${reviewId}-source-${i}`;
+            return (
+              <figure
+                className="grid-review-citation"
+                key={`${source.document_id}-${source.address}-${i}`}
+              >
+                <figcaption>
+                  <div className="grid-review-origin" id={sourceLabelId}>
+                    <strong>{name}</strong>
+                    <span title={source.address}>{location}</span>
+                  </div>
+                  {!taskInput && (
+                    <button
+                      type="button"
+                      className="grid-review-action"
+                      aria-describedby={sourceLabelId}
+                      onClick={() => onOpenSource(source)}
+                    >
+                      查看原文 <ArrowUpRight size="var(--icon-sm)" />
+                    </button>
+                  )}
+                </figcaption>
+                <blockquote>{source.quote}</blockquote>
+              </figure>
+            );
+          })}
+        </div>
+      )}
+      <div className="grid-review-controls">
+        {onEdit && (
+          <button type="button" className="grid-review-action" onClick={onEdit}>
+            修改
+          </button>
+        )}
+        {reviewed ? (
+          <span className="grid-review-checked">
+            <Check size="var(--icon-sm)" /> 已核对
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="grid-review-action grid-review-mark"
+            onClick={onMarkReviewed}
+          >
+            <Check size="var(--icon-sm)" /> 标记已核对
+          </button>
+        )}
+      </div>
     </section>
   );
 }
@@ -128,36 +158,43 @@ export function ArtifactGrid({
   docs,
   reviewed,
   initialAddress,
+  missingAddresses,
+  missingFocus,
+  edit,
   onMarkReviewed,
   onOpenSource,
 }: Props) {
   const reviewId = useId();
   const scroll = useRef<HTMLDivElement>(null);
-  const gridIdsByAddress = useMemo(() => {
-    const requested = new Set(report?.patches?.map(({ address }) => address));
+  const reportPatches = report?.patches ?? report?.fields;
+  const { gridIdsByAddress, cells } = useMemo(() => {
+    const gridIdsByAddress = new Map<string, string>();
+    const cells = new Map<string, ArtifactGridCell>();
+    const requested = new Set(Object.values(missingAddresses ?? {}));
+    for (const patch of reportPatches ?? []) requested.add(patch.address);
     if (initialAddress) requested.add(initialAddress);
-    const cells = new Map<string, string>();
-    if (!requested.size) return cells;
+    if (!requested.size) return { gridIdsByAddress, cells };
     for (const grid of grids) {
       for (const row of grid.rows) {
         for (const cell of row.cells) {
           if (cell.address && requested.delete(cell.address)) {
-            cells.set(cell.address, grid.id);
-            if (!requested.size) return cells;
+            gridIdsByAddress.set(cell.address, grid.id);
+            cells.set(cell.address, cell);
+            if (!requested.size) return { gridIdsByAddress, cells };
           }
         }
       }
     }
-    return cells;
-  }, [grids, initialAddress, report?.patches]);
+    return { gridIdsByAddress, cells };
+  }, [grids, initialAddress, missingAddresses, reportPatches]);
   const patches = useMemo(
     () =>
       new Map(
-        (report?.patches ?? [])
+        (reportPatches ?? [])
           .filter(({ address }) => gridIdsByAddress.has(address))
           .map((patch) => [patch.address, patch] as const),
       ),
-    [gridIdsByAddress, report?.patches],
+    [gridIdsByAddress, reportPatches],
   );
   const [gridId, setGridId] = useState(
     () =>
@@ -166,6 +203,7 @@ export function ArtifactGrid({
   const [selection, setSelection] = useState(() =>
     initialAddress ? { address: initialAddress, focus: false } : undefined,
   );
+  const [editingAddress, setEditingAddress] = useState<string>();
   const activeAddress = selection?.address;
   const grid = grids.find(({ id }) => id === gridId) ?? grids[0];
   const activePatch =
@@ -189,11 +227,23 @@ export function ArtifactGrid({
     findCell(scroll.current, address)?.querySelector("button")?.focus();
   }
 
-  if (!grid) return null;
+  function endEdit(address: string, returnFocus: boolean) {
+    setEditingAddress(undefined);
+    if (returnFocus) {
+      requestAnimationFrame(() =>
+        findCell(scroll.current, address)?.querySelector("button")?.focus({
+          preventScroll: true,
+        }),
+      );
+    }
+  }
 
   return (
     <div className="artifact-grid">
-      {(grids.length > 1 || patches.size > 0) && (
+      {edit && (
+        <ArtifactChanges edit={edit} missingAddresses={missingAddresses} />
+      )}
+      {grid && (grids.length > 1 || patches.size > 0) && (
         <div className="artifact-grid-toolbar">
           {grids.length > 1 && (
             <div
@@ -210,6 +260,7 @@ export function ArtifactGrid({
                     if (id === grid.id) return;
                     setGridId(id);
                     setSelection(undefined);
+                    setEditingAddress(undefined);
                   }}
                 >
                   {label}
@@ -224,7 +275,151 @@ export function ArtifactGrid({
           )}
         </div>
       )}
-      {activePatch && (
+      {grid &&
+        (grid.rows.length ? (
+          <div
+            className="artifact-grid-scroll"
+            key={grid.id}
+            ref={scroll}
+            tabIndex={0}
+            role="region"
+            aria-label={grid.label}
+          >
+            <table className="artifact-grid-table" aria-label={grid.label}>
+              <thead>
+                <tr>
+                  <th scope="col" aria-label="行号" />
+                  {grid.columns.map((column) => (
+                    <th key={column} scope="col">
+                      {column}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {grid.rows.map((row) => (
+                  <tr key={row.label}>
+                    <th className="artifact-grid-row-label" scope="row">
+                      {row.label}
+                    </th>
+                    {row.cells.map((cell, index) => {
+                      const address = cell.address ?? undefined;
+                      const patch = address ? patches.get(address) : undefined;
+                      const editable = !!edit && !!cell.editable && !!address;
+                      const editing =
+                        editable && !edit.saving && address === editingAddress;
+                      const draft = address
+                        ? edit?.draft.edits.get(address)
+                        : undefined;
+                      const display =
+                        draft === undefined
+                          ? cell.value
+                          : `${cell.edit_prefix ?? ""}${draft}${cell.edit_suffix ?? ""}`;
+                      const checked = !!address && reviewed.has(address);
+                      const active = !!patch && address === activeAddress;
+                      const Cell = row.isHeader ? "th" : "td";
+                      return (
+                        <Cell
+                          className="artifact-grid-cell"
+                          scope={
+                            row.isHeader
+                              ? cell.colSpan > 1
+                                ? "colgroup"
+                                : "col"
+                              : undefined
+                          }
+                          key={address ?? index}
+                          colSpan={cell.colSpan}
+                          rowSpan={cell.rowSpan}
+                          data-address={address}
+                          data-interactive={patch || editable ? "" : undefined}
+                          data-reviewable={patch ? "" : undefined}
+                          data-editable={editable ? "" : undefined}
+                          data-pending={patch && !checked ? "" : undefined}
+                          data-unsaved={draft !== undefined ? "" : undefined}
+                          title={address}
+                          onDoubleClick={
+                            editable && !edit.saving
+                              ? () => setEditingAddress(address)
+                              : undefined
+                          }
+                        >
+                          {editing && edit && address ? (
+                            <ArtifactValueInput
+                              cell={cell}
+                              initialValue={
+                                draft ?? cell.edit_value ?? cell.value
+                              }
+                              onConfirm={(value) => {
+                                edit.stage(cell, value);
+                                endEdit(address, true);
+                              }}
+                              onCancel={(focus) => endEdit(address, focus)}
+                            />
+                          ) : address && (patch || editable) ? (
+                            <button
+                              type="button"
+                              className="artifact-grid-cell-button"
+                              aria-label={[
+                                addressLabel(address),
+                                display,
+                                patch
+                                  ? checked
+                                    ? "已核对"
+                                    : "待核对"
+                                  : "可编辑",
+                                draft !== undefined ? "未保存" : undefined,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                              aria-expanded={patch ? active : undefined}
+                              aria-controls={active ? reviewId : undefined}
+                              aria-keyshortcuts={editable ? "F2" : undefined}
+                              disabled={edit?.saving}
+                              onKeyDown={(event) => {
+                                if (editable && event.key === "F2") {
+                                  event.preventDefault();
+                                  setEditingAddress(address);
+                                }
+                              }}
+                              onClick={(event) => {
+                                if (!patch) {
+                                  setSelection(undefined);
+                                  setEditingAddress(address);
+                                  return;
+                                }
+                                if (active) {
+                                  document
+                                    .getElementById(`${reviewId}-cell`)
+                                    ?.focus({
+                                      preventScroll: event.detail !== 0,
+                                    });
+                                  return;
+                                }
+                                setSelection({
+                                  address: patch.address,
+                                  focus: event.detail === 0,
+                                });
+                              }}
+                            >
+                              <span>{display}</span>
+                              {draft !== undefined && <small>未保存</small>}
+                            </button>
+                          ) : (
+                            <span>{display}</span>
+                          )}
+                        </Cell>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="panel-empty">无单元格内容</p>
+        ))}
+      {activePatch && editingAddress !== activePatch.address && (
         <CellReview
           patch={activePatch}
           docs={docs}
@@ -237,94 +432,28 @@ export function ArtifactGrid({
             closeReview(activePatch.address);
           }}
           onOpenSource={(source) => onOpenSource(source, activePatch.address)}
+          onEdit={
+            edit && !edit.saving && cells.get(activePatch.address)?.editable
+              ? () => {
+                  setEditingAddress(activePatch.address);
+                  findCell(scroll.current, activePatch.address)?.scrollIntoView(
+                    {
+                      block: "nearest",
+                      inline: "nearest",
+                    },
+                  );
+                }
+              : undefined
+          }
         />
       )}
-      {grid.rows.length ? (
-        <div
-          className="artifact-grid-scroll"
-          key={grid.id}
-          ref={scroll}
-          tabIndex={0}
-          role="region"
-          aria-label={grid.label}
-        >
-          <table className="artifact-grid-table" aria-label={grid.label}>
-            <thead>
-              <tr>
-                <th scope="col" aria-label="行号" />
-                {grid.columns.map((column) => (
-                  <th key={column} scope="col">
-                    {column}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {grid.rows.map((row) => (
-                <tr key={row.label}>
-                  <th className="artifact-grid-row-label" scope="row">
-                    {row.label}
-                  </th>
-                  {row.cells.map((cell, index) => {
-                    const address = cell.address ?? undefined;
-                    const patch = address ? patches.get(address) : undefined;
-                    const checked = !!address && reviewed.has(address);
-                    const active = !!patch && address === activeAddress;
-                    const Cell = row.isHeader ? "th" : "td";
-                    return (
-                      <Cell
-                        className="artifact-grid-cell"
-                        scope={
-                          row.isHeader
-                            ? cell.colSpan > 1
-                              ? "colgroup"
-                              : "col"
-                            : undefined
-                        }
-                        key={address ?? index}
-                        colSpan={cell.colSpan}
-                        rowSpan={cell.rowSpan}
-                        data-address={address}
-                        data-reviewable={patch ? "" : undefined}
-                        data-pending={patch && !checked ? "" : undefined}
-                        title={address}
-                      >
-                        {patch ? (
-                          <button
-                            type="button"
-                            className="artifact-grid-cell-button"
-                            aria-label={`${addressLabel(patch.address)} · ${cell.value || String(patch.value)} · ${checked ? "已核对" : "待核对"}`}
-                            aria-expanded={active}
-                            aria-controls={active ? reviewId : undefined}
-                            onClick={() => {
-                              if (active) {
-                                document
-                                  .getElementById(`${reviewId}-cell`)
-                                  ?.focus();
-                                return;
-                              }
-                              setSelection({
-                                address: patch.address,
-                                focus: true,
-                              });
-                            }}
-                          >
-                            <span>{cell.value}</span>
-                          </button>
-                        ) : (
-                          <span>{cell.value}</span>
-                        )}
-                      </Cell>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <p className="panel-empty">无单元格内容</p>
-      )}
+      <ArtifactMissing
+        items={report?.missing ?? []}
+        missingAddresses={missingAddresses}
+        cells={cells}
+        focus={missingFocus}
+        edit={edit}
+      />
     </div>
   );
 }

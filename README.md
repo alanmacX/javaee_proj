@@ -16,7 +16,8 @@
 3. **表格自定义数据填写与汇总生成模块**
    - 支持 Word 表格/行内占位符与 Excel 单元格填写，支持 `{{字段}}`、`____` 占位符及多行动态续写，严格保护原有表头标签、合并区域与公式（如 `=SUM`、`=AVERAGE`）。
    - 支持在无预设模板时按用户要求直接从多源资料生成格式严谨、列宽自适应的 `.xlsx` 或 `.docx` 汇总表格（`generate_table`）。
-   - 每项填写值强制校验 `document_id + address + quote` 原文依据并在写入后回读核对；缺失或冲突项列入待补项，支持弹窗补全并在同一会话续填。
+   - 模型填写值通过 `document_id + address + quote` 校验原文依据并在写入后回读核对。缺失或冲突项列入待补项。
+   - 在生成的 Word / Excel 表格中双击可编辑单元格，或从审阅卡片修改。待补项可直接填到对应单元格，没有明确位置的项可确认消减。保存会发布新版本，保留旧版供预览和下载。
 
 ## 快速启动
 
@@ -69,6 +70,7 @@ uv run uvicorn folio.api:app --host 127.0.0.1 --port 8000
 | GET | `/api/workspaces/{w}/tasks/{id}` | 查询任务状态、耗时（`duration_ms`）、回复与生成文件 |
 | GET | `/api/workspaces/{w}/tasks/{id}/events?after=0` | 按序号增量获取主/子 Agent 工具调用轨迹 |
 | GET | `/api/workspaces/{w}/artifacts/{id}[/download]` | 预览生成文件、二维表格网格与原文依据报告 / 下载生成文件 |
+| POST | `/api/workspaces/{w}/artifacts/{id}/edit` | 提交 `edits`（`address` 和 `value`）及可选的 `resolved_missing`，直接保存生成文件的新版本（返回 201） |
 
 ## 代码结构
 
@@ -76,7 +78,7 @@ uv run uvicorn folio.api:app --host 127.0.0.1 --port 8000
 src/folio/
   agent.py         Deep Agents 编排配置、子 Agent 边界与高效执行提示词
   tools/           八个自定义工具、混合检索、逐字引用校验与入库落盘
-  services/artifacts.py 生成文件预览、原文依据报告与下载准备
+  services/artifacts.py 生成文件预览、人工修订发布、版本历史与原文依据报告
   services/search.py 工作区聚合搜索与原文摘录
   documents/       五种格式的结构化解析、表格网格、类型识别、模板写回、汇总制表与中文排版
   campus_seed.py   纯校园场景（大创/竞赛/成绩/通讯录）四格式样本与双模板生成
@@ -85,7 +87,7 @@ src/folio/
   config.py        环境变量与默认配置
 frontend/          React 19 + TypeScript + Vite visionOS 分层玻璃工作台
   src/workspace/   工作区导航和 Spotlight 全局搜索
-  src/preview/     生成文件网格预览、逐格原文核对与文档预览
+  src/preview/     生成文件网格预览、逐格原文核对、在线微调与版本切换
 scripts/           命令行演示脚本与全流程准确率/响应时间验收脚本
 tests/             Deep Agents 调度闭环、文档读写与界面隔离验收测试
 ```

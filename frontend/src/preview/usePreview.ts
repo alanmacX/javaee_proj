@@ -10,6 +10,7 @@ export type Target = {
   id: string;
   address?: string;
   offset?: number;
+  showMissing?: boolean;
 };
 export type OpenPreview = (target: Target, back?: Target | "inspector") => void;
 type PreviewPage = Preview & { offset?: number };
@@ -56,44 +57,53 @@ export function usePreviewContent(
   target: Target,
   pageOffset: number | null,
 ) {
-  const [preview, setPreview] = useState<PreviewPage | null>(null);
-  const [previewError, setPreviewError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const { kind, id, address } = target;
+  const offset = pageOffset ?? target.offset ?? 0;
+  const focusAddress =
+    kind === "document" && pageOffset === null ? address : undefined;
+  const key = JSON.stringify([scope.id, kind, id, focusAddress]);
+  const [response, setResponse] = useState<{
+    key: string;
+    offset: number;
+    preview?: PreviewPage;
+    error?: string;
+  }>();
   useEffect(() => {
     const controller = new AbortController();
-    const endpoint = target.kind === "document" ? "documents" : "artifacts";
-    const offset = pageOffset ?? target.offset ?? 0;
+    const endpoint = kind === "document" ? "documents" : "artifacts";
     const parameters = new URLSearchParams({
       offset: String(offset),
       limit: String(previewPageSize),
     });
-    if (target.kind === "document" && target.address && pageOffset === null)
-      parameters.set("address", target.address);
-    setLoading(true);
-    setPreviewError("");
+    if (focusAddress) parameters.set("address", focusAddress);
     const current = () => !controller.signal.aborted && !scope.signal.aborted;
-    workspaceRequest<PreviewPage>(
-      scope,
-      `/${endpoint}/${target.id}?${parameters}`,
-      {
-        signal: controller.signal,
-      },
-    )
+    workspaceRequest<PreviewPage>(scope, `/${endpoint}/${id}?${parameters}`, {
+      signal: controller.signal,
+    })
       .then((data) => {
-        if (current()) setPreview({ ...data, offset: data.offset ?? offset });
+        if (current())
+          setResponse({
+            key,
+            offset,
+            preview: { ...data, offset: data.offset ?? offset },
+          });
       })
       .catch((error: unknown) => {
         if (current()) {
-          setPreview(null);
-          setPreviewError(
-            error instanceof Error ? error.message : "无法加载预览",
-          );
+          setResponse({
+            key,
+            offset,
+            error: error instanceof Error ? error.message : "无法加载预览",
+          });
         }
-      })
-      .finally(() => {
-        if (current()) setLoading(false);
       });
     return () => controller.abort();
-  }, [scope, target, pageOffset]);
-  return { preview, previewError, loading };
+  }, [scope, kind, id, offset, focusAddress, key]);
+  const matching = response?.key === key ? response : undefined;
+  const loading = matching?.offset !== offset;
+  return {
+    preview: matching?.preview,
+    previewError: loading ? undefined : matching?.error,
+    loading,
+  };
 }

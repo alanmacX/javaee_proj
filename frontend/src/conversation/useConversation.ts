@@ -5,7 +5,13 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { json, type Conversation, type Provider, type Task } from "../api";
+import {
+  json,
+  type Artifact,
+  type Conversation,
+  type Provider,
+  type Task,
+} from "../api";
 import {
   workspaceRequest,
   type WorkspaceScope,
@@ -91,6 +97,24 @@ export function useConversation({
       old.map((task) =>
         task.id === updated.id && (running(task) || !running(updated))
           ? updated
+          : task,
+      ),
+    );
+  }
+
+  function publishArtifact(artifact: Artifact) {
+    const previous = new Set(artifact.versions?.map(({ id }) => id) ?? []);
+    if (artifact.report.parent_artifact_id)
+      previous.add(artifact.report.parent_artifact_id);
+    setTasks((old) =>
+      old.map((task) =>
+        task.artifacts?.some(({ id }) => previous.has(id))
+          ? {
+              ...task,
+              artifacts: task.artifacts.map((file) =>
+                previous.has(file.id) ? artifact : file,
+              ),
+            }
           : task,
       ),
     );
@@ -289,6 +313,7 @@ export function useConversation({
       confirmRemoval,
     },
     forgetTemplate,
+    publishArtifact,
     send,
     stop,
   };

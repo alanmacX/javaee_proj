@@ -8,10 +8,12 @@ export type Doc = {
   summary?: string;
 };
 export type Citation = { document_id: string; address: string; quote: string };
+export type ArtifactValue = string | number | boolean;
 export type Patch = {
   address: string;
-  value: string | number | boolean;
+  value: ArtifactValue;
   sources: Citation[];
+  source?: "人工修订";
   explanation?: string;
   placeholder?: string;
   record_group?: string;
@@ -21,6 +23,7 @@ export type Artifact = {
   id: string;
   name: string;
   download_url: string;
+  versions?: ArtifactVersion[];
   report: {
     kind?: string;
     title?: string;
@@ -31,7 +34,11 @@ export type Artifact = {
     notices?: string[];
     operations?: string[];
     replacements?: number;
+    parent_artifact_id?: string;
   };
+};
+export type ArtifactVersion = Pick<Artifact, "id" | "name" | "download_url"> & {
+  version: number;
 };
 export type Task = {
   id: string;
@@ -125,6 +132,19 @@ export type AgentEvent = {
   };
 };
 export type Block = { address: string; text: string };
+export type ArtifactGridCell = {
+  address: string | null;
+  value: string;
+  colSpan: number;
+  rowSpan: number;
+  sourceColSpan?: number;
+  sourceRowSpan?: number;
+  editable?: boolean;
+  edit_type?: string;
+  edit_value?: ArtifactValue;
+  edit_prefix?: string;
+  edit_suffix?: string;
+};
 export type ArtifactGridData = {
   id: string;
   label: string;
@@ -132,14 +152,7 @@ export type ArtifactGridData = {
   rows: {
     label: string;
     isHeader?: boolean;
-    cells: {
-      address: string | null;
-      value: string;
-      colSpan: number;
-      rowSpan: number;
-      sourceColSpan?: number;
-      sourceRowSpan?: number;
-    }[];
+    cells: ArtifactGridCell[];
   }[];
 };
 export type Preview = {
@@ -148,6 +161,8 @@ export type Preview = {
   blocks: Block[];
   report?: Artifact["report"];
   grids?: ArtifactGridData[];
+  versions?: ArtifactVersion[];
+  missing_addresses?: Record<string, string>;
 };
 
 export async function api<T>(url: string, options?: RequestInit): Promise<T> {

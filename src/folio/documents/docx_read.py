@@ -48,6 +48,11 @@ def target_text(target):
     return target.text.strip() or target.text
 
 
+def is_table_header(row):
+    markers = row.xpath("./w:trPr/w:tblHeader")
+    return bool(markers and markers[0].get(qn("w:val")) not in {"0", "false", "off"})
+
+
 def read_docx(path, add):
     for address, target in word_targets(Document(path)):
         add(address, target_text(target))

@@ -7,12 +7,11 @@ from operator import attrgetter
 from pathlib import Path
 
 from docx import Document
-from docx.oxml.ns import qn
 from openpyxl import load_workbook
 from openpyxl.utils import column_index_from_string, get_column_letter
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
-from folio.documents.docx_read import table_cell_address, target_text
+from folio.documents.docx_read import is_table_header, table_cell_address, target_text
 from folio.documents.xlsx_read import EXCEL_ADDR_RE, EXCEL_COLUMNS, EXCEL_ROWS, read_xlsx_rows
 
 _DENSE_SHEET_CELLS = 50_000
@@ -195,11 +194,6 @@ def _xlsx_grids(path, generated, written_addresses):
         book.close()
 
 
-def _docx_heading(row):
-    markers = row._tr.xpath("./w:trPr/w:tblHeader")
-    return bool(markers and markers[0].get(qn("w:val")) not in {"0", "false", "off"})
-
-
 def _docx_grids(table, prefix, label, generated=False):
     seen = {}
     rows = []
@@ -230,7 +224,7 @@ def _docx_grids(table, prefix, label, generated=False):
                         f" 子表格 {index + 1}",
                     )
                 )
-        rows.append((row_index, row_width, cells, _docx_heading(row)))
+        rows.append((row_index, row_width, cells, is_table_header(row._tr)))
     grid_rows = []
     for row_index, row_width, cells, is_heading in rows:
         if row_width < width:

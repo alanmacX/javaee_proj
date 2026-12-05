@@ -8,6 +8,7 @@ import { useLibraryActions } from "../library/useLibraryActions";
 import { MemoriesPage } from "../memories/MemoriesPage";
 import { useMemoryEditor } from "../memories/useMemoryEditor";
 import { Inspector, type InspectorTab } from "../preview/Inspector";
+import { useArtifactDrafts } from "../preview/useArtifactEditing";
 import { useArtifactReview } from "../preview/useArtifactReview";
 import { usePreview, type Target } from "../preview/usePreview";
 import { useSupplement, type Supplement } from "../preview/useSupplement";
@@ -98,6 +99,16 @@ export function WorkspaceView({
   const preview = usePreview();
   const artifactReview = useArtifactReview(scope.id);
   const { target, openPreview, closePreview, forgetDocument } = preview;
+  const artifactDrafts = useArtifactDrafts((artifact) => {
+    conversation.publishArtifact(artifact);
+    if (target?.kind === "artifact") {
+      setInspectorArtifact((previous) =>
+        previous && artifact.versions?.some(({ id }) => id === previous.id)
+          ? { kind: "artifact", id: artifact.id }
+          : previous,
+      );
+    }
+  });
   const memory = useMemoryEditor(scope, resources.refresh, setNotice);
 
   function returnToComposer() {
@@ -367,6 +378,7 @@ export function WorkspaceView({
           artifactTarget={inspectorArtifact}
           setArtifactTarget={setInspectorArtifact}
           artifactReview={artifactReview}
+          artifactDrafts={artifactDrafts}
           continueArtifact={continueArtifact}
         />
       )}
@@ -384,6 +396,7 @@ export function WorkspaceView({
         scope={scope}
         docs={resources.docs}
         artifactReview={artifactReview}
+        artifactDrafts={artifactDrafts}
         continueArtifact={continueArtifact}
         onUseTemplate={(id) => {
           conversation.setTemplateId(id);

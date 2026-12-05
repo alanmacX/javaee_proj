@@ -1,19 +1,14 @@
-import {
-  ArrowLeft,
-  Check,
-  ChevronRight,
-  Files,
-  Maximize2,
-  X,
-} from "lucide-react";
-import { useEffect, useRef } from "react";
-
+import { Check, ChevronRight, Files, X } from "lucide-react";
 import type { Artifact, Doc } from "../api";
 import { DocIcon } from "../library/documentLabels";
 import { Sheet } from "../Sheet";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import { ArtifactRow } from "./ArtifactRow";
 import { InspectorArtifact } from "./InspectorArtifact";
+import {
+  supportsArtifactEditing,
+  type ArtifactDrafts,
+} from "./useArtifactEditing";
 import type { ArtifactReview } from "./useArtifactReview";
 import type { OpenPreview, Target } from "./usePreview";
 
@@ -33,6 +28,7 @@ type InspectorProps = {
   artifactTarget: Target | null;
   setArtifactTarget: (target: Target | null) => void;
   artifactReview: ArtifactReview;
+  artifactDrafts: ArtifactDrafts;
   continueArtifact: (artifact: Artifact) => void;
 };
 
@@ -49,74 +45,44 @@ export function Inspector({
   artifactTarget,
   setArtifactTarget,
   artifactReview,
+  artifactDrafts,
   setInspector,
   continueArtifact,
 }: InspectorProps) {
   const activeArtifact = outputs.find(
-    (output) => output.id === artifactTarget?.id,
+    (output) =>
+      output.id === artifactTarget?.id ||
+      output.versions?.some((version) => version.id === artifactTarget?.id),
   );
-  const activeId = activeArtifact?.id;
-  const backButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (activeId) backButton.current?.focus();
-  }, [activeId]);
 
-  if (activeArtifact && artifactTarget) {
+  if (artifactTarget) {
     return (
-      <Sheet kind="inspector" onDismiss={() => setInspector(false)}>
-        <aside
-          className="inspector inspector-preview"
-          role="dialog"
-          aria-modal="true"
-          aria-label="生成文件预览"
-        >
-          <div className="inspector-header dialog-heading">
-            <button
-              ref={backButton}
-              className="icon-button"
-              aria-label="返回生成文件"
-              onClick={() => setArtifactTarget(null)}
-            >
-              <ArrowLeft size="var(--icon-md)" />
-            </button>
-            <div>
-              <h2 title={activeArtifact.name}>{activeArtifact.name}</h2>
-            </div>
-            <button
-              className="icon-button"
-              aria-label="展开预览"
-              onClick={() => openPreview(artifactTarget, "inspector")}
-            >
-              <Maximize2 size="var(--icon-md)" />
-            </button>
-            <button
-              className="icon-button"
-              aria-label="关闭面板"
-              onClick={() => setInspector(false)}
-            >
-              <X size="var(--icon-md)" />
-            </button>
-          </div>
-          <InspectorArtifact
-            key={activeArtifact.id}
-            scope={scope}
-            target={artifactTarget}
-            docs={docs}
-            artifactReview={artifactReview}
-            onOpenSource={(source, address) => {
-              setArtifactTarget({ ...artifactTarget, address });
-              openPreview(
-                {
-                  kind: "document",
-                  id: source.document_id,
-                  address: source.address,
-                },
-                "inspector",
-              );
-            }}
-          />
-        </aside>
-      </Sheet>
+      <InspectorArtifact
+        key={artifactTarget.id}
+        scope={scope}
+        target={artifactTarget}
+        artifactName={activeArtifact?.name}
+        docs={docs}
+        artifactReview={artifactReview}
+        artifactDrafts={artifactDrafts}
+        onBack={() => setArtifactTarget(null)}
+        onClose={() => setInspector(false)}
+        onExpand={(target) => {
+          setArtifactTarget(target);
+          openPreview(target, "inspector");
+        }}
+        onOpenSource={(source, target) => {
+          setArtifactTarget(target);
+          openPreview(
+            {
+              kind: "document",
+              id: source.document_id,
+              address: source.address,
+            },
+            "inspector",
+          );
+        }}
+      />
     );
   }
 
@@ -197,9 +163,14 @@ export function Inspector({
                 key={a.id}
                 artifact={a}
                 onContinue={() => continueArtifact(a)}
-                onPreview={() => {
-                  const target: Target = { kind: "artifact", id: a.id };
-                  if (/\.(xlsx|docx)$/i.test(a.name)) setArtifactTarget(target);
+                onPreview={(showMissing) => {
+                  const target: Target = {
+                    kind: "artifact",
+                    id: a.id,
+                    showMissing,
+                  };
+                  if (supportsArtifactEditing(a.name))
+                    setArtifactTarget(target);
                   else openPreview(target);
                 }}
               />

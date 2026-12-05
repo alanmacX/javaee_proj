@@ -13,6 +13,7 @@ type Props = Pick<
   | "scope"
   | "docs"
   | "artifactReview"
+  | "artifactDrafts"
   | "continueArtifact"
   | "onUseTemplate"
   | "onCite"

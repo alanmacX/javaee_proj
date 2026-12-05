@@ -93,7 +93,8 @@ def register_tools(ops, actor: str):
         Null skips a value. Continue the same Excel or Word template with base_artifact_id
         from the latest successful fill. Read the current structure and use its header_row
         and next_row for the shown header. Excel fills may also report validation.append_start.
-        Report unfilled data in missing and limitations in notices.
+        Report unfilled data in missing, including its full target cell address when known.
+        Report limitations in notices.
         """
         return _receipt(
             execute(
@@ -119,7 +120,10 @@ def register_tools(ops, actor: str):
         notes: str = "",
         missing: list[str] | None = None,
     ) -> dict:
-        """Generate a new Excel or Word table without a template, using cited data."""
+        """Generate a new Excel or Word table without a template, using cited data.
+
+        Include the full target cell address in each missing entry when known.
+        """
         return _receipt(
             execute(
                 "generate_table",

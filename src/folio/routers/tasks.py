@@ -1,10 +1,11 @@
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, StrictStr
 
+from folio.errors import ArtifactSuperseded
 from folio.routers.dependencies import RuntimeDep
+from folio.services.artifacts import edit_artifact, task_detail
 from folio.services.artifacts import read_artifact as artifact_preview
-from folio.services.artifacts import task_detail
 from folio.services.runtime import JobQueueFull
 from folio.services.task_events import task_event_stream
 from folio.services.tasks import ModelNotConfigured
@@ -18,6 +19,16 @@ class TaskInput(BaseModel):
     template_id: str | None = None
     conversation_id: str | None = None
     clear_template: bool = False
+
+
+class ArtifactCellEdit(BaseModel):
+    address: str = Field(min_length=1, max_length=256)
+    value: StrictStr | StrictInt | StrictFloat | StrictBool
+
+
+class ArtifactEditInput(BaseModel):
+    edits: list[ArtifactCellEdit] = Field(default_factory=list)
+    resolved_missing: list[str] = Field(default_factory=list)
 
 
 @router.post("/tasks", status_code=202)
@@ -79,3 +90,19 @@ def read_artifact(
     workspace: str, artifact_id: str, runtime: RuntimeDep, offset: int = 0, limit: int = 60
 ):
     return artifact_preview(runtime.store, workspace, artifact_id, offset, limit)
+
+
+@router.post("/artifacts/{artifact_id}/edit", status_code=201)
+def save_artifact_edit(
+    workspace: str, artifact_id: str, body: ArtifactEditInput, runtime: RuntimeDep
+):
+    try:
+        return edit_artifact(
+            runtime.store,
+            workspace,
+            artifact_id,
+            [edit.model_dump() for edit in body.edits],
+            body.resolved_missing,
+        )
+    except ArtifactSuperseded as exc:
+        raise HTTPException(409, str(exc)) from exc

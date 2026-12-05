@@ -1,0 +1,289 @@
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
+import type { ArtifactGridCell, ArtifactValue, ArtifactVersion } from "../api";
+import { addressLabel } from "../library/documentLabels";
+import type { ArtifactEditing } from "./useArtifactEditing";
+
+export function ArtifactVersions({
+  versions,
+  activeId,
+  saving,
+  onSelect,
+}: {
+  versions: ArtifactVersion[];
+  activeId: string;
+  saving: boolean;
+  onSelect: (id: string) => void;
+}) {
+  if (versions.length < 2) return null;
+  return (
+    <div className="artifact-version-header">
+      <div
+        className="artifact-grid-segments"
+        role="group"
+        aria-label="版本切换"
+      >
+        {versions.map(({ id, version }) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={id === activeId}
+            disabled={saving}
+            onClick={() => onSelect(id)}
+          >
+            v{version}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function ArtifactChanges({
+  edit,
+  missingAddresses,
+}: {
+  edit: ArtifactEditing;
+  missingAddresses?: Record<string, string>;
+}) {
+  const addedMissing = [...edit.draft.resolved].filter(
+    (item) => !edit.draft.edits.has(missingAddresses?.[item] ?? ""),
+  ).length;
+  const count = edit.draft.edits.size + addedMissing;
+  if (!count) return null;
+  return (
+    <>
+      <div className="artifact-edit-toolbar">
+        <span role="status">已修改 {count} 处</span>
+        <div className="artifact-edit-actions">
+          <button
+            type="button"
+            className="grid-review-action"
+            disabled={edit.saving}
+            onClick={edit.discard}
+          >
+            放弃
+          </button>
+          <button
+            type="button"
+            className="grid-review-action artifact-edit-save"
+            disabled={edit.saving}
+            onClick={edit.save}
+          >
+            {edit.saving ? "正在保存…" : "保存新版本"}
+          </button>
+        </div>
+      </div>
+      {edit.error && (
+        <p className="inline-error" role="alert">
+          {edit.error}
+        </p>
+      )}
+    </>
+  );
+}
+
+export function ArtifactValueInput({
+  cell,
+  initialValue,
+  missing,
+  onConfirm,
+  onCancel,
+}: {
+  cell: ArtifactGridCell;
+  initialValue: ArtifactValue;
+  missing?: boolean;
+  onConfirm: (value: ArtifactValue) => void;
+  onCancel: (returnFocus: boolean) => void;
+}) {
+  const [value, setValue] = useState(String(initialValue));
+  const [error, setError] = useState("");
+  const input = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const errorId = useId();
+  const multiline = String(initialValue).includes("\n");
+  const attributes = {
+    className: "artifact-edit-input",
+    "aria-label": `编辑 ${addressLabel(cell.address ?? "")}`,
+    "aria-invalid": !!error,
+    "aria-describedby": error ? errorId : undefined,
+    value,
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      setValue(event.currentTarget.value);
+      setError("");
+    },
+    ref: (element: HTMLInputElement | HTMLTextAreaElement | null) => {
+      input.current = element;
+    },
+  };
+
+  useEffect(() => {
+    input.current?.focus();
+    input.current?.select();
+  }, []);
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const trimmed = value.trim();
+    if (missing && !trimmed) {
+      setError("请输入补充内容");
+    } else if (cell.edit_type === "number") {
+      const number = Number(trimmed);
+      if (trimmed && Number.isFinite(number)) onConfirm(number);
+      else setError("请输入有效数字");
+    } else if (cell.edit_type === "boolean") {
+      const boolean = trimmed.toLowerCase();
+      if (boolean === "true" || boolean === "false")
+        onConfirm(boolean === "true");
+      else setError("请输入 true 或 false");
+    } else {
+      onConfirm(value);
+    }
+  }
+
+  return (
+    <form
+      className={missing ? "artifact-missing-form" : "artifact-cell-form"}
+      data-sheet-inline-editor
+      onSubmit={submit}
+      onBlur={(event) => {
+        if (!missing && !event.currentTarget.contains(event.relatedTarget))
+          onCancel(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          onCancel(true);
+        }
+        if (multiline && event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          event.currentTarget.requestSubmit();
+        }
+      }}
+    >
+      {multiline ? (
+        <textarea {...attributes} rows={1} />
+      ) : (
+        <input
+          {...attributes}
+          inputMode={cell.edit_type === "number" ? "decimal" : undefined}
+          placeholder={cell.edit_type === "date" ? "YYYY-MM-DD" : undefined}
+        />
+      )}
+      {missing && (
+        <button className="grid-review-action" type="submit">
+          确认
+        </button>
+      )}
+      {error && (
+        <span className="artifact-edit-input-error" id={errorId} role="alert">
+          {error}
+        </span>
+      )}
+    </form>
+  );
+}
+
+export function ArtifactMissing({
+  items,
+  missingAddresses,
+  cells,
+  focus,
+  edit,
+}: {
+  items: string[];
+  missingAddresses?: Record<string, string>;
+  cells: ReadonlyMap<string, ArtifactGridCell>;
+  focus: number;
+  edit?: ArtifactEditing;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const id = useId();
+  const [active, setActive] = useState<string>();
+
+  useEffect(() => {
+    if (!focus) return;
+    heading.current?.focus({ preventScroll: true });
+    heading.current?.scrollIntoView({ block: "nearest" });
+  }, [focus]);
+
+  function finish(index: number, returnFocus: boolean) {
+    setActive(undefined);
+    if (returnFocus) {
+      requestAnimationFrame(() =>
+        list.current
+          ?.querySelector<HTMLButtonElement>(`[data-missing-item="${index}"]`)
+          ?.focus({ preventScroll: true }),
+      );
+    }
+  }
+
+  if (!items.length) return null;
+  return (
+    <section className="artifact-missing" aria-labelledby={id}>
+      <h3 ref={heading} tabIndex={-1} id={id}>
+        待补项
+      </h3>
+      <ul ref={list}>
+        {items.map((item, index) => {
+          const address = missingAddresses?.[item];
+          const cell = address ? cells.get(address) : undefined;
+          const staged = edit?.draft.resolved.has(item);
+          const open = !!edit && active === item && !!cell?.editable;
+          const action = staged
+            ? "取消标记"
+            : cell?.editable
+              ? "补填"
+              : "标记已补充";
+          return (
+            <li key={`${index}-${item}`}>
+              {edit ? (
+                <button
+                  type="button"
+                  className="artifact-missing-row"
+                  data-missing-item={index}
+                  aria-expanded={cell?.editable ? open : undefined}
+                  aria-label={`${action} ${item}`}
+                  disabled={edit.saving}
+                  onClick={() => {
+                    if (staged) edit.resolve(item, false);
+                    else if (cell?.editable) setActive(open ? undefined : item);
+                    else edit.resolve(item, true);
+                  }}
+                >
+                  <span className="artifact-missing-label">{item}</span>
+                  {staged && <small>已补充 · 待保存</small>}
+                  <span className="artifact-missing-action">{action}</span>
+                </button>
+              ) : (
+                <div className="artifact-missing-row">
+                  <span className="artifact-missing-label">{item}</span>
+                </div>
+              )}
+              {open && edit && cell && (
+                <ArtifactValueInput
+                  cell={cell}
+                  initialValue={edit.draft.edits.get(address ?? "") ?? ""}
+                  missing
+                  onConfirm={(value) => {
+                    edit.stage(cell, value, item);
+                    finish(index, true);
+                  }}
+                  onCancel={(focus) => finish(index, focus)}
+                />
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}

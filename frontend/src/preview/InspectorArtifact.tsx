@@ -1,101 +1,197 @@
-import { LoaderCircle } from "lucide-react";
+import { ArrowLeft, Download, LoaderCircle, Maximize2, X } from "lucide-react";
 import { useState } from "react";
 import type { Citation, Doc } from "../api";
 import { DocumentContent } from "../DocumentContent";
+import { Sheet } from "../Sheet";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
+import { ArtifactVersions } from "./ArtifactEditControls";
 import { ArtifactGrid } from "./ArtifactGrid";
 import { PreviewPagination } from "./PreviewPagination";
 import type { ArtifactReview } from "./useArtifactReview";
-import { previewPageSize, usePreviewContent, type Target } from "./usePreview";
+import { useArtifactEditing, type ArtifactDrafts } from "./useArtifactEditing";
+import { previewPageSize, type Target } from "./usePreview";
 
 export function InspectorArtifact({
   scope,
-  target,
+  target: initialTarget,
+  artifactName,
   docs,
   artifactReview,
+  artifactDrafts,
   onOpenSource,
+  onBack,
+  onExpand,
+  onClose,
 }: {
   scope: WorkspaceScope;
   target: Target;
+  artifactName?: string;
   docs: Doc[];
   artifactReview: ArtifactReview;
-  onOpenSource: (source: Citation, cellAddress: string) => void;
+  artifactDrafts: ArtifactDrafts;
+  onOpenSource: (source: Citation, target: Target) => void;
+  onBack: () => void;
+  onExpand: (target: Target) => void;
+  onClose: () => void;
 }) {
   const [showBlocks, setShowBlocks] = useState(false);
   const [offset, setOffset] = useState<number | null>(null);
-  const { preview, previewError, loading } = usePreviewContent(
-    scope,
-    target,
-    offset,
+  const [missingFocus, setMissingFocus] = useState(
+    initialTarget.showMissing ? 1 : 0,
   );
+  const {
+    target,
+    preview,
+    previewError,
+    loading,
+    versions,
+    version,
+    selectVersion,
+    edit,
+    saving,
+  } = useArtifactEditing(scope, initialTarget, offset, artifactDrafts);
   const grids = preview?.grids;
   const hasGrid = !!grids?.length;
+  const hasGridView = hasGrid || !!preview?.report?.missing?.length;
+  const name = preview?.name ?? version?.name ?? artifactName ?? "加载中…";
   return (
-    <>
-      {hasGrid && (
-        <div className="preview-tabs" role="group" aria-label="视图切换">
+    <Sheet kind="inspector" onDismiss={onClose} busy={saving}>
+      <aside
+        className="inspector inspector-preview"
+        role="dialog"
+        aria-modal="true"
+        aria-label="生成文件预览"
+      >
+        <div className="inspector-header dialog-heading">
           <button
-            aria-pressed={!showBlocks}
-            onClick={() => setShowBlocks(false)}
+            className="icon-button"
+            aria-label="返回生成文件"
+            onClick={onBack}
+            disabled={saving}
           >
-            表格
+            <ArrowLeft size="var(--icon-md)" />
           </button>
-          <button aria-pressed={showBlocks} onClick={() => setShowBlocks(true)}>
-            原文块
+          <div>
+            <h2 title={name}>{name}</h2>
+          </div>
+          <a
+            className="icon-button"
+            href={
+              version?.download_url ??
+              `${scope.base}/artifacts/${target.id}/download`
+            }
+            aria-label={
+              version && versions.length > 1
+                ? `下载 v${version.version}`
+                : "下载"
+            }
+          >
+            <Download size="var(--icon-md)" />
+          </a>
+          <button
+            className="icon-button"
+            aria-label="展开预览"
+            onClick={() => onExpand(target)}
+            disabled={saving}
+          >
+            <Maximize2 size="var(--icon-md)" />
+          </button>
+          <button
+            className="icon-button"
+            aria-label="关闭面板"
+            onClick={onClose}
+            disabled={saving}
+          >
+            <X size="var(--icon-md)" />
           </button>
         </div>
-      )}
-      <div
-        className="inspector-content inspector-artifact-content"
-        aria-busy={loading}
-      >
-        {previewError ? (
-          <p role="alert" className="inline-error">
-            {previewError}
-          </p>
-        ) : !preview ? (
-          <div className="loading">
-            <LoaderCircle className="spin" />
-            加载中…
-          </div>
-        ) : (
-          <>
-            {hasGrid && grids && (
-              <div hidden={showBlocks}>
-                <ArtifactGrid
-                  grids={grids}
-                  report={preview.report}
-                  docs={docs}
-                  initialAddress={target.address}
-                  reviewed={artifactReview.reviewedFor(target.id)}
-                  onMarkReviewed={(address) =>
-                    artifactReview.markReviewed(target.id, address)
-                  }
-                  onOpenSource={onOpenSource}
-                />
-              </div>
-            )}
-            {(!hasGrid || showBlocks) &&
-              (preview.blocks.length ? (
-                <DocumentContent blocks={preview.blocks} asBlocks={hasGrid} />
-              ) : (
-                <p className="panel-empty">无内容</p>
-              ))}
-          </>
-        )}
-      </div>
-      {preview &&
-        preview.total > previewPageSize &&
-        (!hasGrid || showBlocks) && (
-          <div className="inspector-preview-pagination">
-            <PreviewPagination
-              offset={preview.offset ?? 0}
-              total={preview.total}
-              onPage={setOffset}
-              loading={loading}
-            />
+        <ArtifactVersions
+          versions={versions}
+          activeId={target.id}
+          saving={saving}
+          onSelect={(id) => {
+            setShowBlocks(false);
+            setOffset(null);
+            setMissingFocus(0);
+            selectVersion(id);
+          }}
+        />
+        {hasGridView && (
+          <div className="preview-tabs" role="group" aria-label="视图切换">
+            <button
+              aria-pressed={!showBlocks}
+              onClick={() => setShowBlocks(false)}
+              disabled={saving}
+            >
+              {hasGrid ? "表格" : "待补项"}
+            </button>
+            <button
+              aria-pressed={showBlocks}
+              onClick={() => setShowBlocks(true)}
+              disabled={saving}
+            >
+              原文块
+            </button>
           </div>
         )}
-    </>
+        <div
+          className="inspector-content inspector-artifact-content"
+          aria-busy={loading}
+        >
+          {previewError ? (
+            <p role="alert" className="inline-error">
+              {previewError}
+            </p>
+          ) : !preview ? (
+            <div className="loading">
+              <LoaderCircle className="spin" />
+              加载中…
+            </div>
+          ) : (
+            <>
+              {hasGridView && (
+                <div hidden={showBlocks}>
+                  <ArtifactGrid
+                    key={target.id}
+                    grids={grids ?? []}
+                    report={preview.report}
+                    docs={docs}
+                    initialAddress={target.address}
+                    missingAddresses={preview.missing_addresses}
+                    missingFocus={missingFocus}
+                    edit={edit}
+                    reviewed={artifactReview.reviewedFor(target.id)}
+                    onMarkReviewed={(address) =>
+                      artifactReview.markReviewed(target.id, address)
+                    }
+                    onOpenSource={(source, address) => {
+                      if (!saving) onOpenSource(source, { ...target, address });
+                    }}
+                  />
+                </div>
+              )}
+              {(!hasGridView || showBlocks) &&
+                (preview.blocks.length ? (
+                  <DocumentContent blocks={preview.blocks} asBlocks={hasGrid} />
+                ) : (
+                  <p className="panel-empty">无内容</p>
+                ))}
+            </>
+          )}
+        </div>
+        {preview &&
+          preview.total > previewPageSize &&
+          (!hasGridView || showBlocks) && (
+            <div className="inspector-preview-pagination">
+              <PreviewPagination
+                offset={preview.offset ?? 0}
+                total={preview.total}
+                onPage={setOffset}
+                loading={loading}
+              />
+            </div>
+          )}
+      </aside>
+    </Sheet>
   );
 }

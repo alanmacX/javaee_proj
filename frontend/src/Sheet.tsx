@@ -37,6 +37,8 @@ export function Sheet({
     const keyboard = (event: KeyboardEvent) => {
       if ((event.target as Element)?.closest("[data-folio-menu]")) return;
       if (event.key === "Escape") {
+        if ((event.target as Element)?.closest("[data-sheet-inline-editor]"))
+          return;
         event.preventDefault();
         event.stopPropagation();
         if (!pending.current) dismiss.current();

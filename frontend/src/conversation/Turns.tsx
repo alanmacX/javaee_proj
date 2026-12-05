@@ -129,10 +129,11 @@ export function Turns({
               <ArtifactRow
                 key={artifact.id}
                 artifact={artifact}
-                onPreview={() =>
+                onPreview={(showMissing) =>
                   openPreview({
                     kind: "artifact",
                     id: artifact.id,
+                    showMissing,
                   })
                 }
                 onContinue={() => continueArtifact(artifact)}

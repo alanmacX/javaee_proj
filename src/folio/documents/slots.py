@@ -7,7 +7,7 @@ PLACEHOLDER_FULL_RE = re.compile(
     r"|【\s*(?:待填|请填写|在此填写|必填)[^】]*】"
     r"|（\s*(?:待填|请填写|在此填写|必填)[^）]*）"
     r"|\(\s*(?:待填|请填写|在此填写|必填)[^)]*\)"
-    r"|(?P<under>[_＿—\-]{2,})"
+    r"|[_＿]{2,}"
     r"|(?:待填写|待填|请填写|在此输入)"
     r")\s*$"
 )
@@ -35,3 +35,25 @@ def slot_span(text: str, placeholder: str = "") -> tuple[int, int]:
     if len(matches) != 1:
         raise ValueError("位置包含原有内容或占位符不唯一，禁止覆盖")
     return matches[0].span()
+
+
+def revision_span(
+    current: str, previous: str, original: str | None, placeholder: str = ""
+) -> tuple[int, int]:
+    if original is None:
+        prefix = suffix = ""
+    else:
+        start, end = slot_span(original, placeholder)
+        prefix, suffix = original[:start], original[end:]
+    if current != prefix + previous + suffix:
+        raise ValueError("无法确认原有填写值的位置，禁止覆盖")
+    return len(prefix), len(prefix) + len(previous)
+
+
+def edit_metadata(value, kind, prefix="", suffix=""):
+    metadata = {"editable": True, "edit_value": value, "edit_type": kind}
+    if prefix:
+        metadata["edit_prefix"] = prefix
+    if suffix:
+        metadata["edit_suffix"] = suffix
+    return metadata

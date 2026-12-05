@@ -4,13 +4,19 @@ import type { Doc } from "../api";
 import { DocumentContent } from "../DocumentContent";
 import { Sheet } from "../Sheet";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
+import { ArtifactVersions } from "./ArtifactEditControls";
 import { ArtifactGrid } from "./ArtifactGrid";
 import { EvidenceReport } from "./EvidenceReport";
 import { CiteBar, formatCiteText, type CiteSelection } from "./CiteBar";
 import { PreviewPagination } from "./PreviewPagination";
+import {
+  supportsArtifactEditing,
+  useArtifactEditing,
+  type ArtifactDrafts,
+} from "./useArtifactEditing";
 import type { ArtifactReview } from "./useArtifactReview";
 import type { Supplement } from "./useSupplement";
-import { usePreviewContent, type OpenPreview, type Target } from "./usePreview";
+import type { OpenPreview, Target } from "./usePreview";
 
 type PreviewProps = {
   scope: WorkspaceScope;
@@ -21,6 +27,7 @@ type PreviewProps = {
   closePreview: () => void;
   openPreview: OpenPreview;
   artifactReview: ArtifactReview;
+  artifactDrafts: ArtifactDrafts;
   continueArtifact: (artifact: Supplement) => void;
   onUseTemplate: (id: string) => void;
   onCite?: (text: string) => void;
@@ -28,13 +35,14 @@ type PreviewProps = {
 
 export function PreviewDialog({
   scope,
-  target,
+  target: initialTarget,
   docs,
   hasBack,
   goBack,
   closePreview,
   openPreview,
   artifactReview,
+  artifactDrafts,
   continueArtifact,
   onUseTemplate,
   onCite,
@@ -43,28 +51,41 @@ export function PreviewDialog({
     "original" | "content" | "evidence" | "grid" | null
   >(null);
   const [pageOffset, setOffset] = useState<number | null>(null);
+  const [missingFocus, setMissingFocus] = useState(
+    initialTarget.showMissing ? 1 : 0,
+  );
   const [citeSelection, setCiteSelection] = useState<CiteSelection | null>(
     null,
   );
-  const { preview, previewError, loading } = usePreviewContent(
-    scope,
+  const {
     target,
-    pageOffset,
-  );
+    preview,
+    previewError,
+    loading,
+    versions,
+    version,
+    selectVersion,
+    edit,
+    saving,
+  } = useArtifactEditing(scope, initialTarget, pageOffset, artifactDrafts);
   const base = scope.base;
   const source =
     target.kind === "document"
       ? docs.find((doc) => doc.id === target.id)
       : undefined;
-  const name = preview?.name ?? source?.name;
+  const name = preview?.name ?? version?.name ?? source?.name;
   const isPdf =
     target.kind === "document" && !!name?.toLowerCase().endsWith(".pdf");
   const documentTab = isPdf && !target.address ? "original" : "content";
   const grids = target.kind === "artifact" ? preview?.grids : undefined;
   const hasGrid = !!grids?.length;
+  const isEditableArtifact =
+    target.kind === "artifact" && !!name && supportsArtifactEditing(name);
+  const hasGridView =
+    hasGrid || (isEditableArtifact && !!preview?.report?.missing?.length);
   const tab =
     previewTab ??
-    (hasGrid ? "grid" : preview?.report ? "evidence" : documentTab);
+    (hasGridView ? "grid" : preview?.report ? "evidence" : documentTab);
   const showOriginal = isPdf && tab === "original";
   const showContent = tab === "content";
   const pdfPage = target.address?.match(/^page:(\d+)\/block:\d+$/)?.[1];
@@ -82,16 +103,21 @@ export function PreviewDialog({
   }, [preview, target.address, showContent]);
 
   return (
-    <Sheet kind="preview" onDismiss={closePreview}>
+    <Sheet kind="preview" onDismiss={closePreview} busy={saving}>
       <section
-        className={`preview-dialog${isPdf ? " pdf-preview" : ""}`}
+        className={`preview-dialog${isPdf ? " pdf-preview" : ""}${isEditableArtifact ? " artifact-preview" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-label="预览"
       >
         <div className="dialog-heading">
           {hasBack && (
-            <button className="icon-button" aria-label="返回" onClick={goBack}>
+            <button
+              className="icon-button"
+              aria-label="返回"
+              onClick={goBack}
+              disabled={saving}
+            >
               <ArrowLeft size="var(--icon-md)" />
             </button>
           )}
@@ -102,18 +128,31 @@ export function PreviewDialog({
             className="icon-button"
             aria-label="关闭预览"
             onClick={closePreview}
+            disabled={saving}
           >
             <X size="var(--icon-md)" />
           </button>
         </div>
-        {(isPdf || preview?.report || hasGrid) && (
+        <ArtifactVersions
+          versions={versions}
+          activeId={target.id}
+          saving={saving}
+          onSelect={(id) => {
+            setOffset(null);
+            setPreviewTab(null);
+            setMissingFocus(0);
+            selectVersion(id);
+          }}
+        />
+        {(isPdf || preview?.report || hasGridView) && (
           <div className="preview-tabs" role="group" aria-label="视图切换">
-            {hasGrid && (
+            {hasGridView && (
               <button
                 aria-pressed={tab === "grid"}
                 onClick={() => setPreviewTab("grid")}
+                disabled={saving}
               >
-                表格
+                {hasGrid ? "表格" : "待补项"}
               </button>
             )}
             {isPdf && (
@@ -127,6 +166,7 @@ export function PreviewDialog({
             <button
               aria-pressed={tab === "content"}
               onClick={() => setPreviewTab("content")}
+              disabled={saving}
             >
               {isPdf ? "解析文本" : hasGrid ? "原文块" : "正文"}
             </button>
@@ -134,6 +174,7 @@ export function PreviewDialog({
               <button
                 aria-pressed={tab === "evidence"}
                 onClick={() => setPreviewTab("evidence")}
+                disabled={saving}
               >
                 {preview.report.operations?.length ? "修改记录" : "来源"}
               </button>
@@ -163,18 +204,23 @@ export function PreviewDialog({
             </div>
           ) : (
             <>
-              {hasGrid && grids && (
+              {hasGridView && (
                 <div hidden={tab !== "grid"}>
                   <ArtifactGrid
-                    grids={grids}
+                    key={target.id}
+                    grids={grids ?? []}
                     report={preview.report}
                     docs={docs}
                     initialAddress={target.address}
+                    missingAddresses={preview.missing_addresses}
+                    missingFocus={missingFocus}
+                    edit={edit}
                     reviewed={artifactReview.reviewedFor(target.id)}
                     onMarkReviewed={(address) =>
                       artifactReview.markReviewed(target.id, address)
                     }
-                    onOpenSource={(source, address) =>
+                    onOpenSource={(source, address) => {
+                      if (saving) return;
                       openPreview(
                         {
                           kind: "document",
@@ -182,8 +228,8 @@ export function PreviewDialog({
                           address: source.address,
                         },
                         { ...target, address },
-                      )
-                    }
+                      );
+                    }}
                   />
                 </div>
               )}
@@ -194,7 +240,17 @@ export function PreviewDialog({
                   docs={docs}
                   target={target}
                   openPreview={openPreview}
-                  continueArtifact={continueArtifact}
+                  continueArtifact={
+                    isEditableArtifact ? undefined : continueArtifact
+                  }
+                  onFillMissing={
+                    edit
+                      ? () => {
+                          setPreviewTab("grid");
+                          setMissingFocus((count) => count + 1);
+                        }
+                      : undefined
+                  }
                 />
               )}
               {showContent &&
@@ -253,10 +309,15 @@ export function PreviewDialog({
           ) : target.kind === "artifact" ? (
             <a
               className="primary"
-              href={`${base}/artifacts/${target.id}/download`}
+              href={
+                version?.download_url ??
+                `${base}/artifacts/${target.id}/download`
+              }
             >
               <Download size="var(--icon-md)" />
-              下载
+              {version && versions.length > 1
+                ? `下载 v${version.version}`
+                : "下载"}
             </a>
           ) : (
             <a

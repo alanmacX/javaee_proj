@@ -1,6 +1,7 @@
 import { ArrowDown } from "lucide-react";
 import type { Artifact } from "../api";
 import { DocBadge } from "../library/documentLabels";
+import { supportsArtifactEditing } from "./useArtifactEditing";
 
 export function ArtifactRow({
   artifact,
@@ -8,7 +9,7 @@ export function ArtifactRow({
   onContinue,
 }: {
   artifact: Artifact;
-  onPreview: () => void;
+  onPreview: (showMissing?: boolean) => void;
   onContinue: () => void;
 }) {
   const fields = artifact.report.patches ?? artifact.report.fields ?? [];
@@ -30,11 +31,12 @@ export function ArtifactRow({
   } else if (count > 0) {
     summary = `${count} 项${sourceCount ? ` · ${sourceCount} 份来源` : ""}`;
   }
-  if (missing) summary += ` · ${missing} 项待补`;
+  if (missing) summary += ` · 待补项 ${missing}`;
+  const fillDirectly = !!missing && supportsArtifactEditing(artifact.name);
 
   return (
     <div className="artifact">
-      <button className="artifact-main" onClick={onPreview}>
+      <button className="artifact-main" onClick={() => onPreview()}>
         <DocBadge name={artifact.name} size="md" />
         <span>
           <strong>{artifact.name}</strong>
@@ -42,8 +44,11 @@ export function ArtifactRow({
         </span>
       </button>
       {(missing > 0 || notices > 0) && (
-        <button className="artifact-continue" onClick={onContinue}>
-          {missing ? "补全信息" : "查看提示"}
+        <button
+          className="artifact-continue"
+          onClick={() => (fillDirectly ? onPreview(true) : onContinue())}
+        >
+          {fillDirectly ? "补填待补项" : missing ? "补全信息" : "查看提示"}
         </button>
       )}
       <a

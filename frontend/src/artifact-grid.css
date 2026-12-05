@@ -4,6 +4,55 @@
   min-inline-size: 0;
 }
 
+.preview-dialog.artifact-preview,
+.inspector.inspector-preview {
+  height: var(--layout-artifact-preview-height);
+}
+
+.artifact-preview .preview-scroll,
+.inspector-preview .inspector-artifact-content {
+  flex: 1;
+}
+
+.artifact-version-header {
+  flex: none;
+  align-self: flex-start;
+  max-inline-size: calc(100% - 2 * var(--space-6));
+  margin: 0 var(--space-6) var(--space-2);
+}
+
+.inspector-preview .artifact-version-header {
+  max-inline-size: calc(100% - 2 * var(--space-4));
+  margin-inline: var(--space-4);
+}
+
+.artifact-edit-toolbar,
+.artifact-edit-actions,
+.grid-review-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.artifact-edit-toolbar {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  min-inline-size: 0;
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--material-platter);
+  color: var(--color-label-secondary);
+  font-size: var(--font-label);
+}
+
+.artifact-edit-actions {
+  margin-inline-start: auto;
+}
+
+.artifact-edit-save {
+  background: var(--material-menu-active);
+}
+
 .artifact-grid-toolbar {
   display: flex;
   align-items: center;
@@ -129,13 +178,24 @@ th.artifact-grid-cell {
   max-inline-size: var(--layout-artifact-grid-label);
 }
 
-.artifact-grid-cell[data-reviewable] {
+.artifact-grid-cell[data-interactive] {
   position: relative;
   padding: 0;
 }
 
 .artifact-grid-cell[data-pending] {
   background: var(--material-artifact-grid-pending);
+}
+
+.artifact-grid-cell[data-unsaved] {
+  background: var(--state-selected-subtle);
+}
+
+.artifact-grid-cell-button > small,
+.artifact-missing-row > small,
+.grid-review-provenance {
+  color: var(--color-accent-secondary);
+  font-size: var(--font-label);
 }
 
 .artifact-grid-cell-button {
@@ -269,9 +329,8 @@ th.artifact-grid-cell {
   color: var(--color-accent-secondary);
 }
 
-.grid-review-mark,
-.grid-review-checked {
-  justify-self: end;
+.grid-review-controls {
+  justify-content: flex-end;
 }
 
 .grid-review-mark {
@@ -280,4 +339,106 @@ th.artifact-grid-cell {
 
 .grid-review-checked {
   color: var(--color-label-secondary);
+}
+
+.artifact-cell-form {
+  min-inline-size: 0;
+  padding: var(--space-1) var(--space-2);
+}
+
+.artifact-edit-input {
+  display: block;
+  min-inline-size: 0;
+  inline-size: 100%;
+  min-block-size: var(--control-sm);
+  padding: var(--space-1) var(--space-2);
+  border: var(--stroke-width) solid var(--stroke-divider);
+  border-radius: var(--radius-sm);
+  background: var(--material-sheet-field);
+  color: var(--color-label-primary);
+  font: inherit;
+}
+
+textarea.artifact-edit-input {
+  resize: vertical;
+}
+
+.artifact-edit-input-error {
+  color: var(--color-danger);
+  font-size: var(--font-label);
+}
+
+.artifact-missing {
+  min-inline-size: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--material-sheet-field);
+  font-size: var(--font-small);
+}
+
+.artifact-missing > h3 {
+  margin-block-end: var(--space-1);
+  font-size: var(--font-small);
+  font-weight: var(--weight-semibold);
+}
+
+.artifact-missing > ul {
+  display: grid;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.artifact-missing li + li {
+  border-top: var(--stroke-width) solid var(--stroke-divider);
+}
+
+.artifact-missing-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  inline-size: 100%;
+  min-block-size: var(--control-sm);
+  padding-block: var(--space-1);
+  text-align: start;
+}
+
+.artifact-missing-row:active:not(:disabled) {
+  transform: none;
+}
+
+.artifact-missing-label {
+  flex: 1 1 var(--layout-artifact-grid-column);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.artifact-missing-action {
+  color: var(--color-accent-secondary);
+  font-size: var(--font-label);
+  font-weight: var(--weight-medium);
+}
+
+.artifact-missing-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding-block-end: var(--space-2);
+}
+
+.artifact-missing-form > .artifact-edit-input-error {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 700px) {
+  .artifact-version-header {
+    max-inline-size: calc(100% - 2 * var(--space-4));
+    margin-inline: var(--space-4);
+  }
+
+  .artifact-edit-input {
+    font-size: var(--font-control);
+  }
 }
