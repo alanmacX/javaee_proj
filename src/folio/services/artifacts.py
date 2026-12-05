@@ -3,7 +3,9 @@ import os
 import tempfile
 from pathlib import Path
 
-from folio.documents import generate_summary_table, parse
+from folio.documents import generate_summary_table
+from folio.documents.artifact_read import artifact_blocks
+from folio.documents.preview_grid import table_grids
 from folio.errors import NotFoundError
 from folio.store import Store
 
@@ -27,26 +29,25 @@ def read_artifact(store: Store, workspace: str, artifact_id: str, offset: int, l
     limit = max(1, min(100, limit))
     path = Path(artifact["path"])
     report = json.loads(artifact["report"])
-    if path.suffix == ".json":
-        blocks = [
-            {
-                "address": (
-                    f"{f['record_group']} · {f['address']}"
-                    if f.get("record_group")
-                    else f["address"]
-                ),
-                "text": str(f["value"]),
-            }
-            for f in report.get("fields", [])
-        ]
-    else:
-        blocks = parse(path)
-    return {
+    blocks = artifact_blocks(path, report)
+    preview = {
         "name": artifact["name"],
         "report": report,
         "total": len(blocks),
         "blocks": blocks[offset : offset + limit],
     }
+    grids = table_grids(
+        path,
+        generated=report.get("kind") == "generated_table",
+        written_addresses=(
+            patch["address"]
+            for patch in report.get("patches") or ()
+            if isinstance(patch, dict) and isinstance(patch.get("address"), str)
+        ),
+    )
+    if grids:
+        preview["grids"] = grids
+    return preview
 
 
 def export_extractions(store: Store, workspace: str) -> Path:

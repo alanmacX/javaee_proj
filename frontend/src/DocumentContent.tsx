@@ -28,11 +28,13 @@ export function DocumentContent({
   highlighted,
   selection,
   onSelect,
+  asBlocks = false,
 }: {
   blocks: Block[];
   highlighted?: string;
   selection?: CiteSelection | null;
   onSelect?: (selection: CiteSelection | null) => void;
+  asBlocks?: boolean;
 }) {
   const [sheetAnchor, setSheetAnchor] = useState<CellCoord | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -134,7 +136,11 @@ export function DocumentContent({
     });
   }
 
-  if (sheets.size && [...sheets.values()].flat().length === blocks.length) {
+  if (
+    !asBlocks &&
+    sheets.size &&
+    [...sheets.values()].flat().length === blocks.length
+  ) {
     return (
       <div className="workbook-preview">
         {[...sheets].map(([name, cells]) => {
@@ -237,8 +243,9 @@ export function DocumentContent({
   }
 
   if (
-    blocks.length > 0 &&
-    blocks.every((b) => !STRUCTURAL_ADDR_RE.test(b.address))
+    asBlocks ||
+    (blocks.length > 0 &&
+      blocks.every((b) => !STRUCTURAL_ADDR_RE.test(b.address)))
   ) {
     return (
       <div className="block-table">

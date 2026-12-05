@@ -11,13 +11,14 @@ export type Target = {
   address?: string;
   offset?: number;
 };
-export type OpenPreview = (target: Target, back?: Target) => void;
+export type OpenPreview = (target: Target, back?: Target | "inspector") => void;
 type PreviewPage = Preview & { offset?: number };
+export const previewPageSize = 50;
 
 export function usePreview() {
   const [frame, setFrame] = useState<{
     target: Target;
-    back?: Target;
+    back?: Target | "inspector";
     revision: number;
   } | null>(null);
   const openPreview: OpenPreview = (target, back) => {
@@ -31,7 +32,8 @@ export function usePreview() {
     setFrame(null);
   }
   function goBack() {
-    if (frame?.back) openPreview(frame.back);
+    if (frame?.back === "inspector") closePreview();
+    else if (frame?.back) openPreview(frame.back);
   }
   function forgetDocument(id: string) {
     setFrame((old) =>
@@ -56,16 +58,18 @@ export function usePreviewContent(
 ) {
   const [preview, setPreview] = useState<PreviewPage | null>(null);
   const [previewError, setPreviewError] = useState("");
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
     const controller = new AbortController();
     const endpoint = target.kind === "document" ? "documents" : "artifacts";
+    const offset = pageOffset ?? target.offset ?? 0;
     const parameters = new URLSearchParams({
-      offset: String(pageOffset ?? target.offset ?? 0),
-      limit: "50",
+      offset: String(offset),
+      limit: String(previewPageSize),
     });
-    if (target.address && pageOffset === null)
+    if (target.kind === "document" && target.address && pageOffset === null)
       parameters.set("address", target.address);
-    setPreview(null);
+    setLoading(true);
     setPreviewError("");
     const current = () => !controller.signal.aborted && !scope.signal.aborted;
     workspaceRequest<PreviewPage>(
@@ -76,15 +80,20 @@ export function usePreviewContent(
       },
     )
       .then((data) => {
-        if (current()) setPreview(data);
+        if (current()) setPreview({ ...data, offset: data.offset ?? offset });
       })
       .catch((error: unknown) => {
-        if (current())
+        if (current()) {
+          setPreview(null);
           setPreviewError(
             error instanceof Error ? error.message : "无法加载预览",
           );
+        }
+      })
+      .finally(() => {
+        if (current()) setLoading(false);
       });
     return () => controller.abort();
   }, [scope, target, pageOffset]);
-  return { preview, previewError };
+  return { preview, previewError, loading };
 }

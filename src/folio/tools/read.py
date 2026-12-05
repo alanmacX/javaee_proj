@@ -1,9 +1,10 @@
+import json
 from pathlib import Path
 from typing import Literal
 
 from folio.documents import form_structure
+from folio.documents.artifact_read import artifact_blocks
 from folio.errors import NotFoundError
-from folio.services.artifacts import read_artifact
 from folio.tools.search import search_sources
 
 
@@ -11,9 +12,7 @@ def clamp_read_limit(limit: int) -> int:
     return max(1, min(100, limit))
 
 
-def _artifact_structure(store, workspace, artifact_id, report):
-    artifact = store.artifact(workspace, artifact_id)
-    path = Path(artifact["path"])
+def _artifact_structure(store, workspace, path, report):
     original = None
     allow_append = True
     written = frozenset()
@@ -54,12 +53,18 @@ class ReadOperations:
             raise ValueError("offset 须大于或等于 0")
         limit = clamp_read_limit(limit)
         if kind == "artifact":
-            result = read_artifact(self.store, self.workspace, document_id, offset, limit)
-            report = result["report"]
+            artifact = self.store.artifact(self.workspace, document_id)
+            path = Path(artifact["path"])
+            report = json.loads(artifact["report"])
+            blocks = artifact_blocks(path, report)
+            result = {
+                "name": artifact["name"],
+                "report": report,
+                "total": len(blocks),
+                "blocks": blocks[offset : offset + limit],
+            }
             if include_structure:
-                result["structure"] = _artifact_structure(
-                    self.store, self.workspace, document_id, report
-                )
+                result["structure"] = _artifact_structure(self.store, self.workspace, path, report)
             counts = {}
             for key in ("patches", "fields", "operations"):
                 if isinstance(report.get(key), list):

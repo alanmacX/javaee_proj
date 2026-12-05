@@ -327,6 +327,7 @@
   --layout-sheet-preview: 880px;
   --layout-sheet-preview-compact: 720px;
   --layout-sheet-inspector: 360px;
+  --layout-sheet-inspector-preview: 520px;
   --layout-sheet-height: min(760px, calc(100dvh - 48px));
   --radius-sheet: 28px;
   --material-sheet-solid: rgb(232, 232, 229);
@@ -338,6 +339,12 @@
   --material-document: rgba(255, 255, 253, 0.72);
   --layout-worksheet-min: 440px;
   --layout-sheet-cell-min: 140px;
+  --layout-artifact-grid-column: var(--space-24);
+  --layout-artifact-grid-label: var(--space-46);
+  --layout-artifact-grid-height: min(420px, 48dvh);
+  --layout-artifact-grid-sources: min(160px, 26dvh);
+  --material-artifact-grid-header: #e7e9ec;
+  --material-artifact-grid-pending: rgb(72 106 150 / 0.12);
   --motion-sheet-enter: folio-sheet-in 180ms cubic-bezier(0.2, 0.7, 0.2, 1);
   --transform-sheet-enter: translateY(4px);
 }
@@ -409,6 +416,8 @@
   --stroke-sheet: rgba(255, 255, 255, 0.12);
   --color-sheet-scrim: rgba(4, 7, 12, 0.22);
   --material-document: rgba(15, 17, 20, 0.42);
+  --material-artifact-grid-header: #373c43;
+  --material-artifact-grid-pending: rgb(169 197 236 / 0.14);
 }
 
 :root[data-environment="corridor"] {

@@ -8,7 +8,8 @@ import { useLibraryActions } from "../library/useLibraryActions";
 import { MemoriesPage } from "../memories/MemoriesPage";
 import { useMemoryEditor } from "../memories/useMemoryEditor";
 import { Inspector, type InspectorTab } from "../preview/Inspector";
-import { usePreview } from "../preview/usePreview";
+import { useArtifactReview } from "../preview/useArtifactReview";
+import { usePreview, type Target } from "../preview/usePreview";
 import { useSupplement, type Supplement } from "../preview/useSupplement";
 import { SettingsPage } from "../settings/SettingsPage";
 import type { useAppearance } from "../settings/useAppearance";
@@ -65,6 +66,9 @@ export function WorkspaceView({
   const [notice, setNotice] = useState("");
   const [inspector, setInspector] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("sources");
+  const [inspectorArtifact, setInspectorArtifact] = useState<Target | null>(
+    null,
+  );
   const [focusRequest, setFocusRequest] = useState(0);
   const handledFocus = useRef(0);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -92,6 +96,7 @@ export function WorkspaceView({
   });
   const { removal } = conversation;
   const preview = usePreview();
+  const artifactReview = useArtifactReview(scope.id);
   const { target, openPreview, closePreview, forgetDocument } = preview;
   const memory = useMemoryEditor(scope, resources.refresh, setNotice);
 
@@ -178,6 +183,7 @@ export function WorkspaceView({
     if (session && session.id === conversation.selected) return;
     conversation.selectConversation(session);
     setInspectorTab("sources");
+    setInspectorArtifact(null);
     if (!session) focusComposer();
   }
 
@@ -348,6 +354,8 @@ export function WorkspaceView({
 
       {page === "agent" && inspector && !modalOpen && (
         <Inspector
+          scope={scope}
+          docs={resources.docs}
           sources={resources.sources}
           templates={resources.templates}
           outputs={conversation.outputs}
@@ -356,6 +364,9 @@ export function WorkspaceView({
           setInspectorTab={setInspectorTab}
           setInspector={setInspector}
           openPreview={openPreview}
+          artifactTarget={inspectorArtifact}
+          setArtifactTarget={setInspectorArtifact}
+          artifactReview={artifactReview}
           continueArtifact={continueArtifact}
         />
       )}
@@ -372,6 +383,7 @@ export function WorkspaceView({
         preview={preview}
         scope={scope}
         docs={resources.docs}
+        artifactReview={artifactReview}
         continueArtifact={continueArtifact}
         onUseTemplate={(id) => {
           conversation.setTemplateId(id);

@@ -10,7 +10,12 @@ import type { useSupplement } from "../preview/useSupplement";
 
 type Props = Pick<
   ComponentProps<typeof PreviewDialog>,
-  "scope" | "docs" | "continueArtifact" | "onUseTemplate" | "onCite"
+  | "scope"
+  | "docs"
+  | "artifactReview"
+  | "continueArtifact"
+  | "onUseTemplate"
+  | "onCite"
 > & {
   removal: ReturnType<typeof useConversation>["removal"];
   memory: ReturnType<typeof useMemoryEditor>;

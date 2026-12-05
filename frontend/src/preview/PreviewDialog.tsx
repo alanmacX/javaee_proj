@@ -1,19 +1,14 @@
-import {
-  ArrowLeft,
-  ArrowUp,
-  ChevronLeft,
-  ChevronRight,
-  Download,
-  LoaderCircle,
-  X,
-} from "lucide-react";
+import { ArrowLeft, ArrowUp, Download, LoaderCircle, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Doc } from "../api";
 import { DocumentContent } from "../DocumentContent";
 import { Sheet } from "../Sheet";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
+import { ArtifactGrid } from "./ArtifactGrid";
 import { EvidenceReport } from "./EvidenceReport";
 import { CiteBar, formatCiteText, type CiteSelection } from "./CiteBar";
+import { PreviewPagination } from "./PreviewPagination";
+import type { ArtifactReview } from "./useArtifactReview";
 import type { Supplement } from "./useSupplement";
 import { usePreviewContent, type OpenPreview, type Target } from "./usePreview";
 
@@ -25,6 +20,7 @@ type PreviewProps = {
   goBack: () => void;
   closePreview: () => void;
   openPreview: OpenPreview;
+  artifactReview: ArtifactReview;
   continueArtifact: (artifact: Supplement) => void;
   onUseTemplate: (id: string) => void;
   onCite?: (text: string) => void;
@@ -38,19 +34,19 @@ export function PreviewDialog({
   goBack,
   closePreview,
   openPreview,
+  artifactReview,
   continueArtifact,
   onUseTemplate,
   onCite,
 }: PreviewProps) {
   const [previewTab, setPreviewTab] = useState<
-    "original" | "content" | "evidence" | null
+    "original" | "content" | "evidence" | "grid" | null
   >(null);
   const [pageOffset, setOffset] = useState<number | null>(null);
   const [citeSelection, setCiteSelection] = useState<CiteSelection | null>(
     null,
   );
-  const offset = pageOffset ?? target.offset ?? 0;
-  const { preview, previewError } = usePreviewContent(
+  const { preview, previewError, loading } = usePreviewContent(
     scope,
     target,
     pageOffset,
@@ -64,14 +60,17 @@ export function PreviewDialog({
   const isPdf =
     target.kind === "document" && !!name?.toLowerCase().endsWith(".pdf");
   const documentTab = isPdf && !target.address ? "original" : "content";
+  const grids = target.kind === "artifact" ? preview?.grids : undefined;
+  const hasGrid = !!grids?.length;
   const tab =
-    previewTab ?? (target.kind === "artifact" ? "evidence" : documentTab);
+    previewTab ??
+    (hasGrid ? "grid" : preview?.report ? "evidence" : documentTab);
   const showOriginal = isPdf && tab === "original";
-  const showContent = !showOriginal && (!preview?.report || tab === "content");
+  const showContent = tab === "content";
   const pdfPage = target.address?.match(/^page:(\d+)\/block:\d+$/)?.[1];
   const scroll = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!preview || !target.address) return;
+    if (!preview || !target.address || !showContent) return;
     const elements =
       scroll.current?.querySelectorAll<HTMLElement>("[data-address]");
     const match =
@@ -80,7 +79,7 @@ export function PreviewDialog({
         (node) => node.dataset.address === target.address,
       );
     match?.scrollIntoView({ block: "center" });
-  }, [preview, target.address, tab]);
+  }, [preview, target.address, showContent]);
 
   return (
     <Sheet kind="preview" onDismiss={closePreview}>
@@ -107,27 +106,45 @@ export function PreviewDialog({
             <X size="var(--icon-md)" />
           </button>
         </div>
-        {(isPdf || preview?.report) && (
+        {(isPdf || preview?.report || hasGrid) && (
           <div className="preview-tabs" role="group" aria-label="视图切换">
-            <button
-              aria-pressed={tab === (isPdf ? "original" : "evidence")}
-              onClick={() => setPreviewTab(isPdf ? "original" : "evidence")}
-            >
-              {isPdf
-                ? "原件"
-                : preview?.report?.operations?.length
-                  ? "修改记录"
-                  : "来源"}
-            </button>
+            {hasGrid && (
+              <button
+                aria-pressed={tab === "grid"}
+                onClick={() => setPreviewTab("grid")}
+              >
+                表格
+              </button>
+            )}
+            {isPdf && (
+              <button
+                aria-pressed={tab === "original"}
+                onClick={() => setPreviewTab("original")}
+              >
+                原件
+              </button>
+            )}
             <button
               aria-pressed={tab === "content"}
               onClick={() => setPreviewTab("content")}
             >
-              {isPdf ? "解析文本" : "正文"}
+              {isPdf ? "解析文本" : hasGrid ? "原文块" : "正文"}
             </button>
+            {preview?.report && (
+              <button
+                aria-pressed={tab === "evidence"}
+                onClick={() => setPreviewTab("evidence")}
+              >
+                {preview.report.operations?.length ? "修改记录" : "来源"}
+              </button>
+            )}
           </div>
         )}
-        <div className="preview-scroll" ref={scroll}>
+        <div
+          className="preview-scroll"
+          ref={scroll}
+          aria-busy={loading && !showOriginal}
+        >
           {showOriginal ? (
             <iframe
               className="pdf-preview-frame"
@@ -146,6 +163,30 @@ export function PreviewDialog({
             </div>
           ) : (
             <>
+              {hasGrid && grids && (
+                <div hidden={tab !== "grid"}>
+                  <ArtifactGrid
+                    grids={grids}
+                    report={preview.report}
+                    docs={docs}
+                    initialAddress={target.address}
+                    reviewed={artifactReview.reviewedFor(target.id)}
+                    onMarkReviewed={(address) =>
+                      artifactReview.markReviewed(target.id, address)
+                    }
+                    onOpenSource={(source, address) =>
+                      openPreview(
+                        {
+                          kind: "document",
+                          id: source.document_id,
+                          address: source.address,
+                        },
+                        { ...target, address },
+                      )
+                    }
+                  />
+                </div>
+              )}
               {preview.report && tab === "evidence" && (
                 <EvidenceReport
                   report={preview.report}
@@ -161,6 +202,7 @@ export function PreviewDialog({
                   <DocumentContent
                     blocks={preview.blocks}
                     highlighted={target.address}
+                    asBlocks={hasGrid}
                     selection={citeSelection}
                     onSelect={onCite ? setCiteSelection : undefined}
                   />
@@ -192,32 +234,13 @@ export function PreviewDialog({
         )}
         <div className="preview-footer">
           <div>
-            {preview && !showOriginal && preview.total > 50 && (
-              <>
-                <button
-                  className="icon-button"
-                  aria-label="上一页"
-                  disabled={(preview.offset ?? offset) === 0}
-                  onClick={() =>
-                    setOffset(Math.max(0, (preview.offset ?? offset) - 50))
-                  }
-                >
-                  <ChevronLeft size="var(--icon-md)" />
-                </button>
-                <span>
-                  {(preview.offset ?? offset) + 1}–
-                  {Math.min((preview.offset ?? offset) + 50, preview.total)} /{" "}
-                  {preview.total}
-                </span>
-                <button
-                  className="icon-button"
-                  aria-label="下一页"
-                  disabled={(preview.offset ?? offset) + 50 >= preview.total}
-                  onClick={() => setOffset((preview.offset ?? offset) + 50)}
-                >
-                  <ChevronRight size="var(--icon-md)" />
-                </button>
-              </>
+            {preview && showContent && (
+              <PreviewPagination
+                offset={preview.offset ?? 0}
+                total={preview.total}
+                onPage={setOffset}
+                loading={loading}
+              />
             )}
           </div>
           {source?.role === "template" ? (

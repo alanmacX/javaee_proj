@@ -68,7 +68,7 @@ uv run uvicorn folio.api:app --host 127.0.0.1 --port 8000
 | POST | `/api/workspaces/{w}/tasks/{id}/cancel` | 停止排队或运行中的任务，返回任务当前状态 |
 | GET | `/api/workspaces/{w}/tasks/{id}` | 查询任务状态、耗时（`duration_ms`）、回复与生成文件 |
 | GET | `/api/workspaces/{w}/tasks/{id}/events?after=0` | 按序号增量获取主/子 Agent 工具调用轨迹 |
-| GET | `/api/workspaces/{w}/artifacts/{id}[/download]` | 预览生成文件与原文依据报告 / 下载生成文件 |
+| GET | `/api/workspaces/{w}/artifacts/{id}[/download]` | 预览生成文件、二维表格网格与原文依据报告 / 下载生成文件 |
 
 ## 代码结构
 
@@ -76,22 +76,26 @@ uv run uvicorn folio.api:app --host 127.0.0.1 --port 8000
 src/folio/
   agent.py         Deep Agents 编排配置、子 Agent 边界与高效执行提示词
   tools/           八个自定义工具、混合检索、逐字引用校验与入库落盘
+  services/artifacts.py 生成文件预览、原文依据报告与下载准备
   services/search.py 工作区聚合搜索与原文摘录
-  documents/       五种格式的结构化解析、类型识别、模板写回、汇总制表与中文排版
+  documents/       五种格式的结构化解析、表格网格、类型识别、模板写回、汇总制表与中文排版
   campus_seed.py   纯校园场景（大创/竞赛/成绩/通讯录）四格式样本与双模板生成
   store.py         SQLite 持久化（资料、记忆、提取台账、异步分类、会话与事件）
   api.py           FastAPI 异步服务、智能分类接口、台账导出与静态前端托管
   config.py        环境变量与默认配置
 frontend/          React 19 + TypeScript + Vite visionOS 分层玻璃工作台
   src/workspace/   工作区导航和 Spotlight 全局搜索
+  src/preview/     生成文件网格预览、逐格原文核对与文档预览
 scripts/           命令行演示脚本与全流程准确率/响应时间验收脚本
 tests/             Deep Agents 调度闭环、文档读写与界面隔离验收测试
 ```
 
 ## 自动化验证
 
-```bash
-.venv/bin/pytest -q
-.venv/bin/ruff check src tests scripts
+```powershell
+uv run pytest -q
+uv run ruff check src tests scripts
+npm --prefix frontend exec tsc -- --noEmit -p frontend/tsconfig.json
 npm --prefix frontend run build
+node frontend/scripts/check-design.mjs
 ```

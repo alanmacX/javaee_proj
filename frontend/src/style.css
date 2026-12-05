@@ -2958,6 +2958,25 @@ body {
 .inspector-content {
   flex: 0 1 auto;
 }
+.inspector-preview {
+  width: var(--layout-sheet-inspector-preview);
+}
+.inspector-preview .preview-tabs {
+  margin-inline: var(--space-4);
+}
+.inspector-artifact-content {
+  min-width: 0;
+}
+.inspector-preview-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  padding: var(--space-2) var(--space-4);
+  color: var(--color-label-secondary);
+  font-size: var(--font-label);
+}
 .inspector-content .artifact {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

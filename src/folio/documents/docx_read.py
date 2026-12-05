@@ -8,6 +8,10 @@ from folio.documents.slots import writable
 _CLONE_UNSAFE = {qn(f"w:{tag}") for tag in ("tbl", "drawing", "object", "fldSimple", "fldChar")}
 
 
+def table_cell_address(prefix: str, row: int, column: int) -> str:
+    return f"{prefix}/row:{row}/cell:{column}"
+
+
 def _table_targets(table, prefix):
     seen = set()
     for row_index, row in enumerate(table.rows):
@@ -15,7 +19,7 @@ def _table_targets(table, prefix):
             if cell._tc in seen:
                 continue
             seen.add(cell._tc)
-            address = f"{prefix}/row:{row_index}/cell:{col_index}"
+            address = table_cell_address(prefix, row_index, col_index)
             yield address, cell
             for index, nested in enumerate(cell.tables):
                 yield from _table_targets(nested, f"{address}/subtable:{index}")

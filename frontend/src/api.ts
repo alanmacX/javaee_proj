@@ -125,11 +125,29 @@ export type AgentEvent = {
   };
 };
 export type Block = { address: string; text: string };
+export type ArtifactGridData = {
+  id: string;
+  label: string;
+  columns: string[];
+  rows: {
+    label: string;
+    isHeader?: boolean;
+    cells: {
+      address: string | null;
+      value: string;
+      colSpan: number;
+      rowSpan: number;
+      sourceColSpan?: number;
+      sourceRowSpan?: number;
+    }[];
+  }[];
+};
 export type Preview = {
   name: string;
   total: number;
   blocks: Block[];
   report?: Artifact["report"];
+  grids?: ArtifactGridData[];
 };
 
 export async function api<T>(url: string, options?: RequestInit): Promise<T> {
