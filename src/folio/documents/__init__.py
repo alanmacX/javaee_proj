@@ -2,6 +2,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from folio.documents.docx_read import docx_structure, read_docx
+from folio.documents.markdown_read import markdown_structure, read_markdown
 from folio.documents.tables import generate_summary_table as generate_summary_table
 from folio.documents.text import read_text, text_form_structure
 from folio.documents.word_text import set_east_asia_font as set_east_asia_font
@@ -27,7 +28,9 @@ def parse(path: Path) -> list[dict]:
         if len(blocks) > (200000 if suffix == ".xlsx" else 30000):
             raise ValueError("文档内容过长，超出解析上限")
 
-    if suffix in {".md", ".txt"}:
+    if suffix == ".md":
+        read_markdown(path, add)
+    elif suffix == ".txt":
         text, _ = read_text(path)
         for index, line in enumerate(text.splitlines()):
             for start in range(0, max(1, len(line)), 2000):

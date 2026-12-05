@@ -371,6 +371,13 @@ export function WorkspaceView({
               conversation.setDraft("用我的资料填写这张表");
             returnToComposer();
           }}
+          onCite={(citeText) => {
+            conversation.setDraft((current) =>
+              current.trim() ? `${current.trim()}\n\n${citeText}` : citeText,
+            );
+            setNotice("已添加到对话引用");
+            returnToComposer();
+          }}
         />
       )}
     </>

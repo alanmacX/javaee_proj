@@ -3806,3 +3806,91 @@ body {
     display: none;
   }
 }
+
+/* Universal document cite / comment selection */
+.citeable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.selected-cite {
+  background: var(--material-platter-selected) !important;
+  outline: var(--stroke-focus) solid var(--material-accent-solid);
+  outline-offset: calc(var(--stroke-width) * -1);
+}
+
+.cite-hint {
+  padding: var(--space-2) var(--space-5);
+  font-size: var(--font-label);
+  color: var(--color-label-tertiary);
+  border-top: var(--stroke-width) solid var(--stroke-divider);
+}
+
+.cite-bar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
+  background: var(--material-subplatter);
+  border-top: var(--stroke-width) solid var(--stroke-divider);
+}
+
+.cite-bar-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.cite-badge {
+  flex-shrink: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
+  font-size: var(--font-label);
+  font-weight: var(--weight-semibold);
+  color: var(--tint-doc-word-fg);
+  background: var(--tint-doc-word-bg);
+}
+
+.cite-snippet {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-label);
+  color: var(--color-label-secondary);
+}
+
+.cite-clear {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.cite-bar-input {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.cite-bar-input input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--space-8);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: var(--stroke-width) solid var(--stroke-material);
+  background: var(--material-platter);
+  color: var(--color-label-primary);
+  font-size: var(--font-small);
+}
+
+.cite-submit {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--space-8);
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-small);
+  flex-shrink: 0;
+}
