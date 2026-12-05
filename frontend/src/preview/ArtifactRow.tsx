@@ -39,7 +39,7 @@ export function ArtifactRow({
       <button className="artifact-main" onClick={() => onPreview()}>
         <DocBadge name={artifact.name} size="md" />
         <span>
-          <strong>{artifact.name}</strong>
+          <strong title={artifact.name}>{artifact.name}</strong>
           <small>{summary}</small>
         </span>
       </button>

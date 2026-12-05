@@ -40,6 +40,13 @@ export function WorkspaceHeader({
   showSettings,
   searchAction,
 }: HeaderProps) {
+  const heading = selected
+    ? currentTitle
+    : sidebarCollapsed && !narrowScreen
+      ? currentWorkspaceName
+      : "工作台";
+  const modelLabel = provider?.configured ? provider.model : "连接模型";
+
   return (
     <header className="topbar">
       <button
@@ -60,18 +67,16 @@ export function WorkspaceHeader({
         </button>
       )}
       <div className="breadcrumb">
-        <h1>
-          {selected
-            ? currentTitle
-            : sidebarCollapsed && !narrowScreen
-              ? currentWorkspaceName
-              : "工作台"}
-        </h1>
-        <button className="model-button" onClick={() => showSettings("model")}>
+        <h1 title={heading}>{heading}</h1>
+        <button
+          className="model-button"
+          title={modelLabel}
+          onClick={() => showSettings("model")}
+        >
           <span
             className={`status-dot ${provider?.configured ? "online" : ""}`}
           />
-          {provider?.configured ? provider.model : "连接模型"}
+          <span className="model-name">{modelLabel}</span>
         </button>
       </div>
       <div className="topbar-actions">

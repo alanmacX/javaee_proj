@@ -178,6 +178,13 @@ th.artifact-grid-cell {
   max-inline-size: var(--layout-artifact-grid-label);
 }
 
+.artifact-grid-cell[data-reviewable] .artifact-grid-cell-button > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--artifact-grid-value-lines);
+  overflow: hidden;
+}
+
 .artifact-grid-cell[data-interactive] {
   position: relative;
   padding: 0;
@@ -255,6 +262,13 @@ th.artifact-grid-cell {
   font-size: var(--font-small);
 }
 
+.grid-review-heading > h3:focus-visible,
+.artifact-missing > h3:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--space-optical-2);
+  border-radius: var(--radius-sm);
+}
+
 .grid-review-heading .icon-button {
   flex: none;
   inline-size: var(--control-sm);
@@ -300,7 +314,13 @@ th.artifact-grid-cell {
 .grid-review-origin {
   display: grid;
   min-inline-size: 0;
-  overflow-wrap: anywhere;
+}
+
+.grid-review-origin > * {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .grid-review-origin > span {

@@ -1,6 +1,7 @@
 import {
   Download,
   FileText,
+  LoaderCircle,
   MessageSquare,
   Search,
   Trash2,
@@ -11,6 +12,15 @@ import { useState, type ReactNode } from "react";
 import type { Doc, ExtractionRecord } from "../api";
 import type { OpenPreview } from "../preview/usePreview";
 import { dataTypeNames, DocBadge } from "./documentLabels";
+import type { LibraryRemoval } from "./useLibraryActions";
+
+const filters = [
+  ["all", "全部"],
+  ["source", "资料"],
+  ["template", "待填表格"],
+  ["extractions", "提取记录"],
+] as const;
+type DocFilter = (typeof filters)[number][0];
 
 type LibraryProps = {
   base: string;
@@ -20,12 +30,10 @@ type LibraryProps = {
   extractions: ExtractionRecord[];
   memoryDocuments: Set<string>;
   uploading: boolean;
-  deleting: string;
   seeding: boolean;
   active: boolean;
   openPreview: OpenPreview;
-  deleteDocument: (doc: Doc) => void;
-  removeExtraction: (id: string) => void;
+  requestRemoval: (target: LibraryRemoval) => void;
   seedCampusSamples: () => void;
   pickTemplate: () => void;
   pickSource: () => void;
@@ -40,43 +48,43 @@ export function LibraryPage({
   extractions,
   memoryDocuments,
   uploading,
-  deleting,
   seeding,
   active,
   openPreview,
-  deleteDocument,
-  removeExtraction,
+  requestRemoval,
   seedCampusSamples,
   pickTemplate,
   pickSource,
   searchAction,
 }: LibraryProps) {
   const [docQuery, setDocQuery] = useState("");
-  const [docFilter, setDocFilter] = useState("all");
-  const filteredDocs = docs.filter(
+  const [docFilter, setDocFilter] = useState<DocFilter>("all");
+  const query = docQuery.trim().toLowerCase();
+  const visibleDocs = docs.filter(
     (d) =>
       !memoryDocuments.has(d.id) &&
-      d.name.toLowerCase().includes(docQuery.toLowerCase()) &&
       (docFilter === "all" || d.role === docFilter),
   );
+  const filteredDocs = visibleDocs.filter((doc) =>
+    doc.name.toLowerCase().includes(query),
+  );
 
-  const filteredExtractions = extractions.filter((item) => {
-    const q = docQuery.toLowerCase();
-    if (!q) return true;
-    return (
-      item.field_name.toLowerCase().includes(q) ||
-      item.field_value.toLowerCase().includes(q) ||
-      item.record_group.toLowerCase().includes(q) ||
-      item.document_name.toLowerCase().includes(q)
-    );
-  });
+  const filteredExtractions = extractions.filter(
+    (item) =>
+      item.field_name.toLowerCase().includes(query) ||
+      item.field_value.toLowerCase().includes(query) ||
+      item.record_group.toLowerCase().includes(query) ||
+      item.document_name.toLowerCase().includes(query),
+  );
+  const showingExtractions = docFilter === "extractions";
+  const searchLabel = showingExtractions ? "筛选提取记录" : "筛选文件";
   return (
     <section className="library page-scroll">
       <div className="page-heading">
         <h1>资料库</h1>
         <div className="heading-actions">
           {searchAction}
-          {docFilter === "extractions" ? (
+          {showingExtractions ? (
             extractions.length > 0 && (
               <a className="primary" href={`${base}/extractions/export`}>
                 <Download size="var(--icon-md)" />
@@ -91,21 +99,28 @@ export function LibraryPage({
                   disabled={seeding || uploading}
                   onClick={seedCampusSamples}
                 >
+                  {seeding && (
+                    <LoaderCircle size="var(--icon-md)" className="spin" />
+                  )}
                   {seeding ? "导入中…" : "导入示例"}
                 </button>
               )}
               <button
                 className="primary"
-                disabled={uploading}
+                disabled={uploading || seeding}
                 onClick={() =>
                   docFilter === "template" ? pickTemplate() : pickSource()
                 }
               >
-                <Upload size="var(--icon-md)" />
+                {uploading ? (
+                  <LoaderCircle size="var(--icon-md)" className="spin" />
+                ) : (
+                  <Upload size="var(--icon-md)" />
+                )}
                 {uploading
                   ? "上传中…"
                   : docFilter === "template"
-                    ? "上传表格"
+                    ? "上传待填表格"
                     : "上传资料"}
               </button>
             </>
@@ -113,16 +128,12 @@ export function LibraryPage({
         </div>
       </div>
       <div className="library-toolbar">
-        <div className="tabs">
-          {[
-            ["all", "全部"],
-            ["source", "资料"],
-            ["template", "表格"],
-            ["extractions", "提取记录"],
-          ].map(([id, label]) => (
+        <div className="tabs" role="group" aria-label="资料库筛选">
+          {filters.map(([id, label]) => (
             <button
               key={id}
               className={docFilter === id ? "active" : ""}
+              aria-pressed={docFilter === id}
               onClick={() => setDocFilter(id)}
             >
               {label}
@@ -130,17 +141,15 @@ export function LibraryPage({
           ))}
         </div>
         {(Boolean(docQuery) ||
-          (docFilter === "extractions"
+          (showingExtractions
             ? extractions.length > 0
-            : docs.some(
-                (d) =>
-                  !memoryDocuments.has(d.id) &&
-                  (docFilter === "all" || d.role === docFilter),
-              ))) && (
+            : visibleDocs.length > 0)) && (
           <label className="search">
             <Search size="var(--icon-md)" />
             <input
-              placeholder="搜索"
+              type="search"
+              placeholder={searchLabel}
+              aria-label={searchLabel}
               value={docQuery}
               onChange={(e) => setDocQuery(e.target.value)}
             />
@@ -148,7 +157,7 @@ export function LibraryPage({
         )}
       </div>
 
-      {docFilter === "extractions" ? (
+      {showingExtractions ? (
         <div className="file-table">
           {filteredExtractions.length > 0 ? (
             <>
@@ -166,7 +175,7 @@ export function LibraryPage({
                     {rec.record_group && <small>{rec.record_group}</small>}
                   </div>
                   <div className="extraction-value">{rec.field_value}</div>
-                  <div>
+                  <div className="extraction-type">
                     <span className="type-pill">
                       {dataTypeNames[rec.data_type] || rec.data_type}
                     </span>
@@ -179,7 +188,7 @@ export function LibraryPage({
                   ) : (
                     <button
                       className="extraction-source"
-                      title={rec.quote}
+                      title={`${rec.document_name}\n${rec.quote}`}
                       onClick={() =>
                         openPreview({
                           kind: "document",
@@ -194,9 +203,15 @@ export function LibraryPage({
                   )}
                   <button
                     className="icon-button row-delete"
-                    aria-label={`删除 ${rec.field_name}`}
+                    aria-label={`删除提取记录 ${rec.field_name}`}
                     title="删除"
-                    onClick={() => removeExtraction(rec.id)}
+                    onClick={() =>
+                      requestRemoval({
+                        kind: "extraction",
+                        id: rec.id,
+                        name: rec.field_name,
+                      })
+                    }
                   >
                     <Trash2 size="var(--icon-sm)" />
                   </button>
@@ -231,6 +246,7 @@ export function LibraryPage({
             >
               <button
                 className="file-row-main"
+                title={doc.name}
                 onClick={() => openPreview({ kind: "document", id: doc.id })}
               >
                 <DocBadge name={doc.name} size="sm" />
@@ -238,9 +254,9 @@ export function LibraryPage({
                   <strong>{doc.name}</strong>
                 </span>
               </button>
-              <span className="doc-category">
+              <span className="doc-category" title={doc.doc_type}>
                 {doc.doc_type ||
-                  (doc.role === "template" ? "表格模板" : "资料")}
+                  (doc.role === "template" ? "待填表格" : "资料")}
               </span>
               <span className="doc-format">
                 {doc.name.split(".").at(-1)?.toUpperCase()}
@@ -249,8 +265,14 @@ export function LibraryPage({
                 className="icon-button row-delete"
                 aria-label={`删除 ${doc.name}`}
                 title="删除"
-                disabled={!!active || !!deleting}
-                onClick={() => deleteDocument(doc)}
+                disabled={active}
+                onClick={() =>
+                  requestRemoval({
+                    kind: "document",
+                    id: doc.id,
+                    name: doc.name,
+                  })
+                }
               >
                 <Trash2 size="var(--icon-sm)" />
               </button>
@@ -258,7 +280,13 @@ export function LibraryPage({
           ))}
           {!filteredDocs.length && (
             <div className="table-empty">
-              {docs.length ? "无匹配文件" : "暂无文件"}
+              {visibleDocs.length
+                ? "无匹配文件"
+                : docFilter === "template"
+                  ? "暂无待填表格"
+                  : docFilter === "source"
+                    ? "暂无资料"
+                    : "暂无文件"}
             </div>
           )}
         </div>

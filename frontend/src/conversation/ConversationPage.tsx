@@ -6,6 +6,7 @@ import type { Supplement } from "../preview/useSupplement";
 import type { Page } from "../workspace/NavigationRail";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import type { useWorkspaceResources } from "../workspace/useWorkspaceResources";
+import { Loading } from "../workspace/WorkspaceFeedback";
 import { Composer } from "./Composer";
 import { Desk } from "./Desk";
 import { Turns } from "./Turns";
@@ -41,6 +42,7 @@ export function ConversationPage({
 }: Props) {
   const {
     tasks,
+    loadingTasks,
     eventHistory,
     templateId,
     draft,
@@ -62,16 +64,25 @@ export function ConversationPage({
     upload,
   } = library;
   const hasTasks = tasks.length > 0;
-  const editableDoc =
-    sources.find((doc) => doc.name.endsWith(".docx")) ||
-    sources.find(
-      (doc) => doc.name.endsWith(".md") || doc.name.endsWith(".txt"),
-    );
+
+  function selectTemplate(id: string, startDraft = false) {
+    const previous = templates.find((template) => template.id === templateId);
+    const next = templates.find((template) => template.id === id);
+    if (
+      (previous && draft.trim() === `用我的资料填写《${previous.name}》`) ||
+      (startDraft && !draft.trim())
+    ) {
+      setDraft(next ? `用我的资料填写《${next.name}》` : "");
+    }
+    setTemplateId(id);
+  }
 
   return (
     <>
       <div className={`thread ${hasTasks ? "" : "empty-thread"}`}>
-        {hasTasks ? (
+        {loadingTasks ? (
+          <Loading />
+        ) : hasTasks ? (
           <Turns
             scope={scope}
             tasks={tasks}
@@ -89,32 +100,37 @@ export function ConversationPage({
             memories={memories}
             uploading={uploading}
             seeding={seeding}
+            sending={sending}
             templateId={templateId}
-            draft={draft}
-            setTemplateId={setTemplateId}
-            setDraft={setDraft}
+            selectTemplate={(id) => {
+              selectTemplate(id, true);
+              focusComposer();
+            }}
+            chooseStarter={(prompt) => {
+              setTemplateId("");
+              setDraft(prompt);
+              focusComposer();
+            }}
             setPage={navigate}
             setMemoryEdit={setMemoryEdit}
             openPreview={openPreview}
             pickTemplate={pickTemplate}
             pickSource={pickSource}
             seedCampusSamples={seedCampusSamples}
-            focusComposer={focusComposer}
           />
         )}
       </div>
       <Composer
-        hasTasks={hasTasks}
         active={!!active}
+        loadingTasks={loadingTasks}
         stopping={stopping}
         templates={templates}
-        editableDoc={editableDoc}
         templateId={templateId}
         draft={draft}
         sending={sending}
         uploading={uploading}
         composerRef={composerRef}
-        setTemplateId={setTemplateId}
+        selectTemplate={selectTemplate}
         setDraft={setDraft}
         pickTemplate={pickTemplate}
         pickSource={pickSource}

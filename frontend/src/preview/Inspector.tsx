@@ -104,15 +104,15 @@ export function Inspector({
             <X size="var(--icon-md)" />
           </button>
         </div>
-        <div className="inspector-tabs">
+        <div className="inspector-tabs" role="group" aria-label="资料与结果视图">
           <button
-            className={inspectorTab === "sources" ? "active" : ""}
+            aria-pressed={inspectorTab === "sources"}
             onClick={() => setInspectorTab("sources")}
           >
             资料 <span>{sources.length + templates.length}</span>
           </button>
           <button
-            className={inspectorTab === "outputs" ? "active" : ""}
+            aria-pressed={inspectorTab === "outputs"}
             onClick={() => setInspectorTab("outputs")}
           >
             生成文件 <span>{outputs.length}</span>
@@ -135,7 +135,7 @@ export function Inspector({
                       <span className="file-symbol">
                         <DocIcon name={doc.name} />
                       </span>
-                      <span>{doc.name}</span>
+                      <span title={doc.name}>{doc.name}</span>
                       {templateId === doc.id && <Check size="var(--icon-sm)" />}
                     </button>
                   ))}
@@ -151,7 +151,7 @@ export function Inspector({
                   <span className="file-symbol">
                     <DocIcon name={doc.name} />
                   </span>
-                  <span>{doc.name}</span>
+                  <span title={doc.name}>{doc.name}</span>
                   <ChevronRight size="var(--icon-sm)" />
                 </button>
               ))}

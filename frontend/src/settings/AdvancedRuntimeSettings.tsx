@@ -1,6 +1,7 @@
 import { useId } from "react";
 import type { Provider, RuntimeNumberField, RuntimeSettings } from "../api";
-import "../advanced-runtime.css";
+import { GlassSelect } from "../GlassSelect";
+import "./advanced-runtime.css";
 
 export type RuntimeDraft = Partial<
   Record<RuntimeNumberField, number | ""> &
@@ -47,6 +48,13 @@ const logLevels: RuntimeSettings["log_level"][] = [
   "ERROR",
   "CRITICAL",
 ];
+const thinkingChoices = Object.entries(thinkingOptions).map(
+  ([value, label]) => ({
+    value,
+    label,
+  }),
+);
+const logChoices = logLevels.map((value) => ({ value, label: value }));
 
 export function AdvancedRuntimeSettings({
   provider,
@@ -101,48 +109,36 @@ export function AdvancedRuntimeSettings({
         })}
         <div className="advanced-runtime-field">
           <label htmlFor={`${id}-thinking`}>思考模式</label>
-          <select
-            id={`${id}-thinking`}
-            aria-describedby={`${id}-thinking-note`}
+          <GlassSelect
+            triggerId={`${id}-thinking`}
+            descriptionId={`${id}-thinking-note`}
+            label="思考模式"
             disabled={disabled}
             value={draft.thinking_mode ?? provider.thinking_mode}
-            onChange={(event) =>
+            options={thinkingChoices}
+            onChange={(value) =>
               onChange({
-                thinking_mode: event.currentTarget
-                  .value as RuntimeSettings["thinking_mode"],
+                thinking_mode: value as RuntimeSettings["thinking_mode"],
               })
             }
-          >
-            {Object.entries(thinkingOptions).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
+          />
           <p className="form-note" id={`${id}-thinking-note`}>
             适用于 DeepSeek 官方接口。默认沿用服务商设置。
           </p>
         </div>
         <div className="advanced-runtime-field">
           <label htmlFor={`${id}-log-level`}>日志级别</label>
-          <select
-            id={`${id}-log-level`}
-            aria-describedby={`${id}-log-level-note`}
+          <GlassSelect
+            triggerId={`${id}-log-level`}
+            descriptionId={`${id}-log-level-note`}
+            label="日志级别"
             disabled={disabled}
             value={draft.log_level ?? provider.log_level}
-            onChange={(event) =>
-              onChange({
-                log_level: event.currentTarget
-                  .value as RuntimeSettings["log_level"],
-              })
+            options={logChoices}
+            onChange={(value) =>
+              onChange({ log_level: value as RuntimeSettings["log_level"] })
             }
-          >
-            {logLevels.map((level) => (
-              <option key={level} value={level}>
-                {level}
-              </option>
-            ))}
-          </select>
+          />
           <p className="form-note" id={`${id}-log-level-note`}>
             应用日志的最低输出级别。保存后立即生效。
           </p>

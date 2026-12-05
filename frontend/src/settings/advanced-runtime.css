@@ -15,9 +15,7 @@
   gap: var(--space-5);
   margin: var(--space-5) 0;
 }
-.advanced-runtime-field select {
-  display: block;
-  width: 100%;
+.advanced-runtime-field .glass-select {
   margin-top: var(--space-3);
   padding: var(--space-3) var(--space-4);
   min-height: var(--control-touch);
@@ -25,6 +23,11 @@
   border: var(--stroke-width) solid transparent;
   background: var(--material-field);
   box-shadow: var(--elevation-dialog-field);
+  font-size: var(--font-body);
+}
+.advanced-runtime-field .glass-select:hover:not(:disabled),
+.advanced-runtime-field .glass-select[aria-expanded="true"] {
+  background: var(--material-menu-active);
 }
 .advanced-runtime-field .form-note {
   margin-top: var(--space-2);

@@ -21,6 +21,16 @@ export function EvidenceReport({
   continueArtifact?: (artifact: Supplement) => void;
   onFillMissing?: () => void;
 }) {
+  const patches = report.patches ?? report.fields ?? [];
+  if (
+    !patches.length &&
+    !report.operations?.length &&
+    !report.missing?.length &&
+    !report.notices?.length
+  ) {
+    return <p className="panel-empty">暂无填写依据</p>;
+  }
+
   return (
     <div className="evidence-report">
       {!!report.operations?.length && (
@@ -33,7 +43,7 @@ export function EvidenceReport({
           ))}
         </div>
       )}
-      {(report.patches || report.fields || []).map((patch, i) => (
+      {patches.map((patch, i) => (
         <div className="evidence-row" key={i}>
           <div className="evidence-head">
             <code>

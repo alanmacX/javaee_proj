@@ -29,6 +29,9 @@ function Markdown({ children }: { children: string }) {
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
+          h1: ({ children }) => <h2>{children}</h2>,
+          h2: ({ children }) => <h3>{children}</h3>,
+          h3: ({ children }) => <h4>{children}</h4>,
           a: ({ children, ...props }) => (
             <a {...props} target="_blank" rel="noopener noreferrer">
               {children}
@@ -67,13 +70,26 @@ export function Turns({
   const latestTask = tasks.at(-1);
   const lastStatus = latestTask?.status;
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    bottomRef.current?.scrollIntoView({
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "auto"
+        : "smooth",
+      block: "end",
+    });
   }, [tasks.length, lastStatus]);
   return (
     <div className="turns">
       {tasks.map((task) => {
         const stopping = task.id === stoppingTaskId;
         const taskRunning = running(task);
+        const stream = taskRunning ? eventHistory[task.id] : undefined;
+        const streamedMessage = stream?.rows
+          .filter((event) => event.kind === "assistant_message")
+          .map((event) =>
+            typeof event.payload.text === "string" ? event.payload.text : "",
+          )
+          .filter(Boolean)
+          .join("\n");
         return (
           <article className="turn" key={task.id}>
             <div className="user-message">{task.request}</div>
@@ -82,7 +98,11 @@ export function Turns({
               <strong>Folio</strong>
               <span role="status">
                 {taskRunning && (
-                  <LoaderCircle size="var(--icon-sm)" className="spin" />
+                  <LoaderCircle
+                    size="var(--icon-sm)"
+                    className="spin"
+                    aria-hidden="true"
+                  />
                 )}
                 {taskStatusLabel(task, stopping)}
               </span>
@@ -99,21 +119,14 @@ export function Turns({
                   : JSON.stringify(task.result.message)}
               </Markdown>
             ) : taskRunning ? (
-              <div className="working-message">
-                {task.id === latestTask?.id
-                  ? eventHistory[task.id]?.rows
-                      .filter((e) => e.kind === "assistant_message")
-                      .map((e) =>
-                        typeof e.payload.text === "string"
-                          ? e.payload.text
-                          : "",
-                      )
-                      .join("\n") || (stopping ? "" : "正在检索资料并生成内容…")
-                  : "处理中…"}
-              </div>
+              streamedMessage || !stopping ? (
+                <div className="working-message">
+                  {streamedMessage || "正在检索资料并生成内容…"}
+                </div>
+              ) : null
             ) : task.status !== "cancelled" ? (
               <div className="task-error">
-                {task.error || "未能生成回复"}
+                <div role="alert">{task.error || "未能生成回复"}</div>
                 <button
                   className="text-button"
                   onClick={() => {
@@ -121,7 +134,7 @@ export function Turns({
                     focusComposer();
                   }}
                 >
-                  重试
+                  编辑指令
                 </button>
               </div>
             ) : null}

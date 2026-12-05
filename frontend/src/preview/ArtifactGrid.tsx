@@ -15,7 +15,7 @@ import {
   ArtifactValueInput,
 } from "./ArtifactEditControls";
 import type { ArtifactEditing } from "./useArtifactEditing";
-import "../artifact-grid.css";
+import "./artifact-grid.css";
 
 type Props = {
   grids: ArtifactGridData[];
@@ -30,6 +30,11 @@ type Props = {
   onOpenSource: (source: Citation, cellAddress: string) => void;
 };
 
+type ReviewSelection = {
+  address: string;
+  openedBy?: "keyboard" | "pointer";
+};
+
 function findCell(viewport: HTMLElement | null, address: string) {
   return viewport?.querySelector<HTMLElement>(
     `[data-address="${CSS.escape(address)}"]`,
@@ -41,7 +46,6 @@ function CellReview({
   docs,
   reviewed,
   reviewId,
-  focusOnOpen,
   onClose,
   onMarkReviewed,
   onOpenSource,
@@ -51,18 +55,11 @@ function CellReview({
   docs: Doc[];
   reviewed: boolean;
   reviewId: string;
-  focusOnOpen: boolean;
   onClose: () => void;
   onMarkReviewed: () => void;
   onOpenSource: (source: Citation) => void;
   onEdit?: () => void;
 }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-
-  useEffect(() => {
-    if (focusOnOpen) heading.current?.focus();
-  }, [focusOnOpen, patch.address]);
-
   return (
     <section
       className="grid-review"
@@ -70,7 +67,7 @@ function CellReview({
       aria-labelledby={`${reviewId}-cell`}
     >
       <div className="grid-review-heading">
-        <h3 ref={heading} tabIndex={-1} id={`${reviewId}-cell`}>
+        <h3 tabIndex={-1} id={`${reviewId}-cell`}>
           {addressLabel(patch.address)}
         </h3>
         <button
@@ -108,7 +105,7 @@ function CellReview({
               >
                 <figcaption>
                   <div className="grid-review-origin" id={sourceLabelId}>
-                    <strong>{name}</strong>
+                    <strong title={name}>{name}</strong>
                     <span title={source.address}>{location}</span>
                   </div>
                   {!taskInput && (
@@ -200,8 +197,8 @@ export function ArtifactGrid({
     () =>
       (initialAddress && gridIdsByAddress.get(initialAddress)) || grids[0]?.id,
   );
-  const [selection, setSelection] = useState(() =>
-    initialAddress ? { address: initialAddress, focus: false } : undefined,
+  const [selection, setSelection] = useState<ReviewSelection | undefined>(() =>
+    initialAddress ? { address: initialAddress } : undefined,
   );
   const [editingAddress, setEditingAddress] = useState<string>();
   const activeAddress = selection?.address;
@@ -221,6 +218,14 @@ export function ArtifactGrid({
         inline: "nearest",
       });
   }, [initialAddress]);
+
+  useEffect(() => {
+    if (selection?.openedBy === "keyboard") {
+      document.getElementById(`${reviewId}-cell`)?.focus();
+    } else if (selection?.openedBy === "pointer") {
+      document.getElementById(reviewId)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [reviewId, selection]);
 
   function closeReview(address: string) {
     setSelection(undefined);
@@ -256,6 +261,7 @@ export function ArtifactGrid({
                   type="button"
                   key={id}
                   aria-pressed={grid.id === id}
+                  title={label}
                   onClick={() => {
                     if (id === grid.id) return;
                     setGridId(id);
@@ -398,7 +404,8 @@ export function ArtifactGrid({
                                 }
                                 setSelection({
                                   address: patch.address,
-                                  focus: event.detail === 0,
+                                  openedBy:
+                                    event.detail === 0 ? "keyboard" : "pointer",
                                 });
                               }}
                             >
@@ -425,7 +432,6 @@ export function ArtifactGrid({
           docs={docs}
           reviewed={reviewed.has(activePatch.address)}
           reviewId={reviewId}
-          focusOnOpen={!!selection?.focus}
           onClose={() => closeReview(activePatch.address)}
           onMarkReviewed={() => {
             onMarkReviewed(activePatch.address);

@@ -1,8 +1,9 @@
-import { ArrowLeft, ArrowUp, Download, LoaderCircle, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowUp, Download, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Doc } from "../api";
 import { DocumentContent } from "../DocumentContent";
 import { Sheet } from "../Sheet";
+import { Loading } from "../workspace/WorkspaceFeedback";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import { ArtifactVersions } from "./ArtifactEditControls";
 import { ArtifactGrid } from "./ArtifactGrid";
@@ -47,6 +48,7 @@ export function PreviewDialog({
   onUseTemplate,
   onCite,
 }: PreviewProps) {
+  const titleId = useId();
   const [previewTab, setPreviewTab] = useState<
     "original" | "content" | "evidence" | "grid" | null
   >(null);
@@ -108,7 +110,7 @@ export function PreviewDialog({
         className={`preview-dialog${isPdf ? " pdf-preview" : ""}${isEditableArtifact ? " artifact-preview" : ""}`}
         role="dialog"
         aria-modal="true"
-        aria-label="预览"
+        aria-labelledby={titleId}
       >
         <div className="dialog-heading">
           {hasBack && (
@@ -122,7 +124,9 @@ export function PreviewDialog({
             </button>
           )}
           <div>
-            <h2>{name || "加载中…"}</h2>
+            <h2 id={titleId} title={name}>
+              {name ?? (target.kind === "artifact" ? "生成文件预览" : "文件预览")}
+            </h2>
           </div>
           <button
             className="icon-button"
@@ -198,10 +202,7 @@ export function PreviewDialog({
               {previewError}
             </p>
           ) : !preview ? (
-            <div className="loading">
-              <LoaderCircle className="spin" />
-              加载中…
-            </div>
+            <Loading />
           ) : (
             <>
               {hasGridView && (
@@ -256,11 +257,12 @@ export function PreviewDialog({
               {showContent &&
                 (preview.blocks.length ? (
                   <DocumentContent
+                    key={preview.offset}
                     blocks={preview.blocks}
                     highlighted={target.address}
                     asBlocks={hasGrid}
                     selection={citeSelection}
-                    onSelect={onCite ? setCiteSelection : undefined}
+                    onSelect={onCite && !loading ? setCiteSelection : undefined}
                   />
                 ) : (
                   <p className="panel-empty">
@@ -270,7 +272,7 @@ export function PreviewDialog({
             </>
           )}
         </div>
-        {onCite && preview && showContent && preview.blocks.length > 0 && (
+        {onCite && preview && !loading && showContent && preview.blocks.length > 0 && (
           <CiteBar
             selection={citeSelection}
             onClear={() => setCiteSelection(null)}
@@ -294,7 +296,10 @@ export function PreviewDialog({
               <PreviewPagination
                 offset={preview.offset ?? 0}
                 total={preview.total}
-                onPage={setOffset}
+                onPage={(offset) => {
+                  setCiteSelection(null);
+                  setOffset(offset);
+                }}
                 loading={loading}
               />
             )}

@@ -87,7 +87,8 @@ src/folio/
   config.py        环境变量与默认配置
 frontend/          React 19 + TypeScript + Vite visionOS 分层玻璃工作台
   src/workspace/   工作区导航和 Spotlight 全局搜索
-  src/preview/     生成文件网格预览、逐格原文核对、在线微调与版本切换
+  src/preview/     生成文件网格预览（含 artifact-grid.css）、逐格原文核对、在线微调与版本切换
+  src/settings/    外观、模型与高级运行参数（含 advanced-runtime.css）
 scripts/           命令行演示脚本与全流程准确率/响应时间验收脚本
 tests/             Deep Agents 调度闭环、文档读写与界面隔离验收测试
 ```

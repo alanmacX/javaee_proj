@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -28,6 +29,7 @@ type Options = {
   showModelSettings: () => void;
   fail: (error: unknown) => void;
   clearError: () => void;
+  notify: (notice: string) => void;
   refreshResources: () => Promise<void>;
 };
 
@@ -40,10 +42,13 @@ export function useConversation({
   showModelSettings,
   fail,
   clearError,
+  notify,
   refreshResources,
 }: Options) {
   const [selected, setSelected] = useState("");
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [loadingTasks, setLoadingTasks] = useState(false);
+  const [titleRequestId, setTitleRequestId] = useState("");
   const [templateId, setTemplateId] = useState("");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -62,6 +67,15 @@ export function useConversation({
   const currentTitle =
     conversations.find((item) => item.id === selected)?.title || "新对话";
 
+  const updateTitle = useCallback(
+    ({ id, title }: Pick<Conversation, "id" | "title">) => {
+      setConversations((old) =>
+        old.map((item) => (item.id === id ? { ...item, title } : item)),
+      );
+    },
+    [setConversations],
+  );
+
   const { eventHistory, resetEvents } = useTaskStream({
     scope,
     conversationId: selected,
@@ -75,12 +89,6 @@ export function useConversation({
           task.id === taskId && running(task)
             ? { ...task, status: "running" }
             : task,
-        ),
-      ),
-    onTitle: (updated) =>
-      setConversations((old) =>
-        old.map((item) =>
-          item.id === updated.id ? { ...item, title: updated.title } : item,
         ),
       ),
   });
@@ -128,6 +136,7 @@ export function useConversation({
     if (!session) return;
     currentConversation.current = session.id;
     setSelected(session.id);
+    setLoadingTasks(true);
     setTemplateId(session.template_id || "");
   }, [conversationKey, conversations, loading, scope]);
 
@@ -147,8 +156,11 @@ export function useConversation({
     })
       .then((session) => {
         if (!current()) return;
+        updateTitle(session);
+        const history = session.tasks ?? [];
+        if (history.length === 1 && running(history[0]))
+          setTitleRequestId(session.id);
         setTasks((local) => {
-          const history = session.tasks || [];
           const live = new Map(local.map((task) => [task.id, task]));
           const merged = history.map((task) => {
             const newer = live.get(task.id);
@@ -160,9 +172,35 @@ export function useConversation({
       })
       .catch((error: unknown) => {
         if (current()) fail(error);
+      })
+      .finally(() => {
+        if (current()) setLoadingTasks(false);
       });
     return () => controller.abort();
-  }, [scope, selected, fail]);
+  }, [scope, selected, fail, updateTitle]);
+
+  useEffect(() => {
+    if (!titleRequestId || titleRequestId !== selected || scope.signal.aborted)
+      return;
+    const controller = new AbortController();
+    const current = () =>
+      !controller.signal.aborted && !scope.signal.aborted;
+    // Title generation belongs to the conversation and may finish after the task stream ends.
+    workspaceRequest<Conversation>(scope, `/conversations/${selected}/title`, {
+      method: "POST",
+      signal: controller.signal,
+    })
+      .then((session) => {
+        if (current()) updateTitle(session);
+      })
+      .catch(() => {
+        if (current()) fail(new Error("无法刷新对话标题"));
+      })
+      .finally(() => {
+        if (current()) setTitleRequestId("");
+      });
+    return () => controller.abort();
+  }, [scope, selected, titleRequestId, fail, updateTitle]);
 
   function selectConversation(conversation?: Conversation) {
     const id = conversation?.id ?? "";
@@ -170,6 +208,8 @@ export function useConversation({
     if (id) localStorage.setItem(conversationKey, id);
     else localStorage.removeItem(conversationKey);
     setSelected(id);
+    setLoadingTasks(!!id);
+    setTitleRequestId("");
     setTasks([]);
     resetEvents();
     setTemplateId(conversation?.template_id || "");
@@ -199,6 +239,7 @@ export function useConversation({
       if (currentConversation.current === id) selectConversation();
       setConversations((old) => old.filter((item) => item.id !== id));
       setRemovalTarget(null);
+      notify("已删除对话");
     } catch (error) {
       if (!scope.signal.aborted) {
         setRemovalError(error instanceof Error ? error.message : "删除失败");
@@ -220,7 +261,8 @@ export function useConversation({
   }
 
   async function send() {
-    if (!draft.trim() || sending || active || scope.signal.aborted) return;
+    if (!draft.trim() || sending || loadingTasks || active || scope.signal.aborted)
+      return;
     if (!provider?.configured) {
       showModelSettings();
       return;
@@ -258,11 +300,18 @@ export function useConversation({
         ...old.filter((item) => item.id !== task.id),
         { ...task, artifacts: [] },
       ]);
-      const title = task.conversation_title;
-      if (title)
-        setConversations((old) =>
-          old.map((item) => (item.id === id ? { ...item, title } : item)),
-        );
+      setConversations((old) =>
+        old.map((item) =>
+          item.id === id
+            ? {
+                ...item,
+                title: task.conversation_title ?? item.title,
+                template_id: templateId || null,
+              }
+            : item,
+        ),
+      );
+      if (!tasks.length) setTitleRequestId(id);
       setDraft("");
     } catch (error) {
       fail(error);
@@ -292,6 +341,7 @@ export function useConversation({
   return {
     selected,
     tasks,
+    loadingTasks,
     active,
     stopping,
     latestTask,

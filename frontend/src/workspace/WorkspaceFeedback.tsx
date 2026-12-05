@@ -20,8 +20,8 @@ export function ErrorBanner({
 
 export function Loading() {
   return (
-    <div className="loading">
-      <LoaderCircle className="spin" />
+    <div className="loading" role="status">
+      <LoaderCircle className="spin" size="var(--icon-lg)" aria-hidden="true" />
       加载中…
     </div>
   );

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import type { Block } from "./api";
 import { addressLabel } from "./library/documentLabels";
 import type { CiteSelection } from "./preview/CiteBar";
@@ -22,6 +22,15 @@ const STRUCTURAL_ADDR_RE =
   /^(?:paragraph:\d+|line:\d+\/offset:\d+|heading:\d+\/level:\d+|code:\d+\/offset:\d+|header:\d+\/paragraph:\d+|footer:\d+\/paragraph:\d+|table:\d+\/.*|.+!\$?[A-Za-z]+\$?\d+)$/;
 
 type CellCoord = { sheet: string; row: number; col: number };
+
+function selectWithKeyboard(
+  event: KeyboardEvent<HTMLElement>,
+  select: (extend: boolean) => void,
+) {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  select(event.shiftKey);
+}
 
 export function DocumentContent({
   blocks,
@@ -153,6 +162,15 @@ export function DocumentContent({
           const lookup = new Map(
             cells.map((cell) => [`${cell.row}:${cell.column}`, cell.block]),
           );
+          function selectCell(row: number, col: number, extend: boolean) {
+            const coord = { sheet: name, row, col };
+            if (extend && sheetAnchor?.sheet === name) {
+              emitSheetRange(name, lookup, sheetAnchor, coord);
+            } else {
+              setSheetAnchor(coord);
+              emitSheetRange(name, lookup, coord, coord);
+            }
+          }
           return (
             <section
               key={name}
@@ -160,7 +178,12 @@ export function DocumentContent({
               data-columns={columns.length}
             >
               <h3>{name}</h3>
-              <div className="worksheet-scroll">
+              <div
+                className="worksheet-scroll"
+                tabIndex={0}
+                role="region"
+                aria-label={name}
+              >
                 <table aria-label={`${name} · 表格内容`}>
                   <thead>
                     <tr>
@@ -194,21 +217,19 @@ export function DocumentContent({
                               className={cls}
                               data-address={addr}
                               title={addr}
+                              tabIndex={onSelect && block ? 0 : undefined}
+                              onKeyDown={
+                                onSelect && block
+                                  ? (event) => selectWithKeyboard(event, (extend) => {
+                                      selectCell(row, column, extend);
+                                    })
+                                  : undefined
+                              }
                               onMouseDown={(e) => {
-                                if (!onSelect) return;
-                                const coord = { sheet: name, row, col: column };
-                                if (e.shiftKey && sheetAnchor?.sheet === name) {
-                                  emitSheetRange(
-                                    name,
-                                    lookup,
-                                    sheetAnchor,
-                                    coord,
-                                  );
-                                } else {
-                                  setSheetAnchor(coord);
+                                if (!onSelect || e.button !== 0) return;
+                                if (!e.shiftKey || sheetAnchor?.sheet !== name)
                                   setDragging(true);
-                                  emitSheetRange(name, lookup, coord, coord);
-                                }
+                                selectCell(row, column, e.shiftKey);
                               }}
                               onMouseEnter={() => {
                                 if (
@@ -253,6 +274,16 @@ export function DocumentContent({
           <div
             key={`${block.address}-${index}`}
             data-address={block.address}
+            role={onSelect ? "button" : undefined}
+            aria-pressed={onSelect ? isSelected(block.address) : undefined}
+            tabIndex={onSelect ? 0 : undefined}
+            onKeyDown={
+              onSelect
+                ? (event) => selectWithKeyboard(event, (extend) => {
+                    selectBlockAt(index, extend);
+                  })
+                : undefined
+            }
             onClick={(e) => selectBlockAt(index, e.shiftKey)}
             className={`block-row ${isHighlighted(block.address) ? "highlighted" : ""} ${isSelected(block.address) ? "selected-cite" : ""} ${onSelect ? "citeable" : ""}`}
           >
@@ -303,7 +334,13 @@ export function DocumentContent({
             cells.map((cell) => [`${cell.row}:${cell.column}`, cell]),
           );
           return (
-            <div className="word-table-scroll" key={`table-${topTable}`}>
+            <div
+              className="word-table-scroll"
+              key={`table-${topTable}`}
+              tabIndex={0}
+              role="region"
+              aria-label={`文档表格 ${Number(topTable) + 1}`}
+            >
               <table aria-label={`文档表格 ${Number(topTable) + 1}`}>
                 <tbody>
                   {rows.map((row) => (
@@ -315,6 +352,14 @@ export function DocumentContent({
                           <td
                             key={column}
                             data-address={addr}
+                            tabIndex={onSelect && entry ? 0 : undefined}
+                            onKeyDown={
+                              onSelect && entry
+                                ? (event) => selectWithKeyboard(event, (extend) => {
+                                    selectBlockAt(entry.index, extend);
+                                  })
+                                : undefined
+                            }
                             onClick={(e) => {
                               if (entry) selectBlockAt(entry.index, e.shiftKey);
                             }}
@@ -343,6 +388,16 @@ export function DocumentContent({
           <div
             key={`${block.address}-${index}`}
             data-address={block.address}
+            role={onSelect ? "button" : undefined}
+            aria-pressed={onSelect ? isSelected(block.address) : undefined}
+            tabIndex={onSelect ? 0 : undefined}
+            onKeyDown={
+              onSelect
+                ? (event) => selectWithKeyboard(event, (extend) => {
+                    selectBlockAt(index, extend);
+                  })
+                : undefined
+            }
             onClick={(e) => selectBlockAt(index, e.shiftKey)}
             className={`reading-block ${isHighlighted(block.address) ? "highlighted" : ""} ${isSelected(block.address) ? "selected-cite" : ""} ${onSelect ? "citeable" : ""}`}
           >

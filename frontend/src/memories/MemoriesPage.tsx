@@ -46,6 +46,7 @@ export function MemoriesPage({
             <button
               key={memory.id}
               className="memory-row"
+              aria-label={`编辑常用信息 ${memory.label}`}
               ref={memory.id === focusRequest?.id ? focusedRow : undefined}
               data-search-match={memory.id === focusRequest?.id || undefined}
               onClick={() =>
@@ -57,9 +58,9 @@ export function MemoriesPage({
                 })
               }
             >
-              <strong>{memory.label}</strong>
+              <strong title={memory.label}>{memory.label}</strong>
               <p>{memory.value}</p>
-              <span>
+              <span aria-hidden="true">
                 编辑 <ChevronRight size="var(--icon-sm)" />
               </span>
             </button>

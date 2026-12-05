@@ -1,4 +1,4 @@
-import { BrainCircuit, Check, Circle, X } from "lucide-react";
+import { BrainCircuit, Check, Circle, LoaderCircle, X } from "lucide-react";
 import type { AgentEvent, Task } from "../api";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import { running, type TaskEventHistory } from "./taskEvents";
@@ -8,11 +8,11 @@ const toolNames: Record<string, string> = {
   list_documents: "查看资料列表",
   read_document: "读取文档",
   search_sources: "检索资料",
-  fill_template: "填写并核对表单",
+  fill_template: "填写并核对待填表格",
   fill_word_from_workbook: "将 Excel 数据填入 Word",
   fill_table_rows: "批量填写 Excel",
   fill_table_from_source: "按来源批量填写 Excel",
-  inspect_form: "查看表单结构",
+  inspect_form: "查看待填表格结构",
   inspect_data_merge: "核对数据类型、口径与覆盖范围",
   generate_table: "生成表格",
   save_extraction: "保存提取结果",
@@ -106,7 +106,7 @@ export function TaskActivity({
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary>
-        {running(task) ? "处理中…" : "执行记录"}
+        执行记录
         {rows.length > 0 && (
           <span>{steps.filter((step) => step.outcome).length} 步</span>
         )}
@@ -138,8 +138,18 @@ export function TaskActivity({
             </div>
           );
         })}
+        {open && !running(task) && !loaded && !error && (
+          <div className="activity-row" role="status">
+            <LoaderCircle
+              size="var(--icon-sm)"
+              className="spin"
+              aria-hidden="true"
+            />
+            正在加载执行记录…
+          </div>
+        )}
         {loaded && steps.length === 0 && <p>未调用工具</p>}
-        {error && <p className="inline-error">{error}</p>}
+        {error && <p className="inline-error" role="alert">{error}</p>}
       </div>
     </details>
   );

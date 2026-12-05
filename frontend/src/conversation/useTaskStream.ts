@@ -1,10 +1,9 @@
 import { useEffect, useEffectEvent, useState } from "react";
-import type { AgentEvent, Conversation, Task } from "../api";
-import {
-  workspaceRequest,
-  type WorkspaceScope,
-} from "../workspace/useWorkspaceDirectory";
-import { readTaskEvents, running, type TaskEventHistory } from "./taskEvents";
+import type { AgentEvent, Task } from "../api";
+import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
+import { running, type TaskEventHistory } from "./taskEvents";
+
+const retryDelays = [750, 1500, 3000, 5000];
 
 type Options = {
   scope: WorkspaceScope;
@@ -12,7 +11,6 @@ type Options = {
   latestTask: Task | undefined;
   onTask: (task: Task) => void;
   onRunning: (taskId: string) => void;
-  onTitle: (title: Pick<Conversation, "id" | "title">) => void;
   refreshResources: () => Promise<void>;
   fail: (error: unknown) => void;
 };
@@ -23,49 +21,40 @@ export function useTaskStream({
   latestTask,
   onTask,
   onRunning,
-  onTitle,
   refreshResources,
   fail,
 }: Options) {
   const [eventHistory, setEventHistory] = useState<
     Record<string, TaskEventHistory>
   >({});
-  const isInitiallyRunning = useEffectEvent(
-    () => !!latestTask && running(latestTask),
-  );
   const updateTask = useEffectEvent(onTask);
   const markRunning = useEffectEvent(onRunning);
-  const updateTitle = useEffectEvent(onTitle);
   const reloadResources = useEffectEvent(refreshResources);
   const reportError = useEffectEvent(fail);
-  const taskId = latestTask?.id;
+  const taskId = latestTask && running(latestTask) ? latestTask.id : undefined;
 
   useEffect(() => {
-    if (
-      !taskId ||
-      !conversationId ||
-      !isInitiallyRunning() ||
-      scope.signal.aborted
-    )
+    if (!taskId || !conversationId || scope.signal.aborted) return;
+    if (typeof EventSource === "undefined") {
+      reportError(
+        new Error("当前浏览器无法接收任务进度，请刷新页面查看任务状态"),
+      );
       return;
+    }
+
     const id = taskId;
-    const controller = new AbortController();
-    const path = `/tasks/${id}`;
     let source: EventSource | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    let finish: ReturnType<typeof setTimeout> | undefined;
     let cursor = 0;
-    let failures = 0;
-    let terminal = false;
-    let reconnectedAfterTerminal = false;
+    let attempts = 0;
+    let disposed = false;
     let changedResources = false;
-    const alive = () => !controller.signal.aborted && !scope.signal.aborted;
+    const alive = () => !disposed && !scope.signal.aborted;
 
     function close() {
       source?.close();
       source = undefined;
       clearTimeout(retry);
-      clearTimeout(finish);
     }
 
     function accept(rows: AgentEvent[]) {
@@ -80,7 +69,7 @@ export function useTaskStream({
         ...old,
         [id]: {
           rows: [...(old[id]?.rows ?? []), ...fresh],
-          complete: terminal,
+          complete: false,
         },
       }));
       for (const event of fresh) {
@@ -97,95 +86,60 @@ export function useTaskStream({
 
     function receiveTask(task: Task) {
       updateTask(task);
-      if (running(task) || terminal) return;
-      terminal = true;
-      clearTimeout(retry);
+      if (running(task)) return;
+      close();
       setEventHistory((old) => ({
         ...old,
         [id]: { rows: old[id]?.rows ?? [], complete: true },
       }));
       if (changedResources)
         reloadResources().catch((error) => {
-          if (alive()) reportError(error);
+          if (!scope.signal.aborted) reportError(error);
         });
-      // The stream may still deliver a generated title before its done event.
-      finish = setTimeout(close, 12000);
     }
 
     function scheduleRetry() {
-      if (!alive() || terminal) return;
-      const delay = Math.min(750 * 2 ** failures, 5000);
-      failures = Math.min(failures + 1, 4);
-      retry = setTimeout(poll, delay);
-    }
-
-    async function poll() {
-      if (!alive() || terminal) return;
-      try {
-        const options = { signal: controller.signal };
-        const task = await workspaceRequest<Task>(scope, path, options);
-        const rows = await readTaskEvents(scope, id, cursor, controller.signal);
-        if (!alive()) return;
-        accept(rows);
-        receiveTask(task);
-        if (typeof EventSource !== "undefined") {
-          // A recovered terminal task gets at most one final stream for its title.
-          connect();
-        } else {
-          scheduleRetry();
-        }
-      } catch {
-        scheduleRetry();
+      const delay = retryDelays[attempts];
+      if (delay === undefined) {
+        reportError(new Error("任务进度连接已中断，请刷新页面查看任务状态"));
+        return;
       }
+      attempts += 1;
+      retry = setTimeout(connect, delay);
     }
 
     function connect() {
       if (!alive()) return;
-      if (terminal) {
-        if (reconnectedAfterTerminal) return;
-        reconnectedAfterTerminal = true;
-        clearTimeout(finish);
-        finish = setTimeout(close, 12000);
-      }
       const connection = new EventSource(
-        `${scope.base}${path}/stream?after=${cursor}`,
+        `${scope.base}/tasks/${id}/stream?after=${cursor}`,
       );
       source = connection;
       const current = () => alive() && source === connection;
-      connection.onopen = () => {
-        if (current()) failures = 0;
-      };
       connection.addEventListener("events", (event) => {
         if (current()) accept(JSON.parse(event.data) as AgentEvent[]);
       });
       connection.addEventListener("task", (event) => {
         if (current()) receiveTask(JSON.parse(event.data) as Task);
       });
-      connection.addEventListener("title", (event) => {
-        if (current())
-          updateTitle(
-            JSON.parse(event.data) as Pick<Conversation, "id" | "title">,
-          );
-      });
       connection.addEventListener("done", () => {
-        if (current()) close();
+        if (!current()) return;
+        close();
+        scheduleRetry();
       });
       connection.onerror = () => {
         if (!current()) return;
         close();
-        if (terminal) connect();
-        else scheduleRetry();
+        scheduleRetry();
       };
     }
 
     function dispose() {
-      controller.abort();
+      disposed = true;
       close();
     }
 
     scope.signal.addEventListener("abort", dispose, { once: true });
-    if (typeof EventSource !== "undefined") connect();
-    else scheduleRetry();
+    connect();
     return () => {
       scope.signal.removeEventListener("abort", dispose);
       dispose();

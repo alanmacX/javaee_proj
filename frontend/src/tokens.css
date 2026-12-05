@@ -100,7 +100,7 @@
   --color-accent: #4e6079;
   --color-focus: #527caf;
   --color-positive: #4f886f;
-  --color-danger: #a84842;
+  --color-danger: #852d28;
   --color-danger-fill: rgb(168 72 66 / 0.08);
   --color-warning: #856a32;
   --color-warning-fill: rgb(166 124 45 / 0.08);
@@ -194,6 +194,7 @@
   --layout-loading-height: 184px;
   --layout-artifact: 448px;
   --layout-memory-min: 256px;
+  --memory-preview-lines: 3;
   --layout-small-field: 160px;
   --layout-search: 192px;
   --layout-template-select: 196px;
@@ -343,6 +344,7 @@
   --layout-artifact-grid-label: var(--space-46);
   --layout-artifact-grid-height: min(420px, 48dvh);
   --layout-artifact-grid-sources: min(160px, 26dvh);
+  --artifact-grid-value-lines: 3;
   --layout-artifact-preview-height: min(640px, var(--layout-sheet-height));
   --material-artifact-grid-header: #e7e9ec;
   --material-artifact-grid-pending: rgb(72 106 150 / 0.12);
@@ -519,8 +521,8 @@
 
 :root {
   --color-label-primary: #18212b;
-  --color-label-secondary: #343d47;
-  --color-label-tertiary: #424c57;
+  --color-label-secondary: #293440;
+  --color-label-tertiary: #303a46;
 }
 
 :root {
@@ -575,8 +577,8 @@
   --elevation-platter:
     0 4px 16px rgba(0, 0, 0, 0.14),
     inset 0 0.5px 0 rgba(255, 255, 255, 0.09);
-  --material-accent-solid: #4c8bf5;
-  --material-accent-hover: #639bff;
+  --material-accent-solid: #316ad4;
+  --material-accent-hover: #3672df;
   --color-on-accent: #ffffff;
   --tint-doc-word-bg: rgba(86, 152, 255, 0.18);
   --tint-doc-word-fg: #8ec0ff;

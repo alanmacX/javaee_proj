@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
-import { DeleteConversationDialog } from "../conversation/DeleteConversationDialog";
+import { ConfirmDialog } from "../ConfirmDialog";
 import type { useConversation } from "../conversation/useConversation";
+import type { useLibraryActions } from "../library/useLibraryActions";
 import { MemoryDialog } from "../memories/MemoryDialog";
 import type { useMemoryEditor } from "../memories/useMemoryEditor";
 import { PreviewDialog } from "../preview/PreviewDialog";
@@ -19,6 +20,7 @@ type Props = Pick<
   | "onCite"
 > & {
   removal: ReturnType<typeof useConversation>["removal"];
+  libraryRemoval: ReturnType<typeof useLibraryActions>["removal"];
   memory: ReturnType<typeof useMemoryEditor>;
   supplement: ReturnType<typeof useSupplement>;
   preview: ReturnType<typeof usePreview>;
@@ -26,21 +28,45 @@ type Props = Pick<
 
 export function WorkspaceDialogs({
   removal,
+  libraryRemoval,
   memory,
   supplement,
   preview,
   ...previewProps
 }: Props) {
   const { target, hasBack, goBack, closePreview, openPreview } = preview;
+  const libraryTarget = libraryRemoval.target;
+  const removingDocument = libraryTarget?.kind === "document";
   return (
     <>
       {removal.target && (
-        <DeleteConversationDialog
-          title={removal.target.title}
+        <ConfirmDialog
+          title="删除对话"
+          description={`删除「${removal.target.title}」？此操作无法撤销。`}
+          confirmLabel="确认删除"
+          destructive
           busy={removal.busy}
           error={removal.error}
+          fallbackFocus=".sidebar-heading-actions button"
           onCancel={removal.cancelRemoval}
           onConfirm={removal.confirmRemoval}
+        />
+      )}
+      {libraryTarget && (
+        <ConfirmDialog
+          title={removingDocument ? "从资料库删除文件" : "删除提取记录"}
+          description={
+            removingDocument
+              ? `从资料库删除「${libraryTarget.name}」？`
+              : `删除「${libraryTarget.name}」的提取记录？此操作无法撤销。`
+          }
+          confirmLabel="确认删除"
+          destructive
+          busy={libraryRemoval.busy}
+          error={libraryRemoval.error}
+          fallbackFocus=".library-toolbar [aria-pressed='true']"
+          onCancel={libraryRemoval.cancelRemoval}
+          onConfirm={libraryRemoval.confirmRemoval}
         />
       )}
       {supplement.supplement && (

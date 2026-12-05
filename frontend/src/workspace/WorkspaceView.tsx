@@ -93,6 +93,7 @@ export function WorkspaceView({
     showModelSettings: () => showSettings("model"),
     fail,
     clearError: () => setError(""),
+    notify: setNotice,
     refreshResources: resources.refresh,
   });
   const { removal } = conversation;
@@ -109,7 +110,7 @@ export function WorkspaceView({
       );
     }
   });
-  const memory = useMemoryEditor(scope, resources.refresh, setNotice);
+  const memory = useMemoryEditor(scope, resources.refresh, setNotice, fail);
 
   function returnToComposer() {
     closePreview();
@@ -171,7 +172,8 @@ export function WorkspaceView({
       target ||
       supplement.supplement ||
       memory.memoryEdit ||
-      removal.target
+      removal.target ||
+      library.removal.target
     ) || directory.workspaceCreating !== null;
   useEffect(() => {
     if (
@@ -207,12 +209,14 @@ export function WorkspaceView({
     submitting:
       directory.workspaceSaving ||
       removal.busy ||
+      library.removal.busy ||
       memory.memorySaving ||
       supplement.supplementSaving,
     prepareNavigation() {
       setSidebarOpen(false);
       setInspector(false);
       removal.cancelRemoval();
+      library.removal.cancelRemoval();
       memory.setMemoryEdit(null);
       supplement.cancelSupplement();
       directory.setWorkspaceCreating(null);
@@ -276,8 +280,7 @@ export function WorkspaceView({
         }
       />
       {narrowScreen
-        ? sidebarOpen &&
-          !removal.target && (
+        ? sidebarOpen && (
             <Sheet kind="navigation" onDismiss={() => setSidebarOpen(false)}>
               {sidebar}
             </Sheet>
@@ -343,12 +346,10 @@ export function WorkspaceView({
             extractions={resources.extractions}
             memoryDocuments={resources.memoryDocuments}
             uploading={library.uploading}
-            deleting={library.deleting}
             seeding={library.seeding}
             active={!!conversation.active}
             openPreview={openPreview}
-            deleteDocument={library.deleteDocument}
-            removeExtraction={library.removeExtraction}
+            requestRemoval={library.removal.requestRemoval}
             seedCampusSamples={library.seedCampusSamples}
             pickTemplate={library.pickTemplate}
             pickSource={library.pickSource}
@@ -390,6 +391,7 @@ export function WorkspaceView({
       )}
       <WorkspaceDialogs
         removal={removal}
+        libraryRemoval={library.removal}
         supplement={supplement}
         memory={memory}
         preview={preview}

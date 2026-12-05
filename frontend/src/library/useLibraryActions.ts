@@ -16,6 +16,12 @@ type Options = {
   onDeleteDocument: (id: string) => void;
 };
 
+export type LibraryRemoval = {
+  kind: "document" | "extraction";
+  id: string;
+  name: string;
+};
+
 export function useLibraryActions({
   scope,
   refresh,
@@ -28,7 +34,11 @@ export function useLibraryActions({
 }: Options) {
   const [uploading, setUploading] = useState(false);
   const [seeding, setSeeding] = useState(false);
-  const [deleting, setDeleting] = useState("");
+  const [removalTarget, setRemovalTarget] = useState<LibraryRemoval | null>(
+    null,
+  );
+  const [removing, setRemoving] = useState(false);
+  const [removalError, setRemovalError] = useState("");
   const sourceInput = useRef<HTMLInputElement>(null);
   const templateInput = useRef<HTMLInputElement>(null);
   const pickSource = () => sourceInput.current?.click();
@@ -53,7 +63,7 @@ export function useLibraryActions({
         completed++;
       }
       setNotice(
-        `已添加 ${completed} 份${role === "template" ? "表格" : "资料"}`,
+        `已添加 ${completed} 份${role === "template" ? "待填表格" : "资料"}`,
       );
     } catch (error) {
       fail(error);
@@ -88,37 +98,38 @@ export function useLibraryActions({
     }
   }
 
-  async function deleteDocument(doc: Doc) {
-    if (
-      deleting ||
-      scope.signal.aborted ||
-      !window.confirm(`从资料库删除《${doc.name}》？`)
-    )
-      return;
-    setDeleting(doc.id);
+  function requestRemoval(target: LibraryRemoval) {
+    setRemovalTarget(target);
+    setRemovalError("");
+  }
+
+  function cancelRemoval() {
+    if (!removing) setRemovalTarget(null);
+  }
+
+  async function confirmRemoval() {
+    if (!removalTarget || removing || scope.signal.aborted) return;
+    const { id, kind } = removalTarget;
+    setRemoving(true);
+    setRemovalError("");
     setError("");
     try {
-      await workspaceRequest(scope, `/documents/${doc.id}`, {
+      const path = kind === "document" ? "/documents" : "/extractions";
+      await workspaceRequest(scope, `${path}/${id}`, {
         method: "DELETE",
       });
       if (scope.signal.aborted) return;
-      onDeleteDocument(doc.id);
-      setNotice("已从资料库删除");
-      await refresh();
+      if (kind === "document") onDeleteDocument(id);
+      await refresh().catch(fail);
+      if (scope.signal.aborted) return;
+      setRemovalTarget(null);
+      setNotice(kind === "document" ? "已从资料库删除" : "已删除提取记录");
     } catch (error) {
-      fail(error);
+      if (!scope.signal.aborted) {
+        setRemovalError(error instanceof Error ? error.message : "删除失败");
+      }
     } finally {
-      if (!scope.signal.aborted) setDeleting("");
-    }
-  }
-
-  async function removeExtraction(id: string) {
-    if (scope.signal.aborted) return;
-    try {
-      await workspaceRequest(scope, `/extractions/${id}`, { method: "DELETE" });
-      await refresh();
-    } catch (error) {
-      fail(error);
+      if (!scope.signal.aborted) setRemoving(false);
     }
   }
 
@@ -131,8 +142,13 @@ export function useLibraryActions({
     uploading,
     seeding,
     seedCampusSamples,
-    deleting,
-    deleteDocument,
-    removeExtraction,
+    removal: {
+      target: removalTarget,
+      busy: removing,
+      error: removalError,
+      requestRemoval,
+      cancelRemoval,
+      confirmRemoval,
+    },
   };
 }

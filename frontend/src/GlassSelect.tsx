@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown } from "lucide-react";
 
@@ -10,33 +10,54 @@ export function GlassSelect({
   options,
   onChange,
   label,
+  triggerLabel,
+  triggerId,
+  descriptionId,
+  iconOnly = false,
+  openState,
   disabled = false,
 }: {
   value: string;
   options: Option[];
   onChange: (value: string) => void;
   label: string;
+  triggerLabel?: string;
+  triggerId?: string;
+  descriptionId?: string;
+  iconOnly?: boolean;
+  openState?: { open: boolean; onChange: (open: boolean) => void };
   disabled?: boolean;
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const open = !disabled && options.length > 0 && (openState?.open ?? menuOpen);
+  const setOpen = openState?.onChange ?? setMenuOpen;
   const [position, setPosition] = useState({
     left: 0,
     top: 0,
     width: 0,
     maxHeight: 0,
   });
-  const [active, setActive] = useState(0);
+  const [highlighted, setHighlighted] = useState<number | null>(null);
   const selected = options.findIndex((option) => option.value === value);
-  function close() {
+  const displayLabel = triggerLabel ?? (options[selected]?.label || label);
+  const active = Math.min(
+    highlighted ?? Math.max(0, selected),
+    options.length - 1,
+  );
+  const closeMenu = useCallback(() => {
+    setHighlighted(null);
     setOpen(false);
+  }, [setOpen]);
+  function close() {
+    closeMenu();
     trigger.current?.focus();
   }
   function show(last = false) {
     if (disabled || !options.length) return;
-    setActive(last ? options.length - 1 : Math.max(0, selected));
+    setHighlighted(last ? options.length - 1 : null);
     setOpen(true);
   }
   useLayoutEffect(() => {
@@ -89,7 +110,7 @@ export function GlassSelect({
         !menu.current?.contains(event.target as Node) &&
         !trigger.current?.contains(event.target as Node)
       )
-        setOpen(false);
+        closeMenu();
     };
     document.addEventListener("pointerdown", outside);
     window.addEventListener("resize", place);
@@ -102,7 +123,7 @@ export function GlassSelect({
       window.removeEventListener("resize", place);
       document.removeEventListener("scroll", scroll, true);
     };
-  }, [open, position.width]);
+  }, [open, position.width, closeMenu]);
   useLayoutEffect(() => {
     if (open)
       document
@@ -113,9 +134,12 @@ export function GlassSelect({
     <>
       <button
         ref={trigger}
+        id={triggerId}
         type="button"
         className="glass-select"
         aria-label={label}
+        aria-describedby={descriptionId}
+        title={iconOnly ? label : displayLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
@@ -128,7 +152,7 @@ export function GlassSelect({
           }
         }}
       >
-        <span>{options[selected]?.label || label}</span>
+        {!iconOnly && <span>{displayLabel}</span>}
         <ChevronDown size="var(--icon-sm)" />
       </button>
       {open &&
@@ -144,8 +168,11 @@ export function GlassSelect({
             aria-activedescendant={`${id}-${active}`}
             style={position}
             onBlur={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget))
-                setOpen(false);
+              if (
+                event.relatedTarget !== trigger.current &&
+                !event.currentTarget.contains(event.relatedTarget)
+              )
+                closeMenu();
             }}
             onKeyDown={(event) => {
               event.stopPropagation();
@@ -156,12 +183,12 @@ export function GlassSelect({
                 ["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)
               ) {
                 event.preventDefault();
-                setActive((index) =>
+                setHighlighted(
                   event.key === "Home"
                     ? 0
                     : event.key === "End"
                       ? options.length - 1
-                      : (index +
+                      : (active +
                           (event.key === "ArrowDown" ? 1 : -1) +
                           options.length) %
                         options.length,
@@ -176,7 +203,7 @@ export function GlassSelect({
                     .toLocaleLowerCase()
                     .startsWith(event.key.toLocaleLowerCase()),
                 );
-                if (next >= 0) setActive(next);
+                if (next >= 0) setHighlighted(next);
               }
             }}
           >
@@ -187,7 +214,7 @@ export function GlassSelect({
                 role="option"
                 aria-selected={option.value === value}
                 className={`glass-menu-option ${index === active ? "active" : ""}`}
-                onPointerMove={() => setActive(index)}
+                onPointerMove={() => setHighlighted(index)}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
                   close();

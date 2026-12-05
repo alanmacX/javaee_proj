@@ -1,4 +1,4 @@
-import { Search } from "lucide-react";
+import { Search, X } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -25,15 +25,7 @@ export function useSpotlight(workspace: string) {
   useEffect(close, [close, workspace]);
 
   useEffect(() => {
-    // Window capture gives the topmost dialog priority over existing sheets.
     function onKeyDown(event: KeyboardEvent) {
-      if (open && (event.key === "Escape" || event.key === "Tab")) {
-        event.stopPropagation();
-        if (event.isComposing || event.keyCode === 229) return;
-        event.preventDefault();
-        if (event.key === "Escape") close();
-        return;
-      }
       if (
         event.key.toLowerCase() !== "k" ||
         !(event.ctrlKey || event.metaKey) ||
@@ -49,7 +41,7 @@ export function useSpotlight(workspace: string) {
     }
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [close, open, workspace]);
+  }, [workspace]);
 
   return { open, show, close };
 }
@@ -106,6 +98,7 @@ function SpotlightDialog({
 }: Omit<SpotlightProps, "open">) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const beganOutside = useRef(false);
   const list = useId();
   const [value, setValue] = useState("");
@@ -132,8 +125,27 @@ function SpotlightDialog({
     const element = dialog.current!;
     element.showModal();
     input.current?.focus();
-    return () => element.close();
-  }, []);
+
+    // The native modal is above any open Sheet, which also handles these keys.
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape" && event.key !== "Tab") return;
+      event.stopPropagation();
+      if (event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      if (event.key === "Escape") {
+        element.close();
+        onClose();
+      } else {
+        (event.target === input.current ? closeButton : input).current?.focus();
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, true);
+      element.close();
+    };
+  }, [onClose]);
 
   useEffect(() => {
     if (active)
@@ -186,35 +198,49 @@ function SpotlightDialog({
       }}
     >
       <div className="spotlight-panel">
-        <label className="spotlight-field">
-          <Search size="var(--icon-lg)" aria-hidden="true" />
-          <input
-            ref={input}
-            role="combobox"
-            aria-label="搜索工作区"
-            aria-autocomplete="list"
-            aria-expanded={rows.length > 0}
-            aria-controls={list}
-            aria-activedescendant={active}
-            placeholder="搜索工作区"
-            autoComplete="off"
-            spellCheck={false}
-            value={value}
-            onChange={(event) => {
-              if (event.target.value.trim() !== value.trim()) setSelected(0);
-              setValue(event.target.value);
-            }}
-            onCompositionStart={() => setComposing(true)}
-            onCompositionEnd={(event) => {
-              setComposing(false);
-              setValue(event.currentTarget.value);
-              setSelected(0);
-            }}
-            onKeyDown={onInputKeyDown}
-          />
-        </label>
+        <div className="spotlight-search">
+          <label className="spotlight-field">
+            <Search size="var(--icon-lg)" aria-hidden="true" />
+            <input
+              ref={input}
+              role="combobox"
+              aria-label="搜索工作区"
+              aria-autocomplete="list"
+              aria-expanded={rows.length > 0}
+              aria-controls={list}
+              aria-activedescendant={active}
+              placeholder="搜索工作区"
+              autoComplete="off"
+              spellCheck={false}
+              value={value}
+              onChange={(event) => {
+                if (event.target.value.trim() !== value.trim()) setSelected(0);
+                setValue(event.target.value);
+              }}
+              onCompositionStart={() => setComposing(true)}
+              onCompositionEnd={(event) => {
+                setComposing(false);
+                setValue(event.currentTarget.value);
+                setSelected(0);
+              }}
+              onKeyDown={onInputKeyDown}
+            />
+          </label>
+          <button
+            className="icon-button"
+            type="button"
+            aria-label="关闭搜索"
+            onClick={dismiss}
+            ref={closeButton}
+          >
+            <X size="var(--icon-md)" />
+          </button>
+        </div>
         {message && (
-          <div className="spotlight-status" role="status">
+          <div
+            className="spotlight-status"
+            role={search && "error" in search ? "alert" : "status"}
+          >
             {message}
           </div>
         )}
@@ -245,8 +271,8 @@ function SpotlightDialog({
                       onClick={() => select(result)}
                     >
                       <div className="spotlight-result-heading">
-                        <span>{title}</span>
-                        {location && <small>{location}</small>}
+                        <span title={title}>{title}</span>
+                        {location && <small title={location}>{location}</small>}
                       </div>
                       {detail && (
                         <div className="spotlight-result-detail">{detail}</div>

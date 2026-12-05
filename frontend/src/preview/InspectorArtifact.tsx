@@ -1,8 +1,9 @@
-import { ArrowLeft, Download, LoaderCircle, Maximize2, X } from "lucide-react";
-import { useState } from "react";
+import { ArrowLeft, Download, Maximize2, X } from "lucide-react";
+import { useId, useState } from "react";
 import type { Citation, Doc } from "../api";
 import { DocumentContent } from "../DocumentContent";
 import { Sheet } from "../Sheet";
+import { Loading } from "../workspace/WorkspaceFeedback";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import { ArtifactVersions } from "./ArtifactEditControls";
 import { ArtifactGrid } from "./ArtifactGrid";
@@ -34,6 +35,7 @@ export function InspectorArtifact({
   onExpand: (target: Target) => void;
   onClose: () => void;
 }) {
+  const titleId = useId();
   const [showBlocks, setShowBlocks] = useState(false);
   const [offset, setOffset] = useState<number | null>(null);
   const [missingFocus, setMissingFocus] = useState(
@@ -53,14 +55,14 @@ export function InspectorArtifact({
   const grids = preview?.grids;
   const hasGrid = !!grids?.length;
   const hasGridView = hasGrid || !!preview?.report?.missing?.length;
-  const name = preview?.name ?? version?.name ?? artifactName ?? "加载中…";
+  const name = preview?.name ?? version?.name ?? artifactName ?? "生成文件预览";
   return (
     <Sheet kind="inspector" onDismiss={onClose} busy={saving}>
       <aside
         className="inspector inspector-preview"
         role="dialog"
         aria-modal="true"
-        aria-label="生成文件预览"
+        aria-labelledby={titleId}
       >
         <div className="inspector-header dialog-heading">
           <button
@@ -72,7 +74,9 @@ export function InspectorArtifact({
             <ArrowLeft size="var(--icon-md)" />
           </button>
           <div>
-            <h2 title={name}>{name}</h2>
+            <h2 id={titleId} title={name}>
+              {name}
+            </h2>
           </div>
           <a
             className="icon-button"
@@ -143,10 +147,7 @@ export function InspectorArtifact({
               {previewError}
             </p>
           ) : !preview ? (
-            <div className="loading">
-              <LoaderCircle className="spin" />
-              加载中…
-            </div>
+            <Loading />
           ) : (
             <>
               {hasGridView && (
