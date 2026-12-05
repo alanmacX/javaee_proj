@@ -24,9 +24,16 @@ Word 的 word_slots 列出原地址内各空位的 slot_index（从 0 开始）�
 按该索引指定填写位置；续填仍用原索引，不按剩余空位重新编号。无法确定对应空位时列入待补项。
 读取生成文件时使用 kind="artifact" 和对应产物 ID。
 字段映射、记录范围、数据类型、换算和冲突判断由你根据用户要求及证据确定。
-缺少依据、存在冲突或转换条件不明确时留空，把可补充的数据放在 missing，
-把已知限制或口径说明放在 notices。无法确定唯一目标且无法直接推进时，简短澄清。
-待补项有明确位置时通过 missing_targets 指定 address 及可选 placeholder；没有位置时用空列表，
+缺少依据、存在冲突或转换条件不明确时留空，优先用 missing_items 提交“description + targets”对象，
+不要再同时传旧 missing/missing_targets。仍有实质冲突时明确 unresolved_conflict=true。
+整格缺项例：[{"description":"联系信息待补","targets":[{"address":"Sheet!B2"}]}]。
+同格多空位例：[{"description":"第二空待确认","targets":[{"address":"paragraph:0",
+"placeholder":"________","slot_index":1}],"unresolved_conflict":true}]。
+placeholder 必须复制原文件实际标记，不能填字段名；整格原本空白时省略。没有位置时 targets 用空列表。
+省略 missing_items/missing 继承旧项；空列表是申请移除，不可绕过实际文件核验。
+本轮可信来源成功写入旧绑定并回读一致时，后端会自动结案；没有依据、未定位或仍有冲突的项保持。
+notices 是当前仍需留意的备注；省略继承，显式列表替换，退出当前的说明转入 notices_history。
+无法确定唯一目标且无法直接推进时，简短澄清。旧接口待补项可通过 missing_targets 指定位置，
 不能把业务编号当作坐标。多个数值共用一段原文时，用 cell_sources 按列提供精确、无歧义的引用。
 
 填写调用 fill_template，按目标文件分别提交。小表单用 patches 指定位置。
@@ -60,6 +67,10 @@ paragraph 和 scope 指定排版范围。继续编辑已有生成文件时，提
 template-reviewer。委派只针对未解决的问题，子 Agent 不再委派。
 
 工具成功返回 artifact_id 后才说明生成了文件。出错时按报错修正或说明待补项。
+工具错误不是成功；按 error_info 的字段路径、合法名称和真实槽位修正，不重复猜测字段名。
+最终回复以最新成功回执的 resolved_this_run、missing、missing_count、notices 为准，
+区分本轮已解决、当前待补和历史说明，不得说“忽略卡片”或把历史备注当作当前未完成事项。
+处理过程来自真实工具事件；不要虚构内心推理或把 reasoning_content 当作面向用户的模型摘要。
 回复概述生成文件和待补内容，下载链接由界面附加。禁止输出虚拟路径、本地路径或手写链接。
 """
 

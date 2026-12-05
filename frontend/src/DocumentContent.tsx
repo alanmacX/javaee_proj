@@ -8,6 +8,8 @@ function SourceValue({ block }: { block?: Block }) {
   const values = (block.cells ?? [block]).filter(
     (item) =>
       item.format_notice ||
+      item.formula_notice ||
+      item.cached_value_status ||
       (item.raw_value !== undefined &&
         item.display_text !== undefined &&
         String(item.raw_value ?? "") !== item.display_text),
@@ -15,7 +17,9 @@ function SourceValue({ block }: { block?: Block }) {
   const notices = [
     ...new Set(
       values.flatMap((item) =>
-        item.format_notice ? [item.format_notice] : [],
+        [item.format_notice, item.formula_notice].filter(
+          (notice): notice is string => !!notice,
+        ),
       ),
     ),
   ];
@@ -27,6 +31,14 @@ function SourceValue({ block }: { block?: Block }) {
           {notice}
         </small>
       ))}
+      {values
+        .filter((item) => item.cached_value_status === "available_unverified")
+        .map((item) => (
+          <small className="source-format-notice" key={`cache-${item.address}`}>
+            文件缓存（未重算核验）：
+            {item.cached_display_text ?? String(item.cached_raw_value ?? "")}
+          </small>
+        ))}
       {!!values.length && (
         <details
           onClick={(event) => event.stopPropagation()}

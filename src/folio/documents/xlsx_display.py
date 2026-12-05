@@ -5,6 +5,7 @@ import re
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 
+XLSX_METADATA_VERSION = 2
 _NUMERIC = re.compile(r"(?P<left>[^0#.,%]*)(?P<whole>0+|#,##0)(?P<places>\.0+)?"
                       r"(?P<percent>%)?(?P<right>[^0#.,%]*)")
 _DATE_FORMATS = {
@@ -119,3 +120,27 @@ def searchable_block_text(block):
     raw = [str(cell["raw_value"]) for cell in cells if cell.get("raw_value") is not None
            and str(cell["raw_value"]) != cell.get("display_text")]
     return "\n".join([block["text"], *raw])
+
+
+def formula_cache_metadata(cached):
+    """A stored cache is observable evidence of a file value, never proof of recalculation."""
+    if cached is None:
+        return {
+            "cached_raw_value": None,
+            "cached_display_text": None,
+            "cached_value_status": "unavailable",
+            "formula_notice": "公式没有可用的文件缓存；请引用基础数据或将重算结果另存为值",
+        }
+    failed = cached.get("cell_type") == "e"
+    notice = (
+        "文件中的公式缓存为错误值，不能作为填写依据"
+        if failed else "该值来自文件自带的公式缓存，未经重新计算核验；请引用基础数据或重算结果值"
+    )
+    if not cached.get("format_supported", True):
+        notice += "；缓存显示格式暂不支持，当前展示缓存原始值"
+    return {
+        "cached_raw_value": cached["raw_value"],
+        "cached_display_text": cached["display_text"],
+        "cached_value_status": "error" if failed else "available_unverified",
+        "formula_notice": notice,
+    }

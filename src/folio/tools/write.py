@@ -12,12 +12,14 @@ from folio.documents.delivery import DELIVERY_FORMATS, inspect_delivery
 from folio.documents.docx_edit import edit_docx
 from folio.documents.docx_write import write_docx
 from folio.documents.metadata import scalar_type
-from folio.documents.missing import normalize_missing_targets, reconcile_missing
+from folio.documents.missing import reconcile_missing
+from folio.documents.missing_arguments import missing_arguments, reconcile_notices
+from folio.documents.missing_resolution import citation_key
 from folio.documents.text import edit_text, write_text_form
 from folio.documents.xlsx_write import write_xlsx
 from folio.store import uid
 from folio.tools.evidence import evidence_call, verify_citations
-from folio.tools.models import MissingTarget, Patch, RowBatch, SummaryRow
+from folio.tools.models import MissingItem, MissingTarget, Patch, RowBatch, SummaryRow
 from folio.tools.source_rows import read_source_rows
 from folio.tools.values import verify_patch
 
@@ -76,9 +78,17 @@ class WriteOperations:
         batches: Sequence[RowBatch] = (),
         base_artifact_id: str | None = None,
         missing_targets: dict[str, list[MissingTarget]] | None = None,
+        missing_items: Sequence[MissingItem] | None = None,
     ):
         if not patches and not batches:
             raise ValueError("请提供至少一个填写位置或行批次")
+        missing, target_payload, conflicts, argument_paths = missing_arguments(
+            missing, _target_payload(missing_targets),
+            None if missing_items is None else [
+                item.model_dump(exclude_none=True) if hasattr(item, "model_dump") else item
+                for item in missing_items
+            ],
+        )
         document = self.store.document(self.workspace, template_id, with_blocks=False)
         original = Path(document["path"])
         if document["role"] == "archived" or original.suffix not in _FILLABLE_FORMATS:
@@ -145,6 +155,13 @@ class WriteOperations:
                     )
         entries = [patch.model_dump() for patch in patches]
         plans = [batch.model_dump(exclude={"source"}) for batch in row_batches]
+        evidence_contexts = {
+            citation_key(source.model_dump()): source._verified_text
+            for entry in chain(patches, *(batch.rows for batch in row_batches))
+            for source in chain(
+                entry.sources, *(getattr(entry, "cell_sources", {}) or {}).values()
+            )
+        }
         artifact, output = self.output_path(original.suffix)
         previous = prior.get("patches", [])
         try:
@@ -169,14 +186,26 @@ class WriteOperations:
                         missing if missing is not None else prior.get("missing", []) or []
                     )
                 ),
-                "notices": list(dict.fromkeys([*(prior.get("notices") or []), *(notices or [])])),
             }
+            report.update(reconcile_notices(prior, notices, task_id=self.task))
+            report["written_count"] = len(written)
+            report["written_this_run"] = [
+                {key: patch[key] for key in ("address", "slot_index", "placeholder", "sources")
+                 if key in patch}
+                for patch in written
+            ]
             if validation:
                 count = len({p["address"] for p in report["patches"]})
                 report["validation"] = {**validation, "total_written_cells": count}
             report.update(reconcile_missing(
                 output, report, original=original, prior=prior, missing=missing,
-                targets=_target_payload(missing_targets),
+                targets=target_payload, conflicts=conflicts, paths=argument_paths,
+                task_id=self.task, written=written,
+                selected_documents=self.store.task(self.workspace, self.task).get(
+                    "supplementary_document_ids", []
+                ),
+                values_verified=True,
+                evidence_contexts=evidence_contexts,
             ))
             if base_artifact_id:
                 report["base_artifact_id"] = base_artifact_id
@@ -198,8 +227,16 @@ class WriteOperations:
         missing: list[str] | None = None,
         *,
         missing_targets: dict[str, list[MissingTarget]] | None = None,
+        missing_items: Sequence[MissingItem] | None = None,
     ):
         clean_title = title.strip() or "数据汇总表"
+        missing, target_payload, conflicts, argument_paths = missing_arguments(
+            missing, _target_payload(missing_targets),
+            None if missing_items is None else [
+                item.model_dump(exclude_none=True) if hasattr(item, "model_dump") else item
+                for item in missing_items
+            ],
+        )
         if not columns or not rows:
             raise ValueError("请提供表头列名与至少一行数据")
         if any(len(row.values) != len(columns) for row in rows):
@@ -257,10 +294,10 @@ class WriteOperations:
             generate_summary_table(
                 output, clean_title, columns, raw_rows, sheet_name=safe_sheet, notes=notes
             )
-            report["missing_targets"] = normalize_missing_targets(
-                output, report["missing"], _target_payload(missing_targets)
-            )
-            report["missing_targets_version"] = 2
+            report.update(reconcile_missing(
+                output, report, missing=missing, targets=target_payload, conflicts=conflicts,
+                paths=argument_paths, task_id=self.task,
+            ))
             display_stem = re.sub(r"[\\/:*?\"<>|]", "_", clean_title)[:60]
             return self.publish(output, artifact, report, f"{display_stem}{suffix}")
         except BaseException:

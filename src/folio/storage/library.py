@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 
-from folio.documents.xlsx_display import searchable_block_text
+from folio.documents.xlsx_display import XLSX_METADATA_VERSION, searchable_block_text
 from folio.errors import ConversationBusy, NotFoundError
 from folio.storage.common import uid
 
@@ -299,8 +299,8 @@ class DocumentRecords:
         document = prepared["response"]
         if prepared["path"].suffix.lower() == ".xlsx":
             conn.execute(
-                "UPDATE documents SET display_version=1 WHERE workspace=? AND id=?",
-                (workspace, document["id"]),
+                "UPDATE documents SET display_version=? WHERE workspace=? AND id=?",
+                (XLSX_METADATA_VERSION, workspace, document["id"]),
             )
         if document["role"] == "source":
             index_source(conn, workspace, document["id"], prepared["blocks"])

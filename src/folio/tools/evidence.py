@@ -106,6 +106,11 @@ class _Evidence:
         compact = self.compact_rows.get((sheet, row))
         if compact is None:
             return None
+        value = next((cell for cell in self.blocks[compact].get("cells", [])
+                      if cell.get("address") == address), None)
+        if value is not None:
+            text = str(value["raw_value"]) if value_mode == "raw" else value["display_text"]
+            return compact, text, [value]
         if sheet not in self.sheet_rows:
             self.sheet_rows[sheet], _ = read_xlsx_rows(self.workbook[sheet], with_metadata=True)
         value = self.sheet_rows[sheet].get(row, {}).get(column)
@@ -180,6 +185,10 @@ def verify_citations(
                 )
             address, text, cells = resolved
             if citation.quote not in text:
+                if any(cell.get("cell_type") in {"f", "array_result"} and citation.quote in {
+                    str(cell.get("cached_raw_value")), cell.get("cached_display_text")
+                } for cell in cells):
+                    raise ValueError("该值仅来自未经重算核验的公式缓存，请引用基础数据或重算结果值")
                 raise ValueError(
                     f"引用原文不匹配：{document.name} · {citation.address}，"
                     "原文片段不在该地址中。"

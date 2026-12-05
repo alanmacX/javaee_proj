@@ -279,6 +279,11 @@ class ResultRecords:
                 "json_extract(a.report,'$.template_id') AS template_id,"
                 "json_extract(a.report,'$.missing') AS missing,"
                 "json_extract(a.report,'$.notices') AS notices,"
+                "json_extract(a.report,'$.resolved_this_run') AS resolved_this_run,"
+                "coalesce(json_array_length(a.report,'$.resolved_history'),0) "
+                "AS resolved_history_count,"
+                "coalesce(json_array_length(a.report,'$.notices_history'),0) "
+                "AS notices_history_count,"
                 "json_extract(a.report,'$.remaining_placeholder_count') AS remaining_count,"
                 "json_extract(a.report,'$.unresolved_count') AS unresolved_count,"
                 "coalesce(json_array_length(a.report,'$.patches'),"
@@ -307,6 +312,13 @@ class ResultRecords:
                     "field_count": row["field_count"],
                     "source_count": row["source_count"],
                     "operation_count": row["operation_count"],
+                    "resolved_this_run": [
+                        {key: item[key] for key in ("description", "targets", "task_id", "method")
+                         if key in item}
+                        for item in json.loads(row["resolved_this_run"] or "[]")
+                    ],
+                    "resolved_history_count": row["resolved_history_count"],
+                    "notices_history_count": row["notices_history_count"],
                     **({"remaining_placeholder_count": row["remaining_count"],
                         "unresolved_count": row["unresolved_count"]}
                        if row["remaining_count"] is not None else {}),

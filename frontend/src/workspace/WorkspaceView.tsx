@@ -153,18 +153,8 @@ export function WorkspaceView({
   }
 
   function selectTemplate(id: string, startDraft = true) {
-    const previous = resources.templates.find(
-      (template) => template.id === conversation.templateId,
-    );
     const next = resources.templates.find((template) => template.id === id);
-    if (
-      (previous &&
-        conversation.draft.trim() === `用我的资料填写《${previous.name}》`) ||
-      (startDraft && !conversation.draft.trim())
-    ) {
-      conversation.setDraft(next ? `用我的资料填写《${next.name}》` : "");
-    }
-    conversation.setTemplateId(id);
+    conversation.applyTemplate(id, next?.name, startDraft);
   }
 
   const supplement = useSupplement(
@@ -192,10 +182,7 @@ export function WorkspaceView({
     setError,
     setNotice,
     onTemplateUpload: (doc) => {
-      conversation.setTemplateId(doc.id);
-      conversation.setDraft((current) =>
-        current.trim() ? current : `用我的资料填写《${doc.name}》`,
-      );
+      conversation.applyTemplate(doc.id, doc.name);
     },
     onDefaultTemplate: (id) =>
       conversation.setTemplateId((current) => current || id),

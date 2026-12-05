@@ -11,6 +11,7 @@ from folio.services.runtime import JobQueueFull
 from folio.services.task_events import task_event_stream
 from folio.services.tasks import ModelNotConfigured
 from folio.services.tasks import submit_task as enqueue_task
+from folio.services.trace import event_references
 
 router = APIRouter(prefix="/api/workspaces/{workspace}")
 
@@ -100,7 +101,7 @@ async def stream_task(
 @router.get("/tasks/{task_id}/events")
 def events(workspace: str, task_id: str, runtime: RuntimeDep, after: int = 0):
     runtime.store.task(workspace, task_id)
-    return runtime.store.events(task_id, after)
+    return event_references(runtime.store, workspace, runtime.store.events(task_id, after))
 
 
 @router.get("/artifacts/{artifact_id}/download")

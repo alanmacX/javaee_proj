@@ -15,6 +15,18 @@ export type Citation = {
   value_mode?: "display" | "raw";
 };
 export type ArtifactValue = string | number | boolean;
+export type MissingTarget = {
+  address: string;
+  placeholder?: string;
+  slot_index?: number;
+};
+export type Resolution = {
+  description: string;
+  targets: MissingTarget[];
+  task_id?: string;
+  method?: string;
+  sources?: Citation[];
+};
 export type Patch = {
   address: string;
   value: ArtifactValue;
@@ -39,6 +51,9 @@ export type Artifact = {
     fields?: Patch[];
     missing?: string[];
     notices?: string[];
+    resolved_this_run?: Resolution[];
+    resolved_history?: Resolution[];
+    notices_history?: { notice: string; task_id?: string }[];
     operations?: string[];
     field_count?: number;
     source_count?: number;
@@ -141,6 +156,29 @@ export type Provider = RuntimeSettings & {
   runtime_limits: Record<RuntimeNumberField, { min: number; max: number }>;
 };
 export type ModelList = { models: string[] };
+export type ActivityReference = {
+  kind: "document" | "artifact" | "task_input";
+  id?: string;
+  address?: string;
+  slot_index?: number;
+  source_task_id?: string;
+  label?: string;
+  available?: boolean;
+};
+export type ActivityValidation = {
+  code: string;
+  label: string;
+  status: "passed" | "failed" | "not_run";
+};
+export type ActivityError = {
+  code: string;
+  message: string;
+  path?: string | (string | number)[];
+  received_keys?: string[];
+  allowed?: (string | number | boolean)[];
+  slots?: { address?: string; placeholder?: string; slot_index?: number }[];
+  issues?: { code: string; path: (string | number)[]; message: string }[];
+};
 export type AgentEvent = {
   seq: number;
   kind: string;
@@ -155,6 +193,26 @@ export type AgentEvent = {
     summary?: string;
     status?: string;
     detail?: string;
+    refs?: ActivityReference[];
+    validation?: ActivityValidation[];
+    receipt?: {
+      artifact_id?: string;
+      missing?: string[];
+      resolved_this_run?: Resolution[];
+      missing_count?: number;
+      resolved_count?: number;
+      remaining_placeholder_count?: number;
+      notices?: string[];
+      written_count?: number;
+      commit_state?: "pending_task_commit";
+      saved_records?: number;
+    };
+    error_info?: ActivityError;
+    duration_ms?: number;
+    written_count?: number;
+    attempt?: number;
+    retry_of?: string;
+    public_summary?: { text: string; provider: string; source: string };
   };
 };
 export type DisplayValue = {
@@ -165,6 +223,11 @@ export type DisplayValue = {
   display_kind?: "raw" | "number" | "identifier" | "percentage" | "date";
   format_supported?: boolean;
   format_notice?: string;
+  cached_raw_value?: string | number | boolean | null;
+  cached_display_text?: string | null;
+  cached_value_status?: "available_unverified" | "unavailable" | "error";
+  formula_notice?: string;
+  formula_anchor?: string;
 };
 export type Block = DisplayValue & {
   address: string;

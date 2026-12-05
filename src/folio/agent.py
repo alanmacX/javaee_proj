@@ -13,7 +13,7 @@ from deepagents import (
 )
 from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_core.tools import tool
+from langchain_core.tools import ToolException, tool
 from langchain_openai import ChatOpenAI
 
 from folio.agent_policy import (
@@ -65,7 +65,7 @@ def _template_reviewer(tools: DocumentTools, model, template_id: str, middleware
     @tool("read_document")
     def read_current_template(offset: int = 0, limit: int = 60) -> dict:
         """Read paginated blocks and cell addresses from the current task's selected template."""
-        return read_document.invoke(
+        result = read_document.invoke(
             {
                 "document_id": template_id,
                 "offset": offset,
@@ -73,6 +73,12 @@ def _template_reviewer(tools: DocumentTools, model, template_id: str, middleware
                 "include_structure": True,
             }
         )
+        if isinstance(result, dict) and "error" in result:
+            raise ToolException(result)
+        return result
+
+    read_current_template.handle_tool_error = True
+    read_current_template.handle_validation_error = read_document.handle_validation_error
 
     return {
         "name": "template-reviewer",

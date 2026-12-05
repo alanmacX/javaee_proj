@@ -79,6 +79,7 @@ function mount(file, exportName, props, request, globals = {}) {
       module,
       exports: module.exports,
       require(name) {
+        if (globals.modules?.[name]) return globals.modules[name];
         if (name === "react") return react;
         if (name.endsWith("useWorkspaceDirectory"))
           return { workspaceRequest: request };
@@ -211,6 +212,224 @@ test("failed artifact save retains the shared draft and never publishes an old v
   assert.equal(drafts.drafts.get("v1").edits.get("Sheet!A1"), "123");
   assert.equal(drafts.errors.get("v1"), "write validation failed");
   assert.equal(published.length, 0);
+  hook.unmount();
+});
+
+test("saving commits a valid active editor before reading shared artifact changes", async () => {
+  const requests = [];
+  const hook = mount(
+    "preview/useArtifactEditing.ts",
+    "useArtifactDrafts",
+    [scope(), () => {}],
+    async (_, url, request) => {
+      requests.push(JSON.parse(request.body));
+      return { id: "v2", report: {}, versions: [] };
+    },
+  );
+  const drafts = hook.render();
+  let dirty = true;
+  const unregister = drafts.registerEditor("v1", {
+    dirty: () => dirty,
+    focus() {},
+    commit() {
+      if (dirty) {
+        drafts.update("v1", (previous) => ({
+          ...previous,
+          edits: new Map([["Sheet!C9", "13900139000"]]),
+        }));
+        dirty = false;
+      }
+      return true;
+    },
+  });
+  assert.equal(drafts.hasDraft("v1"), true);
+  await drafts.save("v1");
+  assert.equal(requests[0].edits[0].value, "13900139000");
+  unregister();
+  hook.unmount();
+});
+
+test("invalid active editor blocks saving and retains focus without a request", async () => {
+  let requests = 0,
+    focused = false;
+  const hook = mount(
+    "preview/useArtifactEditing.ts",
+    "useArtifactDrafts",
+    [scope(), () => {}],
+    async () => {
+      requests++;
+    },
+  );
+  const drafts = hook.render();
+  const unregister = drafts.registerEditor("v1", {
+    dirty: () => true,
+    focus() {
+      focused = true;
+    },
+    commit() {
+      return false;
+    },
+  });
+  assert.equal(drafts.commitEditors("v1"), false);
+  await assert.rejects(drafts.save("v1"), /正在编辑/);
+  assert.equal(requests, 0);
+  assert.equal(focused, true);
+  assert.equal(drafts.hasDraft("v1"), true);
+  unregister();
+  hook.unmount();
+});
+
+test("untouched automatic template drafts follow consecutive uploads while user wording remains", () => {
+  const options = {
+    scope: scope(),
+    conversations: [],
+    setConversations() {},
+    loading: true,
+    provider: null,
+    showModelSettings() {},
+    fail(error) {
+      throw error;
+    },
+    clearError() {},
+    notify() {},
+    refreshResources: async () => {},
+  };
+  const hook = mount(
+    "conversation/useConversation.ts",
+    "useConversation",
+    [options],
+    async () => {
+      throw new Error("No request expected");
+    },
+  );
+  let chat = hook.render();
+  chat.applyTemplate("a", "A.xlsx");
+  chat.applyTemplate("b", "B.xlsx");
+  chat = hook.render();
+  assert.equal(chat.templateId, "b");
+  assert.equal(chat.draft, "用我的资料填写《B.xlsx》");
+  chat.setDraft("Please preserve my own constraints");
+  chat.applyTemplate("c", "C.xlsx");
+  chat = hook.render();
+  assert.equal(chat.draft, "Please preserve my own constraints");
+  assert.equal(chat.templateId, "c");
+  chat.setDraft("用我的资料填写《C.xlsx》");
+  chat.applyTemplate("d", "D.xlsx");
+  chat = hook.render();
+  assert.equal(chat.draft, "用我的资料填写《C.xlsx》");
+  hook.unmount();
+});
+
+test("tool outcomes keep failures and explicit retries as separate actual steps", () => {
+  const rows = [
+    {
+      seq: 1,
+      kind: "tool_start",
+      payload: { name: "fill_template", actor: "folio", call_id: "first" },
+    },
+    {
+      seq: 2,
+      kind: "tool_error",
+      payload: {
+        name: "fill_template",
+        actor: "folio",
+        call_id: "first",
+        error_info: { code: "missing_key", message: "Bad binding" },
+      },
+    },
+    {
+      seq: 3,
+      kind: "tool_start",
+      payload: {
+        name: "fill_template",
+        actor: "folio",
+        call_id: "second",
+        retry_of: "first",
+        attempt: 2,
+      },
+    },
+    {
+      seq: 4,
+      kind: "tool_end",
+      payload: {
+        name: "fill_template",
+        actor: "folio",
+        call_id: "second",
+        status: "success",
+      },
+    },
+    {
+      seq: 5,
+      kind: "tool_error",
+      payload: {
+        name: "fill_template",
+        actor: "folio",
+        call_id: "schema",
+        error_info: { code: "schema_validation", message: "Schema error" },
+      },
+    },
+  ];
+  const hook = mount(
+    "conversation/taskEvents.ts",
+    "activitySteps",
+    [rows],
+    async () => {},
+  );
+  const steps = hook.render();
+  assert.equal(steps.length, 3);
+  assert.equal(steps[0].outcome.kind, "tool_error");
+  assert.equal(steps[1].event.payload.retry_of, "first");
+  assert.equal(steps[1].outcome.kind, "tool_end");
+  assert.equal(steps[2].event.payload.call_id, "schema");
+});
+
+test("opening a completed trace refreshes reference availability despite complete live events", async () => {
+  let reads = 0;
+  const old = {
+    seq: 1,
+    kind: "tool_end",
+    payload: {
+      refs: [{ kind: "artifact", id: "intermediate", available: true }],
+    },
+  };
+  const fresh = {
+    ...old,
+    payload: {
+      refs: [{ kind: "artifact", id: "intermediate", available: false }],
+    },
+  };
+  const hook = mount(
+    "conversation/useTaskActivity.ts",
+    "useTaskActivity",
+    [scope(), "task", false, { rows: [old], complete: true }, "completed"],
+    async () => {},
+    {
+      modules: {
+        "./taskEvents": {
+          readTaskEvents: async () => {
+            reads++;
+            return [fresh];
+          },
+        },
+      },
+    },
+  );
+  let activity = hook.render();
+  assert.equal(activity.open, false);
+  activity.setOpen(true);
+  hook.render();
+  await settle();
+  activity = hook.render();
+  assert.equal(reads, 1);
+  assert.equal(activity.rows[0].payload.refs[0].available, false);
+  activity.setOpen(false);
+  hook.render();
+  activity = hook.render();
+  activity.setOpen(true);
+  hook.render();
+  await settle();
+  hook.render();
+  assert.equal(reads, 2);
   hook.unmount();
 });
 

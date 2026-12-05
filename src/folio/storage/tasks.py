@@ -333,6 +333,42 @@ class TaskRecords:
                 ),
             )
 
+    def previous_tool_attempt(self, workspace, task, actor, name, resource_key):
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT e.kind,e.payload FROM events e JOIN tasks t ON t.id=e.task "
+                "WHERE t.workspace=? AND e.task=? AND e.kind IN ('tool_end','tool_error') "
+                "AND json_extract(e.payload,'$.actor')=? AND json_extract(e.payload,'$.name')=? "
+                "AND json_extract(e.payload,'$.resource_key')=? ORDER BY e.seq DESC LIMIT 1",
+                (workspace, task, actor, name, resource_key),
+            ).fetchone()
+        return json.loads(row["payload"]) if row and row["kind"] == "tool_error" else None
+
+    def trace_reference_resources(self, workspace, groups):
+        resources = {}
+        tables = {"document": "documents", "artifact": "artifacts", "task_input": "tasks"}
+        with self.connect() as conn:
+            for kind, table in tables.items():
+                ids = sorted(set(groups.get(kind, [])))
+                for start in range(0, len(ids), 400):
+                    batch = ids[start:start + 400]
+                    slots = ",".join("?" for _ in batch)
+                    if kind == "artifact":
+                        statement = (
+                            "SELECT a.id,a.path FROM artifacts a JOIN tasks t "
+                            "ON t.workspace=a.workspace AND t.id=a.task "
+                            f"WHERE a.workspace=? AND a.id IN ({slots}) "
+                            "AND t.status!='recovery_failed'"
+                        )
+                    else:
+                        fields = "id" if kind == "task_input" else "id,path"
+                        statement = (
+                            f"SELECT {fields} FROM {table} WHERE workspace=? AND id IN ({slots})"
+                        )
+                    for row in conn.execute(statement, (workspace, *batch)):
+                        resources[kind, row["id"]] = dict(row)
+        return resources
+
     def events(self, task: str, after: int = 0):
         with self.connect() as conn:
             rows = conn.execute(

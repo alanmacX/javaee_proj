@@ -26,12 +26,26 @@ export function EvidenceReport({
   onFillMissing?: () => void;
 }) {
   const patches = report.patches ?? report.fields ?? [];
+  const currentResolutionKeys = new Set(
+    (report.resolved_this_run ?? []).map((item) =>
+      JSON.stringify([item.task_id, item.description, item.targets]),
+    ),
+  );
+  const previousResolutions = (report.resolved_history ?? []).filter(
+    (item) =>
+      !currentResolutionKeys.has(
+        JSON.stringify([item.task_id, item.description, item.targets]),
+      ),
+  );
   if (
     !patches.length &&
     !report.operations?.length &&
     !report.missing?.length &&
     !report.partial &&
-    !report.notices?.length
+    !report.notices?.length &&
+    !report.resolved_this_run?.length &&
+    !report.resolved_history?.length &&
+    !report.notices_history?.length
   ) {
     return <p className="panel-empty">暂无填写依据</p>;
   }
@@ -105,6 +119,67 @@ export function EvidenceReport({
           )}
         </div>
       ))}
+      {!!report.resolved_this_run?.length && (
+        <section className="resolved-fields" aria-label="本轮已解决">
+          <h3>本轮已解决</h3>
+          {report.resolved_this_run.map((item, index) => (
+            <div
+              className="resolution-item"
+              key={`${item.description}-${index}`}
+            >
+              <p>
+                <Check size="var(--icon-sm)" />
+                {item.description}
+              </p>
+              <div className="activity-references">
+                {item.targets.map((location, offset) => (
+                  <button
+                    className="activity-reference"
+                    type="button"
+                    key={`${location.address}-${offset}`}
+                    onClick={() =>
+                      openPreview({
+                        ...target,
+                        address: location.address,
+                        slot_index: location.slot_index,
+                      })
+                    }
+                  >
+                    查看结果 · {addressLabel(location.address)}
+                  </button>
+                ))}
+                {item.sources?.map((source, offset) =>
+                  source.document_id === "task_input" ? (
+                    <InstructionCitation
+                      key={`source-${offset}`}
+                      source={{ ...source, quote: "" }}
+                      scope={scope}
+                    />
+                  ) : (
+                    <button
+                      className="activity-reference"
+                      type="button"
+                      key={`source-${offset}`}
+                      onClick={() =>
+                        openPreview(
+                          {
+                            kind: "document",
+                            id: source.document_id,
+                            address: source.address,
+                          },
+                          target,
+                        )
+                      }
+                    >
+                      查看依据 · {addressLabel(source.address)}
+                    </button>
+                  ),
+                )}
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
       {!!report.missing?.length && (
         <div className="missing-fields">
           <div className="desk-heading">
@@ -134,12 +209,33 @@ export function EvidenceReport({
         </div>
       )}
       {!!report.notices?.length && (
-        <section className="missing-fields" aria-label="口径与风险提示">
-          <h3>口径与风险提示</h3>
+        <section className="missing-fields" aria-label="当前仍需留意">
+          <h3>当前仍需留意</h3>
           {report.notices.map((notice) => (
             <p key={notice}>{notice}</p>
           ))}
         </section>
+      )}
+      {!!(report.notices_history?.length || previousResolutions.length) && (
+        <details className="report-history">
+          <summary>历史说明</summary>
+          {!!report.notices_history?.length && (
+            <section>
+              <h4>历史提醒</h4>
+              {report.notices_history.map((item, index) => (
+                <p key={`${item.notice}-${index}`}>{item.notice}</p>
+              ))}
+            </section>
+          )}
+          {!!previousResolutions.length && (
+            <section>
+              <h4>此前已解决</h4>
+              {previousResolutions.map((item, index) => (
+                <p key={`${item.description}-${index}`}>{item.description}</p>
+              ))}
+            </section>
+          )}
+        </details>
       )}
     </div>
   );

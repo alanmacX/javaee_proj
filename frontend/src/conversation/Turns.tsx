@@ -115,6 +115,7 @@ export function Turns({
               task={task}
               scope={scope}
               live={eventHistory[task.id]}
+              openPreview={openPreview}
             />
             {task.status === "recovery_failed" ? (
               <div className="task-error">
@@ -140,7 +141,7 @@ export function Turns({
             ) : taskRunning ? (
               streamedMessage || !stopping ? (
                 <div className="working-message">
-                  {streamedMessage || "正在检索资料并生成内容…"}
+                  {streamedMessage || "正在处理…"}
                 </div>
               ) : null
             ) : task.status !== "cancelled" ? (

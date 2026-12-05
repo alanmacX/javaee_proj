@@ -12,7 +12,7 @@ from openpyxl.worksheet._reader import WorkSheetParser
 from openpyxl.worksheet.cell_range import CellRange
 
 from folio.documents.slots import placeholder_spans, writable
-from folio.documents.xlsx_display import cell_display
+from folio.documents.xlsx_display import cell_display, formula_cache_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -57,10 +57,34 @@ def read_xlsx_rows(sheet, *, with_metadata=False):
                     record = ReadOnlyCell(sheet, row, cell["column"], value,
                                           cell["data_type"], cell["style_id"])
                     value = cell_display(value, record.number_format, record.data_type)
+                    if record.data_type == "f" and getattr(record.value, "ref", None):
+                        value["formula_ref"] = record.value.ref
                 values[cell["column"]] = value
             if values:
                 rows[row] = values
-        return rows, parser.merged_cells.mergeCell if parser.merged_cells else ()
+        merges = parser.merged_cells.mergeCell if parser.merged_cells else ()
+    if with_metadata:
+        ranges = [
+            (CellRange(cell["formula_ref"]), f"{sheet.title}!{get_column_letter(column)}{row}")
+            for row, values in rows.items() for column, cell in values.items()
+            if cell.get("formula_ref")
+        ]
+        for row, values in rows.items():
+            for column, cell in values.items():
+                if cell["cell_type"] == "f":
+                    continue
+                for region, anchor in ranges:
+                    if region.min_row <= row <= region.max_row and (
+                        region.min_col <= column <= region.max_col
+                    ):
+                        cached = formula_cache_metadata(cell)
+                        cell.update(cached)
+                        cell.update(cell_type="array_result", formula_anchor=anchor)
+                        cell["formula_notice"] = (
+                            "该格属于公式范围的缓存结果；" + cached["formula_notice"]
+                        )
+                        break
+    return rows, merges
 
 
 def append_headers(sheet, rows):
@@ -126,9 +150,27 @@ def _next_existing_row(sheet, rows, header_row, columns, written_addresses):
 
 def read_xlsx(path, add):
     book = load_workbook(path, read_only=True, data_only=False)
+    cached_book = None
     try:
         for sheet in book:
             rows, merges = read_xlsx_rows(sheet, with_metadata=True)
+            if any(cell["cell_type"] == "f" for row in rows.values() for cell in row.values()):
+                if cached_book is None:
+                    cached_book = load_workbook(path, read_only=True, data_only=True)
+                # Formula text remains authoritative. A separate read exposes only labelled caches.
+                try:
+                    cached_rows, _ = read_xlsx_rows(cached_book[sheet.title], with_metadata=True)
+                except Exception as exc:
+                    logger.warning(
+                        "Excel formula cache unavailable error_type=%s", type(exc).__name__
+                    )
+                    cached_rows = {}
+                for row, values in rows.items():
+                    for column, cell in values.items():
+                        if cell["cell_type"] == "f":
+                            cell.update(formula_cache_metadata(
+                                cached_rows.get(row, {}).get(column)
+                            ))
             unsupported = sum(not cell["format_supported"] for row in rows.values()
                               for cell in row.values())
             if unsupported:
@@ -162,6 +204,8 @@ def read_xlsx(path, add):
                             metadata["display_text"], **metadata)
     finally:
         book.close()
+        if cached_book is not None:
+            cached_book.close()
 
 
 def xlsx_structure(path: Path, append_starts=None, written_addresses=frozenset()):

@@ -105,14 +105,19 @@ export function ArtifactValueInput({
   missing,
   onConfirm,
   onCancel,
+  edit,
 }: {
   cell: ArtifactGridCell;
   initialValue: ArtifactValue;
   missing?: boolean;
   onConfirm: (value: ArtifactValue) => void;
   onCancel: (returnFocus: boolean) => void;
+  edit?: ArtifactEditing;
 }) {
   const [value, setValue] = useState(String(initialValue));
+  const currentValue = useRef(String(initialValue));
+  const committed = useRef(false);
+  const commitRef = useRef<() => boolean>(() => true);
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
   const errorId = useId();
@@ -125,7 +130,10 @@ export function ArtifactValueInput({
     value,
     onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
       setValue(event.currentTarget.value);
+      currentValue.current = event.currentTarget.value;
+      committed.current = false;
       setError("");
+      edit?.notifyEditorChange();
     },
     ref: (element: HTMLInputElement | HTMLTextAreaElement | null) => {
       input.current = element;
@@ -136,40 +144,64 @@ export function ArtifactValueInput({
     input.current?.focus();
     input.current?.select();
   }, []);
+  const registerEditor = edit?.registerEditor;
+  useEffect(
+    () =>
+      registerEditor?.({
+        commit: () => commitRef.current(),
+        dirty: () =>
+          !committed.current && currentValue.current !== String(initialValue),
+        focus: () => input.current?.focus(),
+      }),
+    [registerEditor, initialValue],
+  );
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function commit() {
+    if (committed.current) return true;
+    const value = currentValue.current;
     const trimmed = value.trim();
+    let next: ArtifactValue = value;
     if (missing && !trimmed) {
       setError("请输入补充内容");
+      return false;
     } else if (cell.edit_type === "number") {
       const number = Number(trimmed);
-      if (trimmed && Number.isFinite(number)) onConfirm(number);
-      else setError("请输入有效数字");
+      if (trimmed && Number.isFinite(number)) next = number;
+      else {
+        setError("请输入有效数字");
+        return false;
+      }
     } else if (cell.edit_type === "boolean") {
       const boolean = trimmed.toLowerCase();
-      if (boolean === "true" || boolean === "false")
-        onConfirm(boolean === "true");
-      else setError("请输入 true 或 false");
-    } else {
-      onConfirm(value);
+      if (boolean === "true" || boolean === "false") next = boolean === "true";
+      else {
+        setError("请输入 true 或 false");
+        return false;
+      }
     }
+    committed.current = true;
+    onConfirm(next);
+    return true;
   }
+  commitRef.current = commit;
 
   return (
     <form
       className={missing ? "artifact-missing-form" : "artifact-cell-form"}
       data-sheet-inline-editor
-      onSubmit={submit}
+      onSubmit={(event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        commit();
+      }}
       onBlur={(event) => {
-        if (!missing && !event.currentTarget.contains(event.relatedTarget))
-          onCancel(false);
+        if (!event.currentTarget.contains(event.relatedTarget)) commit();
       }}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing) return;
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
+          committed.current = true;
           onCancel(true);
         }
         if (multiline && event.key === "Enter" && !event.shiftKey) {
@@ -332,6 +364,7 @@ export function ArtifactMissing({
               )}
               {open && edit && cell && (
                 <ArtifactValueInput
+                  edit={edit}
                   cell={cell}
                   initialValue={
                     edit.draft.edits.get(artifactEditKey(cell)) ??

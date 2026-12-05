@@ -56,8 +56,10 @@ def read_source_rows(
                 values.append(None)
                 continue
             coordinate = f"{get_column_letter(column)}{number}"
-            if cell["cell_type"] == "f":
-                raise ValueError(f"来源区域包含公式，请明确提交其可核实的结果：{coordinate}")
+            if cell["cell_type"] in {"f", "array_result"}:
+                raise ValueError(
+                    f"来源区域包含公式，缓存未经重算核验；请引用基础数据或重算结果值：{coordinate}"
+                )
             raw = cell["raw_value"]
             displayed = cell["display_text"]
             value = raw if source.value_mode == "raw" or displayed == str(raw) else displayed

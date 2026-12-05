@@ -177,5 +177,14 @@ def generate_summary_table(
             set_east_asia_font(n_run, "宋体")
 
         doc.save(target)
+        verified = Document(target)
+        expected = [[cell.text for cell in row.cells] for row in table.rows]
+        if (
+            len(verified.tables) != 1
+            or [[cell.text for cell in row.cells] for row in verified.tables[0].rows] != expected
+            or [paragraph.text for paragraph in verified.paragraphs]
+            != [paragraph.text for paragraph in doc.paragraphs]
+        ):
+            raise ValueError("生成 Word 汇总表后回读失败")
     else:
         raise ValueError("汇总表生成仅支持 .xlsx 和 .docx 格式")

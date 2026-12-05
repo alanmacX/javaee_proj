@@ -5,6 +5,7 @@ from starlette.concurrency import run_in_threadpool
 
 from folio.services.artifacts import task_detail
 from folio.services.runtime import Runtime
+from folio.services.trace import event_references
 
 
 async def task_event_stream(
@@ -30,6 +31,8 @@ async def task_event_stream(
         while True:
             current = await run_in_threadpool(store.task, workspace, task_id)
             rows = await run_in_threadpool(store.events, task_id, cursor)
+            if rows:
+                rows = await run_in_threadpool(event_references, store, workspace, rows)
             if rows:
                 cursor = rows[-1]["seq"]
                 yield message("events", rows, cursor)

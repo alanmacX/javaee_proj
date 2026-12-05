@@ -10,6 +10,7 @@ from folio.documents.docx_write import docx_editable_cells
 from folio.documents.preview_grid import table_grids
 from folio.documents.slots import placeholder_spans, writable
 from folio.documents.text import line_slots, text_fill_state
+from folio.documents.validation import DocumentValidationError
 from folio.documents.xlsx_write import xlsx_editable_cells
 
 
@@ -25,7 +26,12 @@ def _previous_patches(report):
 
 def _incomplete(target):
     address, marker = target["address"], target.get("placeholder", "")
-    raise ValueError(f"待补项的目标位置仍缺少内容：{address}{' · ' + marker if marker else ''}")
+    raise DocumentValidationError(
+        "missing_target_incomplete",
+        ["missing_targets", address],
+        f"待补项的目标位置仍缺少内容：{address}{' · ' + marker if marker else ''}",
+        received=target,
+    )
 
 
 def _validate_text(path, targets, report, original):

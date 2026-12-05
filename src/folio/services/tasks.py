@@ -15,6 +15,7 @@ from folio.services.task_completion import (
     complete_task,
     retry_busy,
 )
+from folio.services.trace import provider_public_summary
 from folio.storage.checkpoints import begin_turn
 from folio.storage.tasks import task_request_fingerprint
 from folio.store import Store
@@ -153,11 +154,18 @@ def _execute_task(store, task, settings, model, cancellation, connection):
                     continue
                 for message in payload.get("messages", []):
                     if message.type == "ai":
+                        if not namespace and (
+                            summary := provider_public_summary(message, settings)
+                        ):
+                            store.event(task_id, "model_summary", {"public_summary": summary})
                         if message.content and not namespace:
                             store.event(task_id, "assistant_message", {"text": message.content})
                         for call in message.tool_calls:
                             if call["name"] == "task":
-                                store.event(task_id, "delegation", call["args"])
+                                store.event(task_id, "delegation", {
+                                    "subagent_type": call["args"].get("subagent_type", ""),
+                                    "summary": "委派核对资料或待填表格",
+                                })
     cancellation.check()
     state = agent.get_state(config).values
     return {"message": state["messages"][-1].content}

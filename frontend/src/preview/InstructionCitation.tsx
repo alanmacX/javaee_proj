@@ -52,7 +52,7 @@ export function InstructionCitation({
           {source.source_task_id
             ? `来源指令 · ${source.source_task_id}`
             : "历史指令（轮次未记录）"}
-          <q>{source.quote}</q>
+          {source.quote && <q>{source.quote}</q>}
         </span>
       </button>
       {open && (

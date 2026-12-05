@@ -31,10 +31,18 @@ class DeepSeekChat(ChatOpenAI):
         for generation, choice in zip(result.generations, choices, strict=True):
             if isinstance(choice, dict):
                 reasoning = choice["message"].get("reasoning_content")
+                public_summary = choice["message"].get("public_summary")
             else:
                 reasoning = getattr(choice.message, "reasoning_content", None)
+                public_summary = getattr(choice.message, "public_summary", None)
             if isinstance(reasoning, str) and isinstance(generation.message, AIMessage):
                 generation.message.additional_kwargs["reasoning_content"] = reasoning
+            if (
+                isinstance(public_summary, dict)
+                and public_summary.get("source") == "provider_public_summary"
+                and isinstance(public_summary.get("text"), str)
+            ):
+                generation.message.additional_kwargs["public_summary"] = dict(public_summary)
         return result
 
     def _convert_chunk_to_generation_chunk(self, chunk, default_chunk_class, base_generation_info):
@@ -46,4 +54,14 @@ class DeepSeekChat(ChatOpenAI):
             reasoning = choices[0]["delta"].get("reasoning_content")
             if isinstance(reasoning, str):
                 result.message.additional_kwargs["reasoning_content"] = reasoning
+            public_summary = choices[0]["delta"].get("public_summary")
+            if isinstance(public_summary, dict):
+                source = public_summary.get("source")
+                part = (
+                    {"source": source, "text": public_summary.get("text", "")}
+                    if source in {None, "provider_public_summary"}
+                    else {"invalid": True}
+                )
+                # Lists concatenate across chunks; repeated source labels must not concatenate.
+                result.message.additional_kwargs["public_summary_parts"] = [part]
         return result

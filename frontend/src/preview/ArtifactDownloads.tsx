@@ -74,6 +74,7 @@ export function ArtifactDownloadProvider({
 
   async function request(target: DownloadTarget, reviewOnly = false) {
     if (active.current || scope.signal.aborted) return;
+    if (!drafts.commitEditors(target.id)) return;
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
@@ -236,7 +237,7 @@ export function ArtifactDownloadProvider({
                     disabled={busy}
                     onClick={leaveBlank}
                   >
-                    {busy ? "正在下载…" : count ? "确认留空并下载" : "下载"}
+                    {busy ? "正在下载…" : count ? "保留占位符下载" : "下载"}
                   </button>
                   {count > 0 && (
                     <button

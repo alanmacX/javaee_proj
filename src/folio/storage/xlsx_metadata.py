@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 
 from folio.documents import parse
+from folio.documents.xlsx_display import XLSX_METADATA_VERSION
 from folio.storage.library import replace_source_index
 
 logger = logging.getLogger(__name__)
@@ -13,8 +14,8 @@ logger = logging.getLogger(__name__)
 def migrate_xlsx_display(store):
     with store.connect() as conn:
         candidates = conn.execute(
-            "SELECT workspace,id,path,role FROM documents WHERE coalesce(display_version,0)<1 "
-            "AND role!='archived' AND lower(path) LIKE '%.xlsx'"
+            "SELECT workspace,id,path,role FROM documents WHERE coalesce(display_version,0)<? "
+            "AND role!='archived' AND lower(path) LIKE '%.xlsx'", (XLSX_METADATA_VERSION,),
         ).fetchall()
     for document in candidates:
         try:
@@ -25,9 +26,10 @@ def migrate_xlsx_display(store):
         with store.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             changed = conn.execute(
-                "UPDATE documents SET blocks=?,display_version=1 WHERE workspace=? AND id=? "
-                "AND coalesce(display_version,0)<1",
-                (json.dumps(blocks, ensure_ascii=False), document["workspace"], document["id"]),
+                "UPDATE documents SET blocks=?,display_version=? WHERE workspace=? AND id=? "
+                "AND coalesce(display_version,0)<?",
+                (json.dumps(blocks, ensure_ascii=False), XLSX_METADATA_VERSION,
+                 document["workspace"], document["id"], XLSX_METADATA_VERSION),
             ).rowcount
             if changed and document["role"] == "source":
                 replace_source_index(conn, document["workspace"], document["id"], blocks)

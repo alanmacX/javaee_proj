@@ -10,6 +10,15 @@ from folio.tools.quantities import normalize_quantity_text, quantities
 from folio.tools.units import verify_input_unit, verify_units
 
 
+def _formula_sources(citation):
+    return [cell for cell in citation._xlsx_cells
+            if cell.get("cell_type") in {"f", "array_result"} and (
+        len(citation._xlsx_cells) == 1 or str(cell.get("raw_value")) in citation.quote
+        or citation.quote in str(cell.get("raw_value"))
+        or cell.get("display_text") and cell["display_text"] in citation.quote
+    )]
+
+
 def verify_number(value, citations, address):
     expected = Decimal(str(value))
     numbers = set()
@@ -17,6 +26,8 @@ def verify_number(value, citations, address):
     for citation in citations:
         if citation._verified_text is None:
             raise ValueError("数值核验前须核验引用地址与原文")
+        if _formula_sources(citation):
+            raise ValueError("公式及未经重算核验的缓存不能作为结果数值依据，请引用基础数据")
         if citation.value_mode != "raw" and any(
             type(cell.get("raw_value")) in (int, float)
             and cell.get("display_text") != str(cell["raw_value"])
@@ -50,6 +61,13 @@ def verify_patch(patch, cite):
     kind = patch.data_type or scalar_type(patch.value)
     value = typed_value(patch.value, kind, patch.address)
     if patch.derivation is None:
+        for source in patch.sources:
+            if any(cell.get("cell_type") != "f" or not isinstance(value, str)
+                   or str(cell["raw_value"]) not in value
+                   for cell in _formula_sources(source)):
+                raise ValueError(
+                    "公式缓存尚未核验，不能猜测填写结果；可引用基础数据或复制完整公式文字"
+                )
         if kind == "number":
             verify_number(value, patch.sources, patch.address)
         elif isinstance(value, str):

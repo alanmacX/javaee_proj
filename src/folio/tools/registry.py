@@ -4,9 +4,17 @@ from typing import Annotated, Literal
 from langchain_core.tools import tool
 from pydantic import Field
 
-from folio.tools.events import record_tool
-from folio.tools.models import MissingTarget, Patch, ReplacementPair, RowBatch, SummaryRow
+from folio.tools.events import record_tool, validation_error
+from folio.tools.models import (
+    MissingItem,
+    MissingTarget,
+    Patch,
+    ReplacementPair,
+    RowBatch,
+    SummaryRow,
+)
 from folio.tools.summaries import fill_summary, read_request_summary, read_result_summary
+from folio.tools.trace import resolution_receipt
 
 
 def _receipt(result):
@@ -15,7 +23,7 @@ def _receipt(result):
     report = result["report"]
     return {
         **{key: value for key, value in result.items() if key != "report"},
-        "missing_count": len(report.get("missing", [])),
+        **resolution_receipt(report),
         **({"validation": report["validation"]} if "validation" in report else {}),
     }
 
@@ -71,7 +79,7 @@ def register_tools(ops, actor: str):
             ops.search,
             queries,
             limit,
-            summary="、".join(queries[:3])[:100],
+            summary=f"{len(queries)} 个检索词",
         )
 
     @tool
@@ -83,6 +91,7 @@ def register_tools(ops, actor: str):
         missing: list[str] | None = None,
         notices: list[str] | None = None,
         missing_targets: dict[str, list[MissingTarget]] | None = None,
+        missing_items: list[MissingItem] | None = None,
     ) -> dict:
         """Fill blank/placeholder locations in a copy of an existing form.
 
@@ -102,9 +111,15 @@ def register_tools(ops, actor: str):
         from the latest successful fill. Read the current structure and use its header_row
         and next_row for the shown header. Excel fills may also report validation.append_start.
         Bind each numeric column to an unambiguous quote via rows[].cell_sources[column_index].
-        Report unfilled data in missing; use missing_targets[description]=[{address,placeholder}]
-        for explicit target positions. Use [] for a missing item with no document position.
-        Report limitations in notices.
+        Prefer missing_items=[{description,targets:[{address,placeholder?,slot_index?}]}] instead
+        of the legacy missing/missing_targets pair; do not mix the two forms.
+        Blank-cell example: {"description":"Contact needed","targets":[{"address":"Sheet!B2"}]}.
+        Multi-slot example: {"description":"Confirm contact","targets":[{"address":"paragraph:0",
+        "placeholder":"________","slot_index":1}],"unresolved_conflict":true}.
+        placeholder is an EXACT marker already present in the original template, not a field name.
+        Omitting missing/items inherits current issues; [] requests removal subject to final-file
+        checks. A newly verified write to a bound target can resolve an inherited issue; unresolved
+        conflicts and unlocated items remain. notices omitted inherits; [] archives old notices.
         """
         return _receipt(
             execute(
@@ -117,6 +132,7 @@ def register_tools(ops, actor: str):
                 batches=batches or [],
                 base_artifact_id=base_artifact_id,
                 missing_targets=missing_targets,
+                missing_items=missing_items,
                 summary=fill_summary(len(patches or []), batches or []),
             )
         )
@@ -131,6 +147,7 @@ def register_tools(ops, actor: str):
         notes: str = "",
         missing: list[str] | None = None,
         missing_targets: dict[str, list[MissingTarget]] | None = None,
+        missing_items: list[MissingItem] | None = None,
     ) -> dict:
         """Generate a new Excel or Word table without a template, using cited data.
 
@@ -142,6 +159,8 @@ def register_tools(ops, actor: str):
         for items without positions. Addition/subtraction must use identical units; product
         and quotient output units must match unit algebra (dimensionless is '1').
         Cite separate unit headers with inputs[].unit_sources; unit strings alone are not proof.
+        Prefer missing_items=[{description,targets:[{address,placeholder?,slot_index?}]}];
+        do not mix it with missing/missing_targets. Omit placeholder for a blank cell.
         """
         return _receipt(
             execute(
@@ -155,6 +174,7 @@ def register_tools(ops, actor: str):
                 notes,
                 missing,
                 missing_targets=missing_targets,
+                missing_items=missing_items,
                 summary=f"{len(rows)} 行",
             )
         )
@@ -242,9 +262,9 @@ def register_tools(ops, actor: str):
     @tool
     def remember_user_fact(label: str, value: str) -> dict:
         """Store a confirmed fact only when the current user explicitly asks to remember it."""
-        return execute("remember_user_fact", ops.remember, label, value, summary=label[:80])
+        return execute("remember_user_fact", ops.remember, label, value, summary="本轮常用信息")
 
-    return [
+    registered = [
         list_documents,
         read_document,
         search_sources,
@@ -254,3 +274,9 @@ def register_tools(ops, actor: str):
         edit_document,
         remember_user_fact,
     ]
+    for registered_tool in registered:
+        registered_tool.handle_tool_error = True
+        registered_tool.handle_validation_error = partial(
+            validation_error, ops, actor, registered_tool.name
+        )
+    return registered

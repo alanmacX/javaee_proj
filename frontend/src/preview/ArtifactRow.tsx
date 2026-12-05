@@ -41,6 +41,8 @@ export function ArtifactRow({
   }
   if (placeholders) summary += ` · 仍有 ${placeholders} 处占位符`;
   else if (missing) summary += ` · 待补项 ${missing}`;
+  if (artifact.report.resolved_this_run?.length)
+    summary += ` · 本轮已解决 ${artifact.report.resolved_this_run.length} 项`;
   if (artifact.report.partial) summary = `部分生成 · ${summary}`;
   const fillDirectly = !!missing && supportsArtifactEditing(artifact.name);
 

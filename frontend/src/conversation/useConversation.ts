@@ -54,7 +54,26 @@ export function useConversation({
   const olderRequest = useRef<AbortController | null>(null);
   const [titleRequestId, setTitleRequestId] = useState("");
   const [templateId, setTemplateId] = useState("");
-  const [draft, setDraft] = useState("");
+  const [draft, setDraftState] = useState("");
+  const currentDraft = useRef("");
+  const automaticDraft = useRef<string | null>(null);
+  function setDraft(value: SetStateAction<string>) {
+    const next =
+      typeof value === "function" ? value(currentDraft.current) : value;
+    currentDraft.current = next;
+    automaticDraft.current = null;
+    setDraftState(next);
+  }
+  function applyTemplate(id: string, name?: string, startDraft = true) {
+    const current = currentDraft.current;
+    if ((startDraft && !current.trim()) || current === automaticDraft.current) {
+      const next = name ? `用我的资料填写《${name}》` : "";
+      currentDraft.current = next;
+      automaticDraft.current = next;
+      setDraftState(next);
+    }
+    setTemplateId(id);
+  }
   const [baseArtifact, setBaseArtifact] = useState<Pick<
     Artifact,
     "id" | "name"
@@ -493,6 +512,7 @@ export function useConversation({
     eventHistory,
     setDraft,
     setTemplateId,
+    applyTemplate,
     selectConversation,
     removal: {
       target: removalTarget,

@@ -72,8 +72,24 @@ class SummaryRow(BaseModel):
 
 class MissingTarget(BaseModel):
     address: str = Field(min_length=1, max_length=256)
-    placeholder: str = ""
+    placeholder: str = Field(
+        default="",
+        description="原文件中的完整占位标记，如 {{contact}} 或 ____；不是字段名。整格空白可省略。",
+    )
     slot_index: int | None = Field(default=None, ge=0, strict=True)
+
+
+class MissingItem(BaseModel):
+    description: str = Field(
+        min_length=1, max_length=1000, description="这项待补内容或尚未解决的冲突"
+    )
+    targets: list[MissingTarget] = Field(
+        default_factory=list, description="明确位置；未定位时用空列表"
+    )
+    unresolved_conflict: bool | None = Field(
+        default=None,
+        description="仍有实质冲突时为 true；已明确消除时为 false；省略继承既有状态",
+    )
 
 
 class ReplacementPair(BaseModel):

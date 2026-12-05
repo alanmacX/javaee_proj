@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   json,
   type Artifact,
@@ -17,6 +17,11 @@ type Draft = {
   resolved: ReadonlySet<string>;
 };
 const emptyDraft: Draft = { edits: new Map(), resolved: new Set() };
+export type PendingArtifactEditor = {
+  commit: () => boolean;
+  dirty: () => boolean;
+  focus: () => void;
+};
 
 export function artifactEditKey(
   cell: Pick<ArtifactGridCell, "address" | "placeholder" | "slot_index">,
@@ -57,6 +62,36 @@ export function useArtifactDrafts(
 ) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map());
   const currentDrafts = useRef(drafts);
+  const editors = useRef(new Map<string, Map<symbol, PendingArtifactEditor>>());
+  const [, refreshEditors] = useState(0);
+  const notifyEditorChange = useCallback(() => {
+    if (!scope.signal.aborted) refreshEditors((revision) => revision + 1);
+  }, [scope]);
+  const registerEditor = useCallback(
+    (id: string, editor: PendingArtifactEditor) => {
+      const token = Symbol();
+      const group =
+        editors.current.get(id) ?? new Map<symbol, PendingArtifactEditor>();
+      group.set(token, editor);
+      editors.current.set(id, group);
+      notifyEditorChange();
+      return () => {
+        group.delete(token);
+        if (!group.size) editors.current.delete(id);
+        notifyEditorChange();
+      };
+    },
+    [notifyEditorChange],
+  );
+  const commitEditors = useCallback((id: string) => {
+    for (const editor of [...(editors.current.get(id)?.values() ?? [])]) {
+      if (!editor.commit()) {
+        editor.focus();
+        return false;
+      }
+    }
+    return true;
+  }, []);
   const [writingIds, setSavingIds] = useState<ReadonlySet<string>>(new Set());
   const [heldIds, setHeldIds] = useState<ReadonlySet<string>>(new Set());
   const locks = useRef(new Map<string, number>());
@@ -104,11 +139,18 @@ export function useArtifactDrafts(
   }
   function hasDraft(id: string) {
     const draft = currentDrafts.current.get(id);
-    return !!(draft?.edits.size || draft?.resolved.size);
+    return (
+      !!(draft?.edits.size || draft?.resolved.size) ||
+      [...(editors.current.get(id)?.values() ?? [])].some((editor) =>
+        editor.dirty(),
+      )
+    );
   }
   function save(id: string): Promise<Artifact | undefined> {
     const pending = requests.current.get(id);
     if (pending) return pending.promise;
+    if (!commitEditors(id))
+      return Promise.reject(new Error("请先修正正在编辑的内容"));
     const draft = currentDrafts.current.get(id);
     if (!draft || !hasDraft(id) || scope.signal.aborted)
       return Promise.resolve(undefined);
@@ -175,6 +217,9 @@ export function useArtifactDrafts(
     errors,
     clearError,
     hold,
+    registerEditor,
+    commitEditors,
+    notifyEditorChange,
   };
 }
 
@@ -212,6 +257,10 @@ export function useArtifactEditing(
   const saving = store.savingIds.has(target.id);
   const error = store.errors.get(target.id) ?? "";
   const clearError = () => store.clearError(target.id);
+  const registerEditor = useCallback(
+    (editor: PendingArtifactEditor) => store.registerEditor(target.id, editor),
+    [store.registerEditor, target.id],
+  );
 
   function selectVersion(id: string, nextVersions = versions) {
     if (id === target.id) return;
@@ -284,7 +333,18 @@ export function useArtifactEditing(
     version,
     selectVersion,
     edit: canEdit
-      ? { draft, saving, error, stage, resolve, discard, save }
+      ? {
+          draft,
+          saving,
+          error,
+          stage,
+          resolve,
+          discard,
+          save,
+          registerEditor,
+          notifyEditorChange: store.notifyEditorChange,
+          commitPending: () => store.commitEditors(target.id),
+        }
       : undefined,
     saving,
   };
