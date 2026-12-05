@@ -1,14 +1,16 @@
 import json
+import logging
 import os
 import tempfile
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
 from urllib.parse import urlsplit
 
-from folio.config import Settings
+from folio.config import RUNTIME_FIELDS, RuntimeOptions, Settings, runtime_limits
 from folio.store import Store
 
 
@@ -56,6 +58,13 @@ class _SameOriginRedirects(urllib.request.HTTPRedirectHandler):
 
 
 _model_list_opener = urllib.request.build_opener(_SameOriginRedirects())
+_CONNECTION_FIELDS = {"model", "base_url", "api_key"}
+
+
+def _runtime_values(settings: Settings, changes: dict) -> dict:
+    values = settings.model_dump(include=RUNTIME_FIELDS)
+    values.update({key: changes[key] for key in RUNTIME_FIELDS & changes.keys()})
+    return RuntimeOptions.model_validate(values).model_dump()
 
 
 class ProviderSettings:
@@ -64,22 +73,24 @@ class ProviderSettings:
         self._file = store.root / "provider.json"
         self._injected_model = injected_model
         self._lock = Lock()
-        self._settings = settings.model_copy()
-        if self._file.exists() and not injected_model:
-            saved = json.loads(self._file.read_text(encoding="utf-8"))
-            self._settings = settings.model_copy(
-                update={key: saved[key] for key in ("model", "base_url", "api_key")},
-            )
+        self._settings = settings
+        with self._lock:
+            if self._file.exists():
+                saved = json.loads(self._file.read_text(encoding="utf-8"))
+                overrides = _runtime_values(settings, saved)
+                if not injected_model:
+                    overrides.update({key: saved[key] for key in _CONNECTION_FIELDS & saved.keys()})
+                self._settings = settings.model_copy(update=overrides)
 
     def snapshot(self) -> Settings:
         with self._lock:
-            return self._settings.model_copy()
+            return self._settings
 
     @contextmanager
-    def task_snapshot(self):
+    def task_snapshot(self) -> Iterator[Settings]:
         # Keep the active-task check in save synchronized with task creation.
         with self._lock:
-            yield self._settings.model_copy()
+            yield self._settings
 
     def public_settings(self) -> dict:
         return self._public(self.snapshot())
@@ -89,9 +100,14 @@ class ProviderSettings:
             "model": settings.model,
             "base_url": settings.base_url,
             "configured": bool(settings.api_key or self._injected_model),
+            **settings.model_dump(include=RUNTIME_FIELDS),
+            "runtime_defaults": RuntimeOptions().model_dump(),
+            "runtime_limits": runtime_limits(),
         }
 
-    def save(self, model: str, base_url: str, api_key: str) -> dict:
+    def save(
+        self, model: str, base_url: str, api_key: str, runtime_options: dict | None = None
+    ) -> dict:
         base_url = _base_url(base_url)
         model = model.strip()
         if not model:
@@ -103,6 +119,7 @@ class ProviderSettings:
                 "model": model,
                 "base_url": base_url,
                 "api_key": _request_key(self._settings, base_url, api_key),
+                **_runtime_values(self._settings, runtime_options or {}),
             }
             fd, name = tempfile.mkstemp(dir=self._file.parent, prefix=".provider-", suffix=".tmp")
             temp = Path(name)
@@ -113,6 +130,7 @@ class ProviderSettings:
             finally:
                 temp.unlink(missing_ok=True)
             self._settings = self._settings.model_copy(update=saved)
+            logging.getLogger("folio").setLevel(self._settings.log_level)
             return self._public(self._settings)
 
     def list_models(self, base_url: str, api_key: str) -> dict:

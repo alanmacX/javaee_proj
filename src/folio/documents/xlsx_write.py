@@ -8,7 +8,6 @@ from openpyxl.cell.cell import MergedCell
 from openpyxl.cell.rich_text import CellRichText
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import coordinate_to_tuple
-from openpyxl.worksheet.cell_range import CellRange
 
 from folio.documents.slots import slot_span, writable
 from folio.documents.xlsx_read import (
@@ -16,6 +15,7 @@ from folio.documents.xlsx_read import (
     EXCEL_COLUMNS,
     EXCEL_ROWS,
     append_headers,
+    formula_ranges,
     populated_rows,
 )
 
@@ -161,15 +161,11 @@ def _next_rows(layouts, bounds, appended):
 
 def _write_cells(book, patches, layouts):
     bounds = {}
-    formula_ranges = {}
+    protected_ranges = {}
     for sheet in book:
         rows = populated_rows(sheet)
         bounds[sheet.title] = (max(rows, default=0), max(map(max, rows.values()), default=0))
-        formula_ranges[sheet.title] = [
-            CellRange(cell.value.ref)
-            for cell in sheet._cells.values()
-            if cell.data_type == "f" and getattr(cell.value, "ref", None)
-        ]
+        protected_ranges[sheet.title] = formula_ranges(sheet)
         if sheet.title in layouts:
             header, labels = layouts[sheet.title]
             if rows.get(header) != labels or sheet.merged_cells.ranges:
@@ -184,7 +180,7 @@ def _write_cells(book, patches, layouts):
             raise ValueError(f"重复写入位置：{address}")
         if any(
             region.min_row <= row <= region.max_row and region.min_col <= col <= region.max_col
-            for region in formula_ranges[sheet.title]
+            for region in protected_ranges[sheet.title]
         ):
             raise ValueError(f"位置属于公式范围，禁止覆盖：{address}")
         last, width = bounds[sheet.title]

@@ -24,13 +24,13 @@ class SemanticLabels(BaseModel):
 def submit_classification(runtime: Runtime, workspace: str, doc_ids: list[str] | None):
     store = runtime.store
     store.workspace(workspace)
-    settings = runtime.provider.snapshot()
-    return runtime.enqueue(
-        lambda: store.create_classification(workspace),
-        lambda job, _queued_at: run_classification(
-            store, workspace, job["id"], doc_ids, settings, runtime.model
-        ),
-    )
+    with runtime.provider.task_snapshot() as settings:
+        return runtime.enqueue(
+            lambda: store.create_classification(workspace),
+            lambda job, _queued_at: run_classification(
+                store, workspace, job["id"], doc_ids, settings, runtime.model
+            ),
+        )
 
 
 def _classify(model, doc, structure):

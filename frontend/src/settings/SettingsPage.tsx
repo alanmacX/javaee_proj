@@ -1,6 +1,10 @@
 import { Check, ChevronDown, LoaderCircle } from "lucide-react";
 import { useState } from "react";
 import { api, json, type ModelList, type Provider } from "../api";
+import {
+  AdvancedRuntimeSettings,
+  type RuntimeDraft,
+} from "./AdvancedRuntimeSettings";
 
 export function SettingsPage({
   initialSection,
@@ -27,6 +31,7 @@ export function SettingsPage({
     provider?.base_url || "https://api.deepseek.com",
   );
   const [key, setKey] = useState("");
+  const [runtimeDraft, setRuntimeDraft] = useState<RuntimeDraft>({});
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [models, setModels] = useState<string[]>([]);
@@ -74,9 +79,10 @@ export function SettingsPage({
       onSaved(
         await api<Provider>(
           "/api/settings",
-          json("PUT", { model, base_url: url, api_key: key }),
+          json("PUT", { model, base_url: url, api_key: key, ...runtimeDraft }),
         ),
       );
+      setRuntimeDraft({});
     } catch (e) {
       setError(e instanceof Error ? e.message : "保存失败");
     } finally {
@@ -278,6 +284,17 @@ export function SettingsPage({
               <p className="inline-error" role="alert">
                 {modelError}
               </p>
+            )}
+            {provider && (
+              <AdvancedRuntimeSettings
+                provider={provider}
+                draft={runtimeDraft}
+                disabled={saving || loadingModels}
+                onChange={(change) =>
+                  setRuntimeDraft((draft) => ({ ...draft, ...change }))
+                }
+                onReset={() => setRuntimeDraft(provider.runtime_defaults)}
+              />
             )}
             {error && (
               <p className="inline-error" role="alert">

@@ -36,7 +36,11 @@ def register_tools(ops, actor: str):
         kind: Literal["document", "artifact"] = "document",
         include_structure: bool = False,
     ) -> dict:
-        """Read paginated blocks and addresses. Limit is clamped to 1–100. Request form structure.
+        """Read blocks at a zero-based offset, including offsets returned by search_sources.
+
+        Limit is clamped to 1–100. With include_structure, tables and sheets report header_row,
+        next_row (a writable batch start, or null when unavailable), and row_index_base
+        (Word: 0, Excel: 1).
 
         For an existing output, set kind="artifact" and use its ID as document_id.
         Artifact reports include provenance and missing fields. Report items use the same offset.
@@ -57,7 +61,11 @@ def register_tools(ops, actor: str):
 
     @tool
     def search_sources(queries: list[str], limit: int = 20) -> list[dict]:
-        """Search workspace sources for verbatim quotable evidence. Limit is clamped to 1–50."""
+        """Search workspace sources for verbatim evidence. Limit is clamped to 1–50.
+
+        Each hit has a zero-based block offset for read_document. Excel hits include
+        the sheet name and one-based row, including hits on compact row blocks.
+        """
         return execute(
             "search_sources",
             ops.search,
@@ -83,8 +91,8 @@ def register_tools(ops, actor: str):
         and exact target header labels. Use explicit rows with citations or a source region
         with an Excel sheet, inclusive row bounds, and column letters in target order.
         Null skips a value. Continue the same Excel or Word template with base_artifact_id
-        from the latest successful fill. For Excel, use validation.append_start. For Word,
-        read the latest artifact's table structure for row counts and use zero-based indexes.
+        from the latest successful fill. Read the current structure and use its header_row
+        and next_row for the shown header. Excel fills may also report validation.append_start.
         Report unfilled data in missing and limitations in notices.
         """
         return _receipt(

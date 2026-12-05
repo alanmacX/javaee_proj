@@ -1,8 +1,11 @@
 from docx import Document
+from docx.oxml.ns import qn
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
 from folio.documents.slots import writable
+
+_CLONE_UNSAFE = {qn(f"w:{tag}") for tag in ("tbl", "drawing", "object", "fldSimple", "fldChar")}
 
 
 def _table_targets(table, prefix):
@@ -68,19 +71,61 @@ def header_labels(row):
     )
 
 
-def docx_structure(path):
+def writable_row(row):
+    return all(writable(cell.text) for cell in row)
+
+
+def can_clone_row(row):
+    return not any(node.tag in _CLONE_UNSAFE for node in row._tr.iter())
+
+
+def _next_row(table, matrix, original, index, written_addresses):
+    for row, cells in enumerate(matrix[1:], 1):
+        if writable_row(cells) and not any(
+            f"table:{index}/row:{row}/cell:{col}" in written_addresses for col in range(len(cells))
+        ):
+            return row
+    if original is None:
+        return None
+    original_grid = matrix if original is table else regular_grid(original)
+    if original_grid and len(original_grid[0]) == len(matrix[0]):
+        if len(original_grid) == 1 and header_labels(original_grid[0]):
+            return len(matrix)
+        if writable_row(original_grid[-1]) and can_clone_row(original.rows[-1]):
+            return len(matrix)
+    return None
+
+
+def docx_structure(path, original=None, written_addresses=frozenset(), *, allow_append=True):
     context = ""
     result = []
-    for element in Document(path).iter_inner_content():
+    doc = Document(path)
+    originals = Document(original).tables if original else []
+    for element in doc.iter_inner_content():
         if isinstance(element, Paragraph) and element.text.strip():
             context = element.text
         elif isinstance(element, Table):
             matrix = regular_grid(element)
+            headers = header_labels(matrix[0]) if matrix else []
+            index = len(result)
+            original_table = None
+            if allow_append:
+                if original is None:
+                    original_table = element
+                elif index < len(originals):
+                    original_table = originals[index]
             result.append(
                 {
-                    "table": len(result),
+                    "table": index,
                     "context": context[:300],
-                    "headers": header_labels(matrix[0]) if matrix else [],
+                    "headers": headers,
+                    "header_row": 0 if headers else None,
+                    "next_row": (
+                        _next_row(element, matrix, original_table, index, written_addresses)
+                        if headers
+                        else None
+                    ),
+                    "row_index_base": 0,
                     "data_rows": max(0, len(element.rows) - 1),
                     "regular_grid": matrix is not None,
                 }

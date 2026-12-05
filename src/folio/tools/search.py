@@ -1,6 +1,6 @@
 import re
 
-from folio.documents.xlsx_read import EXCEL_ADDR_RE
+from folio.documents.xlsx_read import EXCEL_ADDR_RE, EXCEL_COMPACT_ROW_RE
 from folio.store import Store
 
 
@@ -38,29 +38,22 @@ def _row_context_map(blocks: list[dict]) -> dict[str, str]:
     }
 
 
-def search_sources(store: Store, workspace: str, queries: list[str], limit: int):
-    limit = max(1, min(50, limit))
-    terms = list(dict.fromkeys(q.casefold().strip() for q in queries if q.strip()))
-    if len(terms) > 30 or any(len(term) > 200 or "\0" in term for term in terms):
-        raise ValueError("检索词最多 30 个，每个最多 200 字")
-    if not terms:
-        raise ValueError("提供至少一个有效关键词")
-    indexed = store.search_sources(workspace, terms, limit)
-    if indexed:
-        context_by_doc = {}
-        for hit in indexed:
-            address = hit["address"]
-            if not (EXCEL_ADDR_RE.fullmatch(address) or address.startswith("table:")):
-                continue
-            document_id = hit["document_id"]
-            if document_id not in context_by_doc:
-                doc = store.document(workspace, document_id)
-                context_by_doc[document_id] = _row_context_map(doc["blocks"])
-            row_context = context_by_doc[document_id].get(address)
-            if row_context:
-                hit["row_context"] = row_context
-        return indexed
+def _add_row_context(store: Store, workspace: str, hits: list[dict]):
+    context_by_doc = {}
+    for hit in hits:
+        address = hit["address"]
+        if not (EXCEL_ADDR_RE.fullmatch(address) or address.startswith("table:")):
+            continue
+        document_id = hit["document_id"]
+        if document_id not in context_by_doc:
+            doc = store.document(workspace, document_id)
+            context_by_doc[document_id] = _row_context_map(doc["blocks"])
+        row_context = context_by_doc[document_id].get(address)
+        if row_context:
+            hit["row_context"] = row_context
 
+
+def _fallback_search(store: Store, workspace: str, terms: list[str], limit: int):
     query_subterms = {t: _subterms(t) for t in terms}
 
     hits = []
@@ -70,7 +63,7 @@ def search_sources(store: Store, workspace: str, queries: list[str], limit: int)
         doc = store.document(workspace, summary["id"])
         row_ctx = _row_context_map(doc["blocks"])
         doc_name_low = doc["name"].casefold()
-        for block in doc["blocks"]:
+        for offset, block in enumerate(doc["blocks"]):
             raw_text = block["text"]
             if not raw_text.strip():
                 continue
@@ -98,9 +91,33 @@ def search_sources(store: Store, workspace: str, queries: list[str], limit: int)
                     "document_id": doc["id"],
                     "name": doc["name"],
                     **block,
+                    "offset": offset,
                     "score": round(score, 2),
                 }
                 if block["address"] in row_ctx:
                     entry["row_context"] = row_ctx[block["address"]]
                 hits.append(entry)
     return sorted(hits, key=lambda hit: hit["score"], reverse=True)[:limit]
+
+
+def search_sources(store: Store, workspace: str, queries: list[str], limit: int):
+    limit = max(1, min(50, limit))
+    terms = list(dict.fromkeys(q.casefold().strip() for q in queries if q.strip()))
+    if len(terms) > 30 or any(len(term) > 200 or "\0" in term for term in terms):
+        raise ValueError("检索词最多 30 个，每个最多 200 字")
+    if not terms:
+        raise ValueError("提供至少一个有效关键词")
+    hits = store.search_sources(workspace, terms, limit)
+    if hits:
+        _add_row_context(store, workspace, hits)
+    else:
+        hits = _fallback_search(store, workspace, terms, limit)
+    for hit in hits:
+        address = hit["address"]
+        if cell := EXCEL_ADDR_RE.fullmatch(address):
+            hit.update(sheet=cell["sheet"], row=int(cell["row"]))
+            continue
+        sheet, separator, coordinates = address.rpartition("!")
+        if separator and (row := EXCEL_COMPACT_ROW_RE.fullmatch(coordinates)):
+            hit.update(sheet=sheet, row=int(row[1]))
+    return hits

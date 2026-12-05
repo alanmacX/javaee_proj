@@ -115,7 +115,10 @@ def test_fill_template_appends_more_than_100_rows_to_an_immutable_copy(tmp_path)
     read = tools["read_document"]
     fill = tools["fill_template"]
     structure = read.invoke({"document_id": template_doc["id"], "include_structure": True})
-    assert structure["structure"]["sheets"][0]["append_start"] == 2
+    entry_sheet, protected_sheet = structure["structure"]["sheets"]
+    assert entry_sheet["header_row"] == entry_sheet["row_index_base"] == 1
+    assert entry_sheet["append_start"] == entry_sheet["next_row"] == 2
+    assert protected_sheet["next_row"] is None
 
     def batch(start, end):
         return {
@@ -185,7 +188,9 @@ def test_fill_template_appends_more_than_100_rows_to_an_immutable_copy(tmp_path)
             "limit": 2,
         }
     )
-    assert page["structure"]["sheets"][0]["append_start"] == 137
+    final_sheet = page["structure"]["sheets"][0]
+    assert final_sheet["header_row"] == final_sheet["row_index_base"] == 1
+    assert final_sheet["append_start"] == final_sheet["next_row"] == 137
     assert page["report"]["base_artifact_id"] == first["artifact_id"]
     assert page["report_totals"]["patches"] == 675
     assert len(page["blocks"]) == len(page["report"]["patches"]) == 2

@@ -3,15 +3,20 @@ from collections import defaultdict
 from copy import deepcopy
 
 from docx import Document
-from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 
-from folio.documents.docx_read import header_labels, regular_grid, target_text, word_targets
-from folio.documents.slots import slot_span, writable
+from folio.documents.docx_read import (
+    can_clone_row,
+    header_labels,
+    regular_grid,
+    target_text,
+    word_targets,
+    writable_row,
+)
+from folio.documents.slots import slot_span
 from folio.documents.word_text import replace_span
 
 _TABLE_CELL = re.compile(r"table:(\d+)/row:(\d+)/cell:(\d+)")
-_CLONE_UNSAFE = {qn(f"w:{tag}") for tag in ("tbl", "drawing", "object", "fldSimple", "fldChar")}
 
 
 def batch_patches(doc, batches):
@@ -63,18 +68,18 @@ def _expand_tables(doc, template, patches):
         original_grid = matrix if template is doc else regular_grid(original_table)
         if not matrix or not original_grid or len(matrix[0]) != len(original_grid[0]):
             raise ValueError(f"Word 表格与原模板的规则网格不一致：table:{index}")
-        blank_row = all(writable(cell.text) for cell in original_grid[-1])
+        blank_row = writable_row(original_grid[-1])
         header_only = len(original_grid) == 1 and header_labels(original_grid[0])
         if not (blank_row or header_only):
             raise ValueError(f"Word 表格没有可安全扩展的空白行或表头：table:{index}")
         if min(rows) != count or len(rows) != max(rows) - count + 1 or len(rows) > 1000:
             raise ValueError(f"追加行须紧接表格且连续：table:{index}")
         if blank_row:
-            prototype = original_table.rows[-1]._tr
-            if any(node.tag in _CLONE_UNSAFE for node in prototype.iter()):
+            prototype = original_table.rows[-1]
+            if not can_clone_row(prototype):
                 raise ValueError(f"含嵌套表格或文档对象的行不能复制：table:{index}")
             for _ in rows:
-                table._tbl.append(deepcopy(prototype))
+                table._tbl.append(deepcopy(prototype._tr))
         else:
             for _ in rows:
                 table.add_row()

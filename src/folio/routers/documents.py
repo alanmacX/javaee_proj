@@ -38,9 +38,8 @@ async def upload(
     suffix = Path(name).suffix.lower()
     if suffix not in SUPPORTED:
         raise HTTPException(415, "仅支持上传 .docx、.xlsx、.md、.txt 文件")
-    settings = await run_in_threadpool(runtime.provider.snapshot)
-    content = await file.read(settings.max_upload_bytes + 1)
-    if len(content) > settings.max_upload_bytes:
+    content = await file.read(runtime.max_upload_bytes + 1)
+    if len(content) > runtime.max_upload_bytes:
         raise HTTPException(413, "文件体积超出限制")
     return await run_in_threadpool(upload_document, store, workspace, name, role, content)
 

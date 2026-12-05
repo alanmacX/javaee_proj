@@ -43,11 +43,20 @@ def parse(path: Path) -> list[dict]:
     return blocks
 
 
-def form_structure(path: Path, *, append_starts=None):
+def form_structure(
+    path: Path,
+    *,
+    append_starts=None,
+    original=None,
+    written_addresses=frozenset(),
+    allow_append=True,
+):
     if path.suffix == ".xlsx":
-        return {"sheets": xlsx_structure(path, append_starts)}
+        return {"sheets": xlsx_structure(path, append_starts, written_addresses)}
     if path.suffix == ".docx":
-        return {"tables": docx_structure(path)}
+        return {
+            "tables": docx_structure(path, original, written_addresses, allow_append=allow_append)
+        }
     if path.suffix in {".md", ".txt"}:
         return {"text_slots": text_form_structure(path)}
     return {}

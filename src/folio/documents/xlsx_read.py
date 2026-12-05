@@ -1,11 +1,13 @@
 import re
 from collections import defaultdict
+from itertools import chain
 from pathlib import Path
 
 from openpyxl import load_workbook
 from openpyxl.cell.rich_text import CellRichText
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet._reader import WorkSheetParser
+from openpyxl.worksheet.cell_range import CellRange
 
 from folio.documents.slots import writable
 
@@ -13,6 +15,7 @@ EXCEL_ROWS = 1048576
 EXCEL_COLUMNS = 16384
 CELL_BLOCK_LIMIT = 2000
 EXCEL_ADDR_RE = re.compile(r"^(?P<sheet>.+)!\$?(?P<col>[A-Za-z]{1,3})\$?(?P<row>\d+)$")
+EXCEL_COMPACT_ROW_RE = re.compile(r"A(\d+):[A-Z]{1,3}\1")
 
 
 def populated_rows(sheet):
@@ -54,11 +57,60 @@ def append_headers(sheet, rows):
     if len(rows) != 1 or sheet.merged_cells.ranges:
         return None
     row, cells = next(iter(rows.items()))
-    if all(
-        isinstance(value, str) and not writable(value) and not value.startswith("=")
-        for value in cells.values()
-    ) and len(set(cells.values())) == len(cells):
-        return row, cells
+    return (row, cells) if _valid_headers(cells) else None
+
+
+def _valid_headers(cells):
+    return (
+        bool(cells)
+        and all(
+            isinstance(value, str) and not writable(value) and not value.startswith("=")
+            for value in cells.values()
+        )
+        and len(set(cells.values())) == len(cells)
+    )
+
+
+def formula_ranges(sheet):
+    return [
+        CellRange(cell.value.ref)
+        for cell in sheet._cells.values()
+        if cell.data_type == "f" and getattr(cell.value, "ref", None)
+    ]
+
+
+def _next_existing_row(sheet, rows, header_row, columns, written_addresses):
+    if not _valid_headers(columns):
+        return None
+    last = max(rows)
+    blocked = [
+        (row, row)
+        for row, cells in rows.items()
+        if row > header_row
+        and any(col in columns and not writable(str(value)) for col, value in cells.items())
+    ]
+    blocked.extend(
+        (int(cell["row"]), int(cell["row"]))
+        for address in written_addresses
+        if (cell := EXCEL_ADDR_RE.fullmatch(address)) and cell["sheet"] == sheet.title
+    )
+    blocked.extend(
+        (region.min_row, region.max_row)
+        for region in chain(sheet.merged_cells.ranges, formula_ranges(sheet))
+        if any(region.min_col <= col <= region.max_col for col in columns)
+    )
+    materialized = defaultdict(set)
+    for row, col in sheet._cells:
+        if row > last and col in columns:
+            materialized[row].add(col)
+    extra_rows = sorted(row for row, cols in materialized.items() if cols == columns.keys())
+    intervals = iter(sorted(blocked))
+    interval = next(intervals, None)
+    for row in chain(range(header_row + 1, last + 1), extra_rows):
+        while interval is not None and interval[1] < row:
+            interval = next(intervals, None)
+        if interval is None or row < interval[0]:
+            return row
     return None
 
 
@@ -91,7 +143,7 @@ def read_xlsx(path, add):
         book.close()
 
 
-def xlsx_structure(path: Path, append_starts=None):
+def xlsx_structure(path: Path, append_starts=None, written_addresses=frozenset()):
     book = load_workbook(path)
     try:
         result = []
@@ -99,6 +151,13 @@ def xlsx_structure(path: Path, append_starts=None):
             rows = populated_rows(sheet)
             header = append_headers(sheet, rows)
             header_row = min(rows, default=None)
+            columns = rows.get(header_row, {})
+            if append_starts is not None:
+                append_start = append_starts.get(sheet.title)
+            elif header and header[0] < EXCEL_ROWS:
+                append_start = header[0] + 1
+            else:
+                append_start = None
             width = max((max(cells) for cells in rows.values()), default=0)
             result.append(
                 {
@@ -106,16 +165,16 @@ def xlsx_structure(path: Path, append_starts=None):
                     "used_rows": len(rows),
                     "used_columns": width,
                     "header_row": header_row,
-                    "append_start": (
-                        append_starts.get(sheet.title)
-                        if append_starts is not None
-                        else header[0] + 1
-                        if header
-                        else None
+                    "row_index_base": 1,
+                    "append_start": append_start,
+                    "next_row": (
+                        append_start
+                        if append_start is not None
+                        else _next_existing_row(sheet, rows, header_row, columns, written_addresses)
                     ),
                     "headers": [
                         {"column": get_column_letter(column), "label": str(value)}
-                        for column, value in sorted(rows.get(header_row, {}).items())
+                        for column, value in sorted(columns.items())
                     ],
                 }
             )

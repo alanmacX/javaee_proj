@@ -87,7 +87,26 @@ export type SeedResult = {
   added_memories: number;
   default_template_id: string | null;
 };
-export type Provider = { model: string; base_url: string; configured: boolean };
+export type RuntimeSettings = {
+  max_steps: number;
+  model_timeout: number;
+  max_input_tokens: number;
+  max_output_tokens: number;
+  max_retries: number;
+  thinking_mode: "default" | "disabled" | "enabled";
+  log_level: "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL";
+};
+export type RuntimeNumberField = Exclude<
+  keyof RuntimeSettings,
+  "thinking_mode" | "log_level"
+>;
+export type Provider = RuntimeSettings & {
+  model: string;
+  base_url: string;
+  configured: boolean;
+  runtime_defaults: RuntimeSettings;
+  runtime_limits: Record<RuntimeNumberField, { min: number; max: number }>;
+};
 export type ModelList = { models: string[] };
 export type AgentEvent = {
   seq: number;

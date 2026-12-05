@@ -19,15 +19,19 @@ class Runtime:
         self.store = Store(settings.data_dir)
         self.provider = ProviderSettings(settings, self.store, injected_model=model is not None)
         self.model = model
+        self.max_upload_bytes = settings.max_upload_bytes
 
     @asynccontextmanager
     async def lifespan(self, app):
-        with business_logging(self.provider.snapshot()):
+        settings = self.provider.snapshot()
+        with business_logging(settings):
             self.store.interrupt_pending_jobs()
-            self._slots = BoundedSemaphore(8)
+            self._slots = BoundedSemaphore(settings.task_workers + settings.max_queued_tasks)
             with (
                 ThreadPoolExecutor(max_workers=2, thread_name_prefix="folio-title") as titles,
-                ThreadPoolExecutor(max_workers=2, thread_name_prefix="folio") as executor,
+                ThreadPoolExecutor(
+                    max_workers=settings.task_workers, thread_name_prefix="folio"
+                ) as executor,
             ):
                 self._executor = executor
                 self.titles = ConversationTitles(self.store, self.provider, self.model, titles)

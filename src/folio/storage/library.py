@@ -100,7 +100,7 @@ class DocumentRecords:
             for term in terms:
                 phrase = _fts_phrase(_search_tokens(term))
                 rows = conn.execute(
-                    "SELECT b.id,d.id AS document_id,d.name,b.address,b.text "
+                    "SELECT b.id,d.id AS document_id,d.name,b.ordinal AS offset,b.address,b.text "
                     "FROM search_fts JOIN search_blocks b ON b.id=search_fts.rowid "
                     "JOIN documents d ON d.id=b.document_id "
                     "WHERE search_fts MATCH ? AND d.workspace=? AND d.role='source' LIMIT ?",

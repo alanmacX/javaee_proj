@@ -1,0 +1,37 @@
+.advanced-runtime > summary {
+  width: fit-content;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--material-field);
+  cursor: pointer;
+}
+.advanced-runtime > summary:focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--space-optical-2);
+}
+.advanced-runtime-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-5);
+  margin: var(--space-5) 0;
+}
+.advanced-runtime-field select {
+  display: block;
+  width: 100%;
+  margin-top: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  min-height: var(--control-touch);
+  border-radius: var(--radius-lg);
+  border: var(--stroke-width) solid transparent;
+  background: var(--material-field);
+  box-shadow: var(--elevation-dialog-field);
+}
+.advanced-runtime-field .form-note {
+  margin-top: var(--space-2);
+}
+
+@media (max-width: 700px) {
+  .advanced-runtime-fields {
+    grid-template-columns: 1fr;
+  }
+}

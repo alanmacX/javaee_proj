@@ -8,12 +8,16 @@ from pathlib import Path
 from openpyxl import load_workbook
 from openpyxl.utils.cell import coordinate_to_tuple
 
-from folio.documents.xlsx_read import EXCEL_COLUMNS, EXCEL_ROWS, read_xlsx_rows
+from folio.documents.xlsx_read import (
+    EXCEL_COLUMNS,
+    EXCEL_COMPACT_ROW_RE,
+    EXCEL_ROWS,
+    read_xlsx_rows,
+)
 from folio.store import Store
 from folio.tools.models import Citation
 
 _CELL = re.compile(r"\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})")
-_COMPACT_ROW = re.compile(r"A(\d+):[A-Z]{1,3}\1")
 
 
 @dataclass
@@ -35,7 +39,7 @@ class _Evidence:
         indexed = {}
         for address in self.blocks:
             sheet, _, coordinate = address.rpartition("!")
-            if match := _COMPACT_ROW.fullmatch(coordinate):
+            if match := EXCEL_COMPACT_ROW_RE.fullmatch(coordinate):
                 indexed[sheet, int(match[1])] = address
         return indexed
 

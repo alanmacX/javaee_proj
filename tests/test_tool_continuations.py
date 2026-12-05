@@ -29,8 +29,15 @@ def test_word_batches_continue_same_table_and_next_table(tmp_path, styled_protot
     template = store.add_document(workspace, "form.docx", "template", source.getvalue())
     other = store.add_document(workspace, "other.docx", "template", source.getvalue())
     task = store.create_task(workspace, "Codes A B; label C", template["id"])["id"]
-    fill = _tools(store, workspace, task)["fill_template"]
+    tools = _tools(store, workspace, task)
+    fill = tools["fill_template"]
+    read = tools["read_document"]
     quote = {"document_id": "task_input", "address": "request", "quote": "Codes A B; label C"}
+    template_structure = read.invoke({"document_id": template["id"], "include_structure": True})
+    template_tables = template_structure["structure"]["tables"]
+    assert [table["header_row"] for table in template_tables] == [0, 0]
+    assert [table["next_row"] for table in template_tables] == [1, 1]
+    assert [table["row_index_base"] for table in template_tables] == [0, 0]
 
     def batch(table, start, header, value):
         return {
@@ -62,11 +69,20 @@ def test_word_batches_continue_same_table_and_next_table(tmp_path, styled_protot
         assert filled.tables[0].cell(2, 0).paragraphs[0].runs[0].bold
     assert prior_path.read_bytes() == before
     assert Path(store.document(workspace, template["id"])["path"]).read_bytes() == source.getvalue()
-    page = _tools(store, workspace, task)["read_document"].invoke(
-        {"document_id": final["artifact_id"], "kind": "artifact", "include_structure": True}
-    )
+    artifact_read = {
+        "document_id": final["artifact_id"],
+        "kind": "artifact",
+        "include_structure": True,
+    }
+    page = read.invoke(artifact_read)
     assert page["structure"]["tables"][0]["data_rows"] == 2
+    assert [table["next_row"] for table in page["structure"]["tables"]] == [3, 2]
     assert [patch["value"] for patch in page["report"]["patches"]] == ["A", "B", "C"]
+    with store.connect() as conn:
+        conn.execute("DELETE FROM documents WHERE id=?", (template["id"],))
+    tables = read.invoke(artifact_read)["structure"]["tables"]
+    assert [table["header_row"] for table in tables] == [0, 0]
+    assert [table["next_row"] for table in tables] == [None, None]
 
 
 def _workbook(compact, *, extra_sheet=False):
@@ -154,3 +170,46 @@ def test_read_and_search_limits_are_clamped(tmp_path, limit, read_count, search_
     assert (
         len(tools["search_sources"].invoke({"queries": ["Entry"], "limit": limit})) == search_count
     )
+
+
+@pytest.mark.parametrize("mode", ["text", "cell", "compact"])
+@pytest.mark.parametrize("indexed", [True, False])
+def test_search_hit_offset_opens_the_same_block(tmp_path, monkeypatch, mode, indexed):
+    store = Store(tmp_path)
+    workspace = store.create_workspace("Work")["id"]
+    marker = "Unique target marker"
+    if mode == "text":
+        name = "notes.txt"
+        raw = f"Introduction\n\n{marker}".encode()
+        expected = {"address": "line:2/offset:0", "offset": 2}
+    else:
+        name = "records.xlsx"
+        book = Workbook()
+        book.active["A1"] = "Overview"
+        sheet = book.create_sheet("Shelf!West")
+        for row in range(1, 131):
+            sheet.cell(row, 1, f"Record {row}")
+        if mode == "compact":
+            sheet["P130"] = marker
+            expected = {"address": "Shelf!West!A130:P130", "offset": 130}
+        else:
+            sheet["D130"] = marker
+            expected = {"address": "Shelf!West!D130", "offset": 520}
+        expected.update(sheet=sheet.title, row=130)
+        buffer = io.BytesIO()
+        book.save(buffer)
+        book.close()
+        raw = buffer.getvalue()
+    document = store.add_document(workspace, name, "source", raw)
+    task = store.create_task(workspace, "Locate an entry", None)["id"]
+    if not indexed:
+        monkeypatch.setattr(store, "search_sources", lambda *_: [])
+    tools = _tools(store, workspace, task)
+    hits = tools["search_sources"].invoke({"queries": [marker]})
+    assert {key: hits[0][key] for key in expected} == expected
+    for hit in hits:
+        assert hit["document_id"] == document["id"]
+        page = tools["read_document"].invoke(
+            {"document_id": hit["document_id"], "offset": hit["offset"], "limit": 1}
+        )
+        assert page["blocks"] == [{"address": hit["address"], "text": hit["text"]}]
