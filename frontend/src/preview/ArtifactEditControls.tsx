@@ -8,7 +8,11 @@ import {
 } from "react";
 import type { ArtifactGridCell, ArtifactValue, ArtifactVersion } from "../api";
 import { addressLabel } from "../library/documentLabels";
-import { artifactEditKey, type ArtifactEditing } from "./useArtifactEditing";
+import {
+  artifactEditKey,
+  artifactSlotLabel,
+  type ArtifactEditing,
+} from "./useArtifactEditing";
 
 export function ArtifactVersions({
   versions,
@@ -53,7 +57,13 @@ export function ArtifactChanges({
   missingAddresses?: Record<string, string>;
 }) {
   const addedMissing = [...edit.draft.resolved].filter(
-    (item) => !edit.draft.edits.has(missingAddresses?.[item] ?? ""),
+    (item) =>
+      ![...edit.draft.edits.keys()].some((key) => {
+        const address = missingAddresses?.[item];
+        return (
+          !!address && (key === address || key.startsWith(`${address}\u0000`))
+        );
+      }),
   ).length;
   const count = edit.draft.edits.size + addedMissing;
   if (!count) return null;
@@ -109,7 +119,7 @@ export function ArtifactValueInput({
   const multiline = String(initialValue).includes("\n");
   const attributes = {
     className: "artifact-edit-input",
-    "aria-label": `编辑 ${addressLabel(cell.address ?? "")}`,
+    "aria-label": `编辑 ${addressLabel(cell.address ?? "")}${cell.slot_index !== undefined ? ` · ${artifactSlotLabel(cell)}` : ""}`,
     "aria-invalid": !!error,
     "aria-describedby": error ? errorId : undefined,
     value,
@@ -202,7 +212,10 @@ export function ArtifactMissing({
 }: {
   items: string[];
   missingAddresses?: Record<string, string>;
-  missingTargets?: Record<string, { address: string; placeholder?: string }[]>;
+  missingTargets?: Record<
+    string,
+    { address: string; placeholder?: string; slot_index?: number }[]
+  >;
   missingUnlocated?: Record<string, string>;
   cells: ReadonlyMap<string, ArtifactGridCell>;
   focus: number;
@@ -245,18 +258,25 @@ export function ArtifactMissing({
               ? missingTargets[item][0]
               : undefined;
           const candidates = baseCell?.edit_slots ?? [];
-          const slot = target?.placeholder
-            ? candidates.find(
-                (candidate) => candidate.placeholder === target.placeholder,
-              )
-            : candidates.filter((candidate) => candidate.pending).length === 1
-              ? candidates.find((candidate) => candidate.pending)
-              : undefined;
+          const slot =
+            target?.slot_index !== undefined
+              ? candidates.find(
+                  (candidate) => candidate.slot_index === target.slot_index,
+                )
+              : target?.placeholder
+                ? candidates.find(
+                    (candidate) => candidate.placeholder === target.placeholder,
+                  )
+                : candidates.filter((candidate) => candidate.pending).length ===
+                    1
+                  ? candidates.find((candidate) => candidate.pending)
+                  : undefined;
           const cell =
             baseCell && slot
               ? { ...baseCell, ...slot, edit_slots: undefined }
               : baseCell;
           const completeCell =
+            target?.slot_index === undefined &&
             !target?.placeholder &&
             candidates.length > 0 &&
             candidates.every((candidate) => !candidate.pending);

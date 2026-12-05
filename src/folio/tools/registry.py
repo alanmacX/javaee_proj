@@ -88,6 +88,10 @@ def register_tools(ops, actor: str):
 
         Supply addressed patches and/or ordered row batches. Use verbatim citations.
         For user text, use document_id=task_input and address=request.
+        For repeated placeholders in Word, read word_slots and pass slot_index: the zero-based
+        position among ALL slots at that original address, unchanged across continuations.
+        Excel citations default to display text; calculations of formatted cells require
+        value_mode="raw" and raw_value. Preserve zero-padded IDs and percentage signs when copying.
         Batches name an Excel sheet (one-based rows) or Word table index (zero-based rows)
         and exact target header labels. Use explicit rows with citations or a source region
         with an Excel sheet, inclusive row bounds, and column letters in target order.

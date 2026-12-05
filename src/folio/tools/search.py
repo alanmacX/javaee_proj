@@ -1,5 +1,6 @@
 import re
 
+from folio.documents.xlsx_display import searchable_block_text
 from folio.documents.xlsx_read import EXCEL_ADDR_RE, EXCEL_COMPACT_ROW_RE
 from folio.store import Store
 
@@ -75,7 +76,7 @@ def _fallback_search(
             raw_text = block["text"]
             if not raw_text.strip():
                 continue
-            low = raw_text.casefold()
+            low = searchable_block_text(block).casefold()
             ctx_low = row_ctx.get(block["address"], "").casefold()
             score = 0.0
             for term in terms:

@@ -6,6 +6,7 @@ from folio.errors import ArtifactSuperseded
 from folio.routers.dependencies import RuntimeDep
 from folio.services.artifacts import edit_artifact, task_detail
 from folio.services.artifacts import read_artifact as artifact_preview
+from folio.services.delivery import download_check
 from folio.services.runtime import JobQueueFull
 from folio.services.task_events import task_event_stream
 from folio.services.tasks import ModelNotConfigured
@@ -29,6 +30,7 @@ class ArtifactCellEdit(BaseModel):
     address: str = Field(min_length=1, max_length=256)
     value: StrictStr | StrictInt | StrictFloat | StrictBool
     placeholder: str = ""
+    slot_index: int | None = Field(default=None, ge=0, strict=True)
 
 
 class ArtifactEditInput(BaseModel):
@@ -105,6 +107,11 @@ def events(workspace: str, task_id: str, runtime: RuntimeDep, after: int = 0):
 def download(workspace: str, artifact_id: str, runtime: RuntimeDep):
     artifact = runtime.store.artifact(workspace, artifact_id)
     return FileResponse(artifact["path"], filename=artifact["name"])
+
+
+@router.get("/artifacts/{artifact_id}/download-check")
+def check_download(workspace: str, artifact_id: str, runtime: RuntimeDep):
+    return download_check(runtime.store, workspace, artifact_id)
 
 
 @router.get("/artifacts/{artifact_id}")

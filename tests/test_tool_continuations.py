@@ -214,4 +214,6 @@ def test_search_hit_offset_opens_the_same_block(tmp_path, monkeypatch, mode, ind
         page = tools["read_document"].invoke(
             {"document_id": hit["document_id"], "offset": hit["offset"], "limit": 1}
         )
-        assert page["blocks"] == [{"address": hit["address"], "text": hit["text"]}]
+        assert [{key: block[key] for key in ("address", "text")} for block in page["blocks"]] == [
+            {"address": hit["address"], "text": hit["text"]}
+        ]

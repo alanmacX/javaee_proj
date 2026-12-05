@@ -14,7 +14,7 @@ from openpyxl.worksheet.cell_range import CellRange
 
 from folio.documents.metadata import scalar_type, typed_value
 from folio.documents.slots import (
-    check_remaining_slot,
+    continuation_slot,
     edit_metadata,
     multi_revision_span,
     ordered_slots,
@@ -129,7 +129,9 @@ def _set_value(cell, patch, span, rich_template=None):
     start, end = span
     value = typed_value(patch["value"], patch.get("data_type"), address)
     if rich_template is not None:
-        start, end = slot_span(str(rich_template), patch.get("placeholder", ""))
+        start, end = slot_span(
+            str(rich_template), patch.get("placeholder", ""), patch.get("slot_index")
+        )
         value = _replace_rich(rich_template, start, end, str(value))
     elif isinstance(cell.value, CellRichText):
         value = _replace_rich(cell.value, start, end, str(value))
@@ -216,7 +218,7 @@ class _XlsxRevisions:
             return self.template[sheet.title]._cells.get((row, col))
         return None
 
-    def slot(self, sheet, row, col, address, placeholder=""):
+    def slot(self, sheet, row, col, address, placeholder="", slot_index=None):
         cell = sheet._cells.get((row, col))
         first, last, width = self.bounds[sheet.title]
         if cell is None and (not first <= row <= last or col > width):
@@ -236,7 +238,9 @@ class _XlsxRevisions:
         text = _cell_text(cell)
         original_cell = self.original_cell(sheet, row, col)
         original = _cell_text(original_cell) if original_cell is not None else None
-        if prior := selected_revision(self.previous, address, placeholder, original=original):
+        if prior := selected_revision(
+            self.previous, address, placeholder, original=original, slot_index=slot_index
+        ):
             value = prior["value"]
             kind = prior.get("data_type") or scalar_type(value)
             written = typed_value(value, kind, address)
@@ -284,14 +288,19 @@ def xlsx_editable_cells(source, original, previous, generated, addresses):
             original_cell = revisions.original_cell(sheet, row, col)
             template_text = _cell_text(original_cell) if original_cell is not None else None
             entries = revision_candidates(previous, address, template_text)
-            choices = entries if len(entries) > 1 else [None]
+            choices = entries or [None]
             slots = []
             for entry in choices:
                 placeholder = entry.get("placeholder", "") if entry else ""
                 try:
                     sheet, row, col = _coordinates(address, book)
                     (start, end), value, kind = revisions.slot(
-                        sheet, row, col, address, placeholder
+                        sheet,
+                        row,
+                        col,
+                        address,
+                        placeholder,
+                        entry.get("slot_index") if entry else None,
                     )
                 except ValueError:
                     continue
@@ -300,6 +309,11 @@ def xlsx_editable_cells(source, original, previous, generated, addresses):
                     {
                         **edit_metadata(value, kind, text[:start], text[end:]),
                         "placeholder": placeholder,
+                        **(
+                            {"slot_index": entry["slot_index"]}
+                            if entry and entry.get("slot_index") is not None
+                            else {}
+                        ),
                         "pending": bool(entry and entry.get("pending")),
                     }
                 )
@@ -320,7 +334,7 @@ def _revise_cells(book, original, patches, previous, generated):
             key = sheet.title, row, col
             try:
                 span, _, kind = revisions.slot(
-                    sheet, row, col, address, patch.get("placeholder", "")
+                    sheet, row, col, address, patch.get("placeholder", ""), patch.get("slot_index")
                 )
             except ValueError as exc:
                 raise ValueError(f"{exc}：{address}") from exc
@@ -332,11 +346,14 @@ def _revise_cells(book, original, patches, previous, generated):
                     address,
                     patch.get("placeholder", ""),
                     original=_cell_text(original_cell) if original_cell is not None else None,
+                    slot_index=patch.get("slot_index"),
                 )
                 or {}
             )
             if placeholder := prior.get("placeholder"):
                 patch["placeholder"] = placeholder
+            if prior.get("slot_index") is not None:
+                patch["slot_index"] = prior["slot_index"]
             original_cell = revisions.original_cell(sheet, row, col)
             rich_template = (
                 original_cell.value
@@ -421,22 +438,22 @@ def _write_cells(book, patches, layouts, template, prior_patches):
         try:
             for patch in entries:
                 patch["address"] = address
-                start, end = slot_span(text, patch.get("placeholder", ""))
-                if text[start:end].strip():
-                    patch["placeholder"] = text[start:end]
-                if prior := previous.get(address):
-                    check_remaining_slot(
-                        _cell_text(template[sheet_name]._cells.get((row, col))),
-                        text,
-                        (start, end),
-                        [
-                            (
-                                p.get("placeholder", ""),
-                                str(typed_value(p["value"], p.get("data_type"), address)),
-                            )
-                            for p in prior
-                        ],
-                    )
+                original_text = _cell_text(template[sheet_name]._cells.get((row, col)))
+                original_span = slot_span(
+                    original_text, patch.get("placeholder", ""), patch.get("slot_index")
+                )
+                (start, end), index = continuation_slot(
+                    original_text,
+                    text,
+                    patch.get("placeholder", ""),
+                    patch.get("slot_index"),
+                    previous.get(address, []),
+                    lambda entry: str(typed_value(entry["value"], entry.get("data_type"), address)),
+                )
+                patch["slot_index"] = index
+                marker = original_text[slice(*original_span)]
+                if marker.strip():
+                    patch["placeholder"] = marker
                 planned.append(((start, end), patch))
             for span, patch in ordered_slots(planned, address):
                 expected[key] = _set_value(cell, patch, span)

@@ -6,6 +6,7 @@ import { Sheet } from "../Sheet";
 import { Loading } from "../workspace/WorkspaceFeedback";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import { ArtifactVersions } from "./ArtifactEditControls";
+import { ArtifactDownloadButton } from "./ArtifactDownloads";
 import { ArtifactGrid } from "./ArtifactGrid";
 import { EvidenceReport } from "./EvidenceReport";
 import { CiteBar, formatCiteText, type CiteSelection } from "./CiteBar";
@@ -228,6 +229,7 @@ export function PreviewDialog({
                     report={preview.report}
                     docs={docs}
                     initialAddress={target.address}
+                    initialSlotIndex={target.slot_index}
                     missingAddresses={preview.missing_addresses}
                     missingTargets={preview.missing_targets}
                     missingUnlocated={preview.missing_unlocated}
@@ -335,18 +337,15 @@ export function PreviewDialog({
               填写此表 <ArrowUp size="var(--icon-md)" />
             </button>
           ) : target.kind === "artifact" ? (
-            <a
-              className="primary"
-              href={
-                version?.download_url ??
-                `${base}/artifacts/${target.id}/download`
+            <ArtifactDownloadButton
+              id={target.id}
+              name={name ?? "生成文件"}
+              label={
+                version && versions.length > 1
+                  ? `下载 v${version.version}`
+                  : "下载"
               }
-            >
-              <Download size="var(--icon-md)" />
-              {version && versions.length > 1
-                ? `下载 v${version.version}`
-                : "下载"}
-            </a>
+            />
           ) : (
             <a
               className="secondary"

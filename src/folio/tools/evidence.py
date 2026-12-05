@@ -49,7 +49,7 @@ def evidence_call(operation):
 @dataclass
 class _Evidence:
     name: str
-    blocks: dict[str, str]
+    blocks: dict[str, dict]
     files: ExitStack
     xlsx: Path | None = None
     sheet_rows: dict = field(default_factory=dict)
@@ -69,9 +69,20 @@ class _Evidence:
                 indexed[sheet, int(match[1])] = address
         return indexed
 
-    def resolve(self, address: str):
+    def resolve(self, address: str, value_mode="display"):
         if address in self.blocks:
-            return address, self.blocks[address]
+            block = self.blocks[address]
+            cells = block.get("cells") or ([block] if "raw_value" in block else [])
+            text = block["text"]
+            if value_mode == "raw" and cells:
+                if "cells" in block:
+                    text = " | ".join(
+                        f"{re.sub(r'[0-9]+$', '', cell['address'].rpartition('!')[2])}: "
+                        f"{cell['raw_value']}" for cell in cells
+                    )
+                else:
+                    text = "" if block["raw_value"] is None else str(block["raw_value"])
+            return address, text, cells
         if self.xlsx is None:
             return None
         sheet, separator, coordinate = address.rpartition("!")
@@ -90,18 +101,19 @@ class _Evidence:
             return None
         address = f"{sheet}!{column_label}{row}"
         if address in self.blocks:
-            return address, self.blocks[address]
+            return self.resolve(address, value_mode)
 
         compact = self.compact_rows.get((sheet, row))
         if compact is None:
             return None
         if sheet not in self.sheet_rows:
-            self.sheet_rows[sheet], _ = read_xlsx_rows(self.workbook[sheet])
+            self.sheet_rows[sheet], _ = read_xlsx_rows(self.workbook[sheet], with_metadata=True)
         value = self.sheet_rows[sheet].get(row, {}).get(column)
-        if value is None or f"{column_label}: {value}" not in self.blocks[compact]:
+        if value is None:
             return None
         # Verify against the selected cell, but save the indexed address for the preview.
-        return compact, str(value)
+        text = str(value["raw_value"]) if value_mode == "raw" else value["display_text"]
+        return compact, text, [{"address": address, **value}]
 
     def address_hint(self):
         if self.xlsx:
@@ -114,14 +126,14 @@ class _Evidence:
 def _load_evidence(store, workspace, task_id, document_id, files):
     if document_id == "task_input":
         task = store.task(workspace, task_id)
-        return _Evidence("本次指令", {"request": task["request"]}, files)
+        return _Evidence("本次指令", {"request": {"text": task["request"]}}, files)
     doc = store.document(workspace, document_id)
     if doc["role"] != "source":
         raise ValueError("仅可引用个人资料中的内容")
     path = Path(doc["path"])
     return _Evidence(
         doc["name"],
-        {block["address"]: block["text"] for block in doc["blocks"]},
+        {block["address"]: block for block in doc["blocks"]},
         files,
         xlsx=path if path.suffix == ".xlsx" else None,
     )
@@ -160,13 +172,13 @@ def verify_citations(
                     store, workspace, source_task, document_id, files
                 )
             document = documents[key]
-            resolved = document.resolve(citation.address)
+            resolved = document.resolve(citation.address, citation.value_mode)
             if resolved is None:
                 raise ValueError(
                     f"引用地址不存在：{document.name} · {citation.address}。"
                     f"{document.address_hint()}。"
                 )
-            address, text = resolved
+            address, text, cells = resolved
             if citation.quote not in text:
                 raise ValueError(
                     f"引用原文不匹配：{document.name} · {citation.address}，"
@@ -174,6 +186,7 @@ def verify_citations(
                     f"该位置的内容开头：{text[:120]!r}"
                 )
             citation._verified_text = text
+            citation._xlsx_cells = cells
             if address != citation.address:
                 normalized.append((citation, address))
             if document_id == "task_input":

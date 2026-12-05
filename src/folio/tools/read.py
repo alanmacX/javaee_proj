@@ -37,6 +37,7 @@ def _artifact_structure(store, workspace, path, report):
         original=original,
         written_addresses=written,
         allow_append=allow_append,
+        slot_patches=report.get("patches", ()),
     )
     if path.suffix in {".txt", ".md"} and report.get("kind") == "template_fill":
         template = store.document(workspace, report["template_id"], with_blocks=False)

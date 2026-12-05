@@ -14,6 +14,7 @@
    - 提取结果经过类型、逐字引用与数值核验，随任务成功一起入账。直接抄录保留完整数值边界；算术推导保存输入、单位、操作和来源。导出的 Excel 台账保留数值、布尔值及文本编号的前导零。
    - 数值字段引用须无歧义，多列通过 `cell_sources` 分别绑定来源。推导加减要求同单位，乘除核对单位代数，单位声明还需与原文或 `unit_sources` 引用一致。未实现自动单位换算，不能核验时列入待补项。
    - 金额符号、前后置币种与数值作为同一段证据核验；不能把负退款抄成正数，也不能用别处的币种覆盖该金额自身的币种。
+   - Excel 来源同时保留原始值与显示文本。编号 `002041`、百分比 `95%` 按显示文本引用和抄录；对格式化数值进行计算时显式使用 `value_mode="raw"`，例如原始值 `0.95`。无法可靠解释的格式会显示原值与提示，不猜测。
    - 提取台账与导出均保存 `source_task_id`，区分执行轮次和指令来源；旧记录缺少来源轮次时明确显示未知。
    - PDF 资料可在原件和解析文本预览之间切换。可提取文本按页定位、检索和引用，纯扫描件可查看原件。
 3. **表格自定义数据填写与汇总生成模块**
@@ -22,9 +23,11 @@
    - 模型填写值通过 `document_id + address + quote` 校验原文依据并在写入后回读核对。缺失或冲突项列入待补项。
    - 在生成的 Word / Excel 表格中双击可编辑单元格，或从审阅卡片修改。待补项可直接填到对应单元格，没有明确位置的项可确认消减。保存会发布新版本，保留旧版供预览和下载。
    - 同格多个占位符可分别修订；有明确地址的待补项须通过最终文件回读后才能确认完成。TXT / Markdown 续填沿用所选底稿和原始位置，保留已填内容。
+   - Word 同段或同格的重复横线可按“第 1 空／第 2 空”分别填写。接口 `slot_index` 从 0 起，始终对应原待填表格的空位，续填和人工修订不重新编号。
    - 同格部分字段已填时仍可单独补录其余占位符。待补项通过 `missing_targets` 明确传入位置和占位符，不从普通说明中的课程号等业务编号推断地址。
    - 自动续填继承旧待补项绑定，删除旧事项必须通过最终文件回读；旧版无法解析的地址会显示为未定位事项供人工处理。没有历史写入记录的多槽格也可逐项编辑。
    - Excel 保留可证明未受修改影响的公式缓存；相关依赖变动或无法证明安全的公式交由 Excel 打开后重算，不声称已在服务端重新计算。
+   - 有未保存修改时，下载按钮显示“保存并下载”，写入成功后才检查并下载对应新版本。下载前检查文件实际残留的明确占位符，可跳转补填或明确确认留空；普通空白格不一律阻拦。卡片、预览和侧栏共用同一草稿与下载流程。
 
 ## 快速启动
 
@@ -46,6 +49,7 @@ uv run uvicorn folio.api:app --host 127.0.0.1 --port 8000
 2. 回到 **工作台**，点击 **载入校园演示资料**，一键导入四格式校园样本集（大创阶段报告 `.docx`、课程成绩与学时 `.xlsx`、竞赛获奖清单 `.md`、团队通讯录 `.txt`）及两份 Word/Excel 申报模板。
 3. 可直接选用模板填表，或点击下方三张引导卡片体验**生成多源汇总表**、**提取关键信息入库**与**指令化文档排版**。
 4. 本轮需要保存新告知的常用信息时，勾选发送区的“允许保存常用信息”。从搜索结果补全生成文件，会在上传补充资料前读取真实来源对话；无会话的 API 产物会创建独立派生对话，原任务保持不变。发送区显示所选底稿和补充资料，任务按文档 ID 绑定资料，不靠名称或序号区分。
+5. 上传待填表格或从资料库点击“去填表”时，空草稿会自动带入填写指令，已有自定义要求保留。全局搜索支持所有可见资料和待填表格的文件名，包括没有可提取正文的扫描 PDF。
 
 ### 命令行演示与验收脚本
 
@@ -69,7 +73,7 @@ uv run python scripts/verify_acceptance.py --url http://127.0.0.1:8000
 | GET / PUT | `/api/settings` | 读取 / 保存模型配置（密钥只写不回显） |
 | POST | `/api/settings/models` | 获取 OpenAI 兼容接口可用模型列表 |
 | GET / POST | `/api/workspaces` | 列出 / 创建独立个人空间 |
-| GET | `/api/workspaces/{w}/search?q=...&limit=...` | 搜索当前工作区的资料原文、常用信息、生成文件与对话 |
+| GET | `/api/workspaces/{w}/search?q=...&limit=...` | 搜索可见资料/待填表格文件名、资料正文、常用信息、生成文件与对话；仅文件名命中时不伪造 address/offset |
 | POST | `/api/workspaces/{w}/seed` | 幂等导入演示资料与待填表格；已删除的示例可重新恢复 |
 | GET / POST | `/api/workspaces/{w}/classify` | GET 返回工作区最近的在途分类任务或 `null`。POST 复用同批资料在途任务；省略 `document_ids` 为全选，显式空数组返回 422 |
 | GET | `/api/workspaces/{w}/classify/{id}` | 查询异步分类状态与结果，新任务的 `items[].recognition_source` 标明结构识别或语义识别 |
@@ -84,12 +88,15 @@ uv run python scripts/verify_acceptance.py --url http://127.0.0.1:8000
 | GET | `/api/workspaces/{w}/tasks/{id}` | 查询任务状态、耗时（`duration_ms`）、回复与生成文件 |
 | GET | `/api/workspaces/{w}/tasks/{id}/events?after=0` | 按序号增量获取主/子 Agent 工具调用轨迹 |
 | GET | `/api/workspaces/{w}/artifacts/{id}[/download]` | 预览生成文件、二维表格网格与原文依据报告 / 下载生成文件 |
+| GET | `/api/workspaces/{w}/artifacts/{id}/download-check` | 按实际文件检查明确占位符，返回绑定该版本的下载目标、全部数量及最多 200 条位置详情；不把普通空白认作必填项 |
 | POST | `/api/workspaces/{w}/artifacts/{id}/conversation` | 校验并获取续填对话；无会话产物原子复用或创建带 `origin_task_id` 的派生会话 |
-| POST | `/api/workspaces/{w}/artifacts/{id}/edit` | 提交 `edits`（`address`、`value`，多槽时另传 `placeholder`）及可选 `resolved_missing`，保存新版本（返回 201） |
+| POST | `/api/workspaces/{w}/artifacts/{id}/edit` | 提交 `edits`（`address`、`value`，多槽时传 `placeholder` 或原始 `slot_index`）及可选 `resolved_missing`，保存新版本（返回 201） |
 | GET | `/api/workspaces/{w}/migration-review` | 查看当前工作区旧数据升级的核对清单，仅含记录 ID 与处理动作 |
 
 删除对话会清理该对话的生成文件、各次修订、任务记录和模型检查点。已入账的提取记录、原始资料与常用信息归属工作区，可分别管理。
 失败任务已生成的可用文件会标注为部分生成文件，并允许安全续填；尚待恢复的任务产物暂不进入正式文件入口。重复发送相同 `operation_id` 返回原任务，用户明确发起另一操作时即使文字相同也可以执行。
+
+网页所有生成文件下载入口先保存共享草稿，再执行下载检查；原有二进制下载接口保持兼容。没有发现明确占位符不等同于所有业务字段都已填写，用户仍需核对普通空白和业务内容。
 
 ## 代码结构
 
@@ -102,6 +109,7 @@ src/folio/
     units.py       通用单位代数与原文单位证据核验，不推断业务口径或换算系数
     evidence.py    单次工具调用共用的来源上下文、逐字引用及工作区校验
   services/artifacts.py 生成文件预览、人工修订发布、版本历史与原文依据报告
+  services/delivery.py 下载预检、旧产物交付摘要补齐与工作区校验
   services/classification.py 按工作区和资料集合复用在途作业、异步分类与结构回退
   services/runtime.py 数据目录进程锁、工作队列与取消
   services/task_completion.py 持久收尾意图、有界忙锁重试、故障状态及显式恢复
@@ -109,12 +117,15 @@ src/folio/
   documents/       五种格式的结构化解析、表格网格、类型识别、模板写回、汇总制表与中文排版
     missing.py     v2 结构化待补位置及占位符、旧报告明确地址格式兼容
     missing_validation.py 自动续填与人工确认共用的最终文件核验
+    delivery.py    实际文件占位符扫描及可证明的原始空位定位
+    xlsx_display.py 原始值与显示文本、保守格式解析及可见降级
     xlsx_cache.py  按依赖保守保留未受修改影响的公式缓存
   campus_seed.py   纯校园场景（大创/竞赛/成绩/通讯录）四格式样本与双模板生成
   store.py         工作区存储门面
   storage/         SQLite 持久化、台账提交、分页历史，以及生成文件和模型检查点的回收
     checkpoints.py 任务前持久化快照、成功提交与异常恢复
     migrations.py  旧失败台账核对、孤立产物/上传原件/检查点清理清单
+    xlsx_metadata.py 旧工作簿显示元数据与搜索索引增量升级
   api.py           FastAPI 异步服务、智能分类接口、台账导出与静态前端托管
   config.py        环境变量与默认配置
 frontend/          React 19 + TypeScript + Vite visionOS 分层玻璃工作台
@@ -122,6 +133,7 @@ frontend/          React 19 + TypeScript + Vite visionOS 分层玻璃工作台
   src/library/     幂等上传和重试、恢复分类进度、列表过滤与文件操作
   src/conversation/ 工作区在途任务流、终态资源刷新、带底稿与保存授权的任务提交
   src/preview/     生成文件网格预览（含 artifact-grid.css）、逐格原文核对、在线微调与版本切换
+    ArtifactDownloads.tsx 共享草稿保存、下载预检与明确留空确认
   src/settings/    外观、模型与高级运行参数（含 advanced-runtime.css）
 scripts/           命令行演示脚本与全流程准确率/响应时间验收脚本
 tests/             Deep Agents 调度闭环、文档读写与界面隔离验收测试
@@ -135,4 +147,5 @@ uv run ruff check src tests scripts
 npm --prefix frontend exec tsc -- --noEmit -p frontend/tsconfig.json
 npm --prefix frontend run build
 node frontend/scripts/check-design.mjs
+node --test frontend/scripts/test-workflow.mjs
 ```

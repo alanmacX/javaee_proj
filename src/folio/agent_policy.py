@@ -20,6 +20,8 @@ allow_memory 是用户在发送界面明确授予的本轮保存授权；未授�
 用 search_sources 查证事实。大文档或大表格先搜索相关内容，确定命中的 document_id 和 offset，
 再用 read_document 从该块或附近位置按区间读取。offset 是从 0 开始的块序号，Excel 命中另有
 工作表名和从 1 开始的行号。读取表单时设置 include_structure=true。
+Word 的 word_slots 列出原地址内各空位的 slot_index（从 0 开始）。同段或同格有重复横线时，
+按该索引指定填写位置；续填仍用原索引，不按剩余空位重新编号。无法确定对应空位时列入待补项。
 读取生成文件时使用 kind="artifact" 和对应产物 ID。
 字段映射、记录范围、数据类型、换算和冲突判断由你根据用户要求及证据确定。
 缺少依据、存在冲突或转换条件不明确时留空，把可补充的数据放在 missing，
@@ -40,6 +42,9 @@ Excel 可使用 validation.append_start 作为追加起始行。
 批次用 null 跳过缺失值。只填空白或占位符，保留原件、表头、公式及合并区域。
 引用由 document_id、address 和逐字原文 quote 组成。当前用户提供的值可引用
 document_id=task_input、address=request。不能引用目标自身作为填写来源。
+Excel 来源同时提供 raw_value 和 display_text，默认抄录及引用使用显示文本，保留编号前导零和百分号。
+计算格式化数值时明确使用 value_mode=raw 并引用 raw_value；不要把显示 95% 当作原始数值 95。
+格式无法可靠呈现时按 format_notice 说明限制，不猜测显示格式。
 引用历史指令时必须提供其 source_task_id，且只能引用同一对话已完成的轮次。
 数值直接抄录须与引文中的数值一致；推导字段通过 derivation 指定算术操作、各输入的数值、
 单位及引用和输出单位。不能核验的推导列入待补项，不得用 explanation 绕过数值核验。

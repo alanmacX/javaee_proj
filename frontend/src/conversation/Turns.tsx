@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 
 import type { Artifact, Task } from "../api";
 import { ArtifactRow } from "../preview/ArtifactRow";
+import { ArtifactAwareLink } from "../preview/ArtifactDownloads";
 import type { OpenPreview } from "../preview/usePreview";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import { TaskActivity } from "./TaskActivity";
@@ -33,10 +34,8 @@ function Markdown({ children }: { children: string }) {
           h1: ({ children }) => <h2>{children}</h2>,
           h2: ({ children }) => <h3>{children}</h3>,
           h3: ({ children }) => <h4>{children}</h4>,
-          a: ({ children, ...props }) => (
-            <a {...props} target="_blank" rel="noopener noreferrer">
-              {children}
-            </a>
+          a: ({ children, href }) => (
+            <ArtifactAwareLink href={href}>{children}</ArtifactAwareLink>
           ),
         }}
       >

@@ -1,7 +1,10 @@
-import { ArrowDown } from "lucide-react";
 import type { Artifact } from "../api";
 import { DocBadge } from "../library/documentLabels";
 import { supportsArtifactEditing } from "./useArtifactEditing";
+import {
+  ArtifactDownloadButton,
+  useArtifactDownloads,
+} from "./ArtifactDownloads";
 
 export function ArtifactRow({
   artifact,
@@ -12,6 +15,7 @@ export function ArtifactRow({
   onPreview: (showMissing?: boolean) => void;
   onContinue: () => void;
 }) {
+  const downloads = useArtifactDownloads();
   const fields = artifact.report.patches ?? artifact.report.fields ?? [];
   const count = artifact.report.field_count ?? fields.length;
   const operationsCount =
@@ -24,6 +28,7 @@ export function ArtifactRow({
       ),
     ).size;
   const missing = artifact.report.missing?.length || 0;
+  const placeholders = artifact.report.remaining_placeholder_count ?? 0;
   const notices = artifact.report.notices?.length || 0;
 
   let summary = "查看";
@@ -34,7 +39,8 @@ export function ArtifactRow({
   } else if (count > 0) {
     summary = `${count} 项${sourceCount ? ` · ${sourceCount} 份来源` : ""}`;
   }
-  if (missing) summary += ` · 待补项 ${missing}`;
+  if (placeholders) summary += ` · 仍有 ${placeholders} 处占位符`;
+  else if (missing) summary += ` · 待补项 ${missing}`;
   if (artifact.report.partial) summary = `部分生成 · ${summary}`;
   const fillDirectly = !!missing && supportsArtifactEditing(artifact.name);
 
@@ -47,21 +53,32 @@ export function ArtifactRow({
           <small>{summary}</small>
         </span>
       </button>
-      {(missing > 0 || notices > 0) && (
+      {(missing > 0 || placeholders > 0 || notices > 0) && (
         <button
           className="artifact-continue"
-          onClick={() => (fillDirectly ? onPreview(true) : onContinue())}
+          onClick={() =>
+            placeholders && !missing
+              ? downloads.request(artifact, true)
+              : fillDirectly
+                ? onPreview(true)
+                : onContinue()
+          }
         >
-          {fillDirectly ? "补填待补项" : missing ? "补全信息" : "查看提示"}
+          {placeholders && !missing
+            ? "检查待填内容"
+            : fillDirectly
+              ? "补填待补项"
+              : missing
+                ? "补全信息"
+                : "查看提示"}
         </button>
       )}
-      <a
+      <ArtifactDownloadButton
+        id={artifact.id}
+        name={artifact.name}
+        iconOnly
         className="icon-button"
-        href={artifact.download_url}
-        aria-label={`下载 ${artifact.name}`}
-      >
-        <ArrowDown size="var(--icon-md)" />
-      </a>
+      />
     </div>
   );
 }

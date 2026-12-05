@@ -8,6 +8,7 @@ from typing import Literal
 from openpyxl.utils import get_column_letter
 
 from folio.documents import TEMPLATE_FORMATS, generate_summary_table
+from folio.documents.delivery import DELIVERY_FORMATS, inspect_delivery
 from folio.documents.docx_edit import edit_docx
 from folio.documents.docx_write import write_docx
 from folio.documents.metadata import scalar_type
@@ -39,6 +40,13 @@ class WriteOperations:
         verify_citations(self.store, self.workspace, self.task, citations, target_id=target_id)
 
     def publish(self, path, artifact, report, name, *, records=()):
+        if path.suffix.lower() in DELIVERY_FORMATS:
+            original = None
+            if document_id := report.get("template_id") or report.get("document_id"):
+                original = Path(self.store.document(self.workspace, document_id, with_blocks=False)[
+                    "path"
+                ])
+            report.update(inspect_delivery(path, report, original=original))
         self.store.save_artifact(self.workspace, self.task, artifact, path, report, name, records)
         return {"artifact_id": artifact, "name": name, "report": report}
 

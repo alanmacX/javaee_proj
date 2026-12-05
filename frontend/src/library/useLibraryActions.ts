@@ -11,7 +11,7 @@ type Options = {
   fail: (error: unknown) => void;
   setError: (error: string) => void;
   setNotice: (notice: string) => void;
-  onTemplateUpload: (id: string) => void;
+  onTemplateUpload: (doc: Doc) => void;
   onDefaultTemplate: (id: string) => void;
   onDeleteDocument: (id: string) => void;
 };
@@ -114,7 +114,7 @@ export function useLibraryActions({
           });
           if (scope.signal.aborted) return;
           progress[index] = { file: item.file, operationId, status: "done" };
-          if (role === "template") onTemplateUpload(doc.id);
+          if (role === "template") onTemplateUpload(doc);
         } catch (error) {
           if (scope.signal.aborted) return;
           progress[index] = {

@@ -1511,6 +1511,28 @@ small {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.source-value {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.source-value details {
+  margin-top: var(--space-1);
+  color: var(--color-label-secondary);
+  font-size: var(--font-caption);
+}
+.source-value summary {
+  cursor: pointer;
+}
+.source-format-notice {
+  display: block;
+  color: var(--color-label-secondary);
+  font-size: var(--font-caption);
+}
+.source-value details span,
+.source-value details small {
+  display: block;
+}
 .block-row em {
   color: var(--color-label-tertiary);
   font-size: var(--font-caption);

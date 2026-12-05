@@ -9,6 +9,7 @@ export type Target = {
   kind: "document" | "artifact";
   id: string;
   address?: string;
+  slot_index?: number;
   offset?: number;
   showMissing?: boolean;
   conversation_id?: string | null;

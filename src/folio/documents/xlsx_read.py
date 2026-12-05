@@ -1,15 +1,20 @@
+import logging
 import re
 from collections import defaultdict
 from itertools import chain
 from pathlib import Path
 
 from openpyxl import load_workbook
+from openpyxl.cell.read_only import ReadOnlyCell
 from openpyxl.cell.rich_text import CellRichText
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet._reader import WorkSheetParser
 from openpyxl.worksheet.cell_range import CellRange
 
-from folio.documents.slots import writable
+from folio.documents.slots import placeholder_spans, writable
+from folio.documents.xlsx_display import cell_display
+
+logger = logging.getLogger(__name__)
 
 EXCEL_ROWS = 1048576
 EXCEL_COLUMNS = 16384
@@ -29,7 +34,7 @@ def populated_rows(sheet):
     return rows
 
 
-def read_xlsx_rows(sheet):
+def read_xlsx_rows(sheet, *, with_metadata=False):
     book = sheet.parent
     rows = {}
     # Read the XML rows directly rather than padding to the declared worksheet bounds.
@@ -43,11 +48,16 @@ def read_xlsx_rows(sheet):
             timedelta_formats=book._timedelta_formats,
         )
         for row, cells in parser.parse():
-            values = {
-                cell["column"]: cell["value"]
-                for cell in cells
-                if cell["value"] is not None and cell["value"] != ""
-            }
+            values = {}
+            for cell in cells:
+                if cell["value"] is None or cell["value"] == "":
+                    continue
+                value = cell["value"]
+                if with_metadata:
+                    record = ReadOnlyCell(sheet, row, cell["column"], value,
+                                          cell["data_type"], cell["style_id"])
+                    value = cell_display(value, record.number_format, record.data_type)
+                values[cell["column"]] = value
             if values:
                 rows[row] = values
         return rows, parser.merged_cells.mergeCell if parser.merged_cells else ()
@@ -64,7 +74,7 @@ def _valid_headers(cells):
     return (
         bool(cells)
         and all(
-            isinstance(value, str) and not writable(value) and not value.startswith("=")
+            isinstance(value, str) and not placeholder_spans(value) and not value.startswith("=")
             for value in cells.values()
         )
         and len(set(cells.values())) == len(cells)
@@ -118,17 +128,26 @@ def read_xlsx(path, add):
     book = load_workbook(path, read_only=True, data_only=False)
     try:
         for sheet in book:
-            rows, merges = read_xlsx_rows(sheet)
+            rows, merges = read_xlsx_rows(sheet, with_metadata=True)
+            unsupported = sum(not cell["format_supported"] for row in rows.values()
+                              for cell in row.values())
+            if unsupported:
+                logger.warning(
+                    "Excel display formatting fell back to raw values cells=%d", unsupported
+                )
             width = max((max(cells) for cells in rows.values()), default=0)
             compact = len(rows) * width > CELL_BLOCK_LIMIT
             for row, values in sorted(rows.items()):
                 if compact:
                     last = get_column_letter(max(values))
                     text = " | ".join(
-                        f"{get_column_letter(col)}: {value}"
+                        f"{get_column_letter(col)}: {value['display_text']}"
                         for col, value in sorted(values.items())
                     )
-                    add(f"{sheet.title}!A{row}:{last}{row}", text)
+                    add(f"{sheet.title}!A{row}:{last}{row}", text, cells=[
+                        {"address": f"{sheet.title}!{get_column_letter(col)}{row}", **value}
+                        for col, value in sorted(values.items())
+                    ])
                 else:
                     for col in range(1, width + 1):
                         if any(
@@ -138,7 +157,9 @@ def read_xlsx(path, add):
                             for merge in merges
                         ):
                             continue
-                        add(f"{sheet.title}!{get_column_letter(col)}{row}", values.get(col))
+                        metadata = values.get(col) or cell_display(None)
+                        add(f"{sheet.title}!{get_column_letter(col)}{row}",
+                            metadata["display_text"], **metadata)
     finally:
         book.close()
 

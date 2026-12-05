@@ -56,8 +56,8 @@ export function useWorkspaceSearchResults({
         preview.openPreview({
           kind,
           id: item.document_id,
-          address: item.address,
-          offset: item.offset,
+          address: item.address ?? undefined,
+          offset: item.offset ?? undefined,
         });
         break;
       case "artifact":

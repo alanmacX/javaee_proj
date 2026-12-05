@@ -1,4 +1,4 @@
-import { ArrowLeft, Download, Maximize2, X } from "lucide-react";
+import { ArrowLeft, Maximize2, X } from "lucide-react";
 import { useId, useState } from "react";
 import type { Citation, Doc } from "../api";
 import { DocumentContent } from "../DocumentContent";
@@ -6,6 +6,7 @@ import { Sheet } from "../Sheet";
 import { Loading } from "../workspace/WorkspaceFeedback";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import { ArtifactVersions } from "./ArtifactEditControls";
+import { ArtifactDownloadButton } from "./ArtifactDownloads";
 import { ArtifactGrid } from "./ArtifactGrid";
 import { PreviewPagination } from "./PreviewPagination";
 import type { ArtifactReview } from "./useArtifactReview";
@@ -78,20 +79,17 @@ export function InspectorArtifact({
               {name}
             </h2>
           </div>
-          <a
+          <ArtifactDownloadButton
+            id={target.id}
+            name={name}
+            iconOnly
             className="icon-button"
-            href={
-              version?.download_url ??
-              `${scope.base}/artifacts/${target.id}/download`
-            }
-            aria-label={
+            label={
               version && versions.length > 1
                 ? `下载 v${version.version}`
                 : "下载"
             }
-          >
-            <Download size="var(--icon-md)" />
-          </a>
+          />
           <button
             className="icon-button"
             aria-label="展开预览"
@@ -165,6 +163,7 @@ export function InspectorArtifact({
                     report={preview.report}
                     docs={docs}
                     initialAddress={target.address}
+                    initialSlotIndex={target.slot_index}
                     missingAddresses={preview.missing_addresses}
                     missingTargets={preview.missing_targets}
                     missingUnlocated={preview.missing_unlocated}

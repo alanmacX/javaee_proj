@@ -19,31 +19,163 @@ type Draft = {
 const emptyDraft: Draft = { edits: new Map(), resolved: new Set() };
 
 export function artifactEditKey(
-  cell: Pick<ArtifactGridCell, "address" | "placeholder">,
+  cell: Pick<ArtifactGridCell, "address" | "placeholder" | "slot_index">,
 ) {
-  return cell.placeholder
-    ? `${cell.address}\u0000${cell.placeholder}`
-    : (cell.address ?? "");
+  return cell.slot_index !== undefined
+    ? `${cell.address}\u0000${JSON.stringify({ slot_index: cell.slot_index })}`
+    : cell.placeholder
+      ? `${cell.address}\u0000${JSON.stringify({ placeholder: cell.placeholder })}`
+      : (cell.address ?? "");
+}
+
+export function sameArtifactSlot(
+  left: { placeholder?: string; slot_index?: number },
+  right: { placeholder?: string; slot_index?: number },
+) {
+  return left.slot_index !== undefined && right.slot_index !== undefined
+    ? left.slot_index === right.slot_index
+    : left.placeholder === right.placeholder;
+}
+
+export function artifactSlotLabel(slot: {
+  placeholder?: string;
+  slot_index?: number;
+}) {
+  return slot.slot_index !== undefined &&
+    (!slot.placeholder || /^[_\s]+$/.test(slot.placeholder))
+    ? `第 ${slot.slot_index + 1} 空`
+    : slot.placeholder || "填入值";
 }
 
 export function supportsArtifactEditing(name: string) {
   return /\.(xlsx|docx)$/i.test(name);
 }
 
-export function useArtifactDrafts(onSaved: (artifact: Artifact) => void) {
+export function useArtifactDrafts(
+  scope: WorkspaceScope,
+  onSaved: (artifact: Artifact) => void,
+) {
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(new Map());
+  const currentDrafts = useRef(drafts);
+  const [writingIds, setSavingIds] = useState<ReadonlySet<string>>(new Set());
+  const [heldIds, setHeldIds] = useState<ReadonlySet<string>>(new Set());
+  const locks = useRef(new Map<string, number>());
+  const publish = useRef(onSaved);
+  publish.current = onSaved;
+  const [errors, setErrors] = useState<ReadonlyMap<string, string>>(new Map());
+  const requests = useRef(
+    new Map<
+      string,
+      { controller: AbortController; promise: Promise<Artifact | undefined> }
+    >(),
+  );
+  useEffect(
+    () => () =>
+      requests.current.forEach(({ controller }) => controller.abort()),
+    [],
+  );
 
   function update(id: string, change: (previous: Draft) => Draft) {
-    setDrafts((current) => {
-      const next = new Map(current);
-      const draft = change(current.get(id) ?? emptyDraft);
-      if (draft.edits.size || draft.resolved.size) next.set(id, draft);
-      else next.delete(id);
+    if (requests.current.has(id) || locks.current.has(id)) return;
+    const next = new Map(currentDrafts.current);
+    const draft = change(next.get(id) ?? emptyDraft);
+    if (draft.edits.size || draft.resolved.size) next.set(id, draft);
+    else next.delete(id);
+    currentDrafts.current = next;
+    setDrafts(next);
+  }
+
+  function clearError(id: string) {
+    setErrors((old) => {
+      const next = new Map(old);
+      next.delete(id);
       return next;
     });
   }
-
-  return { drafts, update, onSaved };
+  function hold(id: string) {
+    locks.current.set(id, (locks.current.get(id) ?? 0) + 1);
+    setHeldIds(new Set(locks.current.keys()));
+    return () => {
+      const count = (locks.current.get(id) ?? 1) - 1;
+      if (count) locks.current.set(id, count);
+      else locks.current.delete(id);
+      if (!scope.signal.aborted) setHeldIds(new Set(locks.current.keys()));
+    };
+  }
+  function hasDraft(id: string) {
+    const draft = currentDrafts.current.get(id);
+    return !!(draft?.edits.size || draft?.resolved.size);
+  }
+  function save(id: string): Promise<Artifact | undefined> {
+    const pending = requests.current.get(id);
+    if (pending) return pending.promise;
+    const draft = currentDrafts.current.get(id);
+    if (!draft || !hasDraft(id) || scope.signal.aborted)
+      return Promise.resolve(undefined);
+    const controller = new AbortController();
+    clearError(id);
+    setSavingIds((old) => new Set([...old, id]));
+    const promise = (async () => {
+      try {
+        const artifact = await workspaceRequest<Artifact>(
+          scope,
+          `/artifacts/${id}/edit`,
+          {
+            ...json("POST", {
+              edits: [...draft.edits].map(([key, value]) => {
+                const [address, identity] = key.split("\u0000");
+                return {
+                  address,
+                  value,
+                  ...(identity ? JSON.parse(identity) : {}),
+                };
+              }),
+              resolved_missing: [...draft.resolved],
+            }),
+            signal: controller.signal,
+          },
+        );
+        if (controller.signal.aborted || scope.signal.aborted)
+          throw new DOMException("Aborted", "AbortError");
+        const next = new Map(currentDrafts.current);
+        next.delete(id);
+        currentDrafts.current = next;
+        setDrafts(next);
+        publish.current(artifact);
+        return artifact;
+      } catch (reason) {
+        if (!controller.signal.aborted && !scope.signal.aborted)
+          setErrors((old) =>
+            new Map(old).set(
+              id,
+              reason instanceof Error ? reason.message : "无法保存新版本",
+            ),
+          );
+        throw reason;
+      } finally {
+        requests.current.delete(id);
+        if (!scope.signal.aborted)
+          setSavingIds((old) => {
+            const next = new Set(old);
+            next.delete(id);
+            return next;
+          });
+      }
+    })();
+    requests.current.set(id, { controller, promise });
+    return promise;
+  }
+  return {
+    drafts,
+    update,
+    onSaved,
+    save,
+    hasDraft,
+    savingIds: new Set([...writingIds, ...heldIds]),
+    errors,
+    clearError,
+    hold,
+  };
 }
 
 export type ArtifactDrafts = ReturnType<typeof useArtifactDrafts>;
@@ -77,14 +209,13 @@ export function useArtifactEditing(
     supportsArtifactEditing(preview.name) &&
     (!latestId || latestId === target.id);
   const draft = store.drafts.get(target.id) ?? emptyDraft;
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  const saving = store.savingIds.has(target.id);
+  const error = store.errors.get(target.id) ?? "";
+  const clearError = () => store.clearError(target.id);
 
   function selectVersion(id: string, nextVersions = versions) {
     if (id === target.id) return;
-    setError("");
+    clearError();
     setSelection({
       target: { ...target, kind: "artifact", id },
       versions: nextVersions,
@@ -99,7 +230,7 @@ export function useArtifactEditing(
     if (!canEdit || saving || !cell.address || !cell.editable) return;
     const address = cell.address;
     const key = artifactEditKey(cell);
-    setError("");
+    clearError();
     store.update(target.id, (previous) => {
       const edits = new Map(previous.edits);
       const resolved = new Set(previous.resolved);
@@ -119,7 +250,7 @@ export function useArtifactEditing(
 
   function resolve(item: string, resolved: boolean) {
     if (!canEdit || saving) return;
-    setError("");
+    clearError();
     store.update(target.id, (previous) => {
       const next = new Set(previous.resolved);
       if (resolved) next.add(item);
@@ -129,53 +260,18 @@ export function useArtifactEditing(
   }
 
   function discard() {
-    setError("");
+    clearError();
     store.update(target.id, () => emptyDraft);
   }
 
   async function save() {
-    if (
-      !canEdit ||
-      request.current ||
-      (!draft.edits.size && !draft.resolved.size) ||
-      scope.signal.aborted
-    ) {
-      return;
-    }
-    const controller = new AbortController();
-    request.current = controller;
-    setSaving(true);
-    setError("");
-    const current = () => !controller.signal.aborted && !scope.signal.aborted;
+    if (!canEdit || scope.signal.aborted) return;
     try {
-      const artifact = await workspaceRequest<Artifact>(
-        scope,
-        `/artifacts/${target.id}/edit`,
-        {
-          ...json("POST", {
-            edits: [...draft.edits].map(([key, value]) => {
-              const [address, placeholder] = key.split("\u0000");
-              return {
-                address,
-                value,
-                ...(placeholder ? { placeholder } : {}),
-              };
-            }),
-            resolved_missing: [...draft.resolved],
-          }),
-          signal: controller.signal,
-        },
-      );
-      if (!current()) return;
-      discard();
-      selectVersion(artifact.id, artifact.versions);
-      store.onSaved(artifact);
-    } catch (reason) {
-      if (current())
-        setError(reason instanceof Error ? reason.message : "无法保存新版本");
-    } finally {
-      request.current = null;
-      if (current()) setSaving(false);
+      const artifact = await store.save(target.id);
+      if (artifact) selectVersion(artifact.id, artifact.versions);
+      return artifact;
+    } catch {
+      /* The shared draft retains its values and exposes the save error. */
     }
   }
 

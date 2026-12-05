@@ -47,7 +47,8 @@ def test_artifact_api_keeps_paginated_blocks_and_exposes_complete_workbook_grid(
 
     legacy_blocks = parse(path)
     assert payload["name"] == "清单.xlsx"
-    assert payload["report"] == report
+    assert {key: payload["report"][key] for key in report} == report
+    assert payload["report"]["remaining_placeholder_count"] == 0
     assert payload["blocks"] == legacy_blocks[2:3]
     assert payload["total"] == len(legacy_blocks)
     grid, appendix = payload["grids"]

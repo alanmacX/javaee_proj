@@ -29,9 +29,20 @@ def placeholder_spans(text):
     return [match.span() for match in INLINE_PLACEHOLDER_RE.finditer(text)]
 
 
-def slot_span(text: str, placeholder: str = "") -> tuple[int, int]:
+def slot_span(text: str, placeholder: str = "", slot_index: int | None = None) -> tuple[int, int]:
     if text.lstrip().startswith("="):
         raise ValueError("位置包含原有公式，禁止覆盖")
+    if slot_index is not None:
+        spans = placeholder_spans(text)
+        if type(slot_index) is not int or not 0 <= slot_index < len(spans):
+            raise ValueError("slot_index 超出原位置的空位范围")
+        start, end = spans[slot_index]
+        if placeholder:
+            matches = list(re.finditer(re.escape(placeholder), text[start:end]))
+            if not PLACEHOLDER_FULL_RE.fullmatch(placeholder) or len(matches) != 1:
+                raise ValueError("placeholder 与 slot_index 指定的原空位不一致")
+            return start + matches[0].start(), start + matches[0].end()
+        return start, end
     if placeholder:
         matches = [
             match
@@ -47,6 +58,41 @@ def slot_span(text: str, placeholder: str = "") -> tuple[int, int]:
     return matches[0].span()
 
 
+def slot_number(original, span):
+    matches = [
+        index
+        for index, (start, end) in enumerate(placeholder_spans(original))
+        if start <= span[0] <= span[1] <= end
+    ]
+    if len(matches) != 1:
+        raise ValueError("无法确认原空位索引")
+    return matches[0]
+
+
+def continuation_slot(original, current, placeholder, slot_index, previous, render_value=None):
+    """Map an original slot through recorded writes, never renumbering remaining placeholders."""
+    start, end = slot_span(original, placeholder, slot_index)
+    replacements = sorted(
+        (
+            (slot_span(original, entry.get("placeholder", ""), entry.get("slot_index")), entry)
+            for entry in previous
+        ),
+        key=lambda entry: entry[0],
+    )
+    parts, offset, shift = [], 0, 0
+    for (left, right), entry in replacements:
+        if left < offset or (left < end and start < right) or start == end == left:
+            raise ValueError("禁止覆盖已有产物中的已填写位置")
+        value = str(entry["value"]) if render_value is None else render_value(entry)
+        parts.extend((original[offset:left], value))
+        offset = right
+        if right <= start:
+            shift += len(value) - (right - left)
+    if "".join(parts) + original[offset:] != current:
+        raise ValueError("位置与原待填表格及填写记录不一致，禁止覆盖")
+    return (start + shift, end + shift), slot_number(original, (start, end))
+
+
 def ordered_slots(entries, address):
     """Resolve all spans against the same text, then write from right to left."""
     ordered = sorted(entries, key=lambda entry: entry[0], reverse=True)
@@ -54,29 +100,6 @@ def ordered_slots(entries, address):
         if end > right or left == right:
             raise ValueError(f"重复写入位置或占位符重叠：{address}")
     return ordered
-
-
-def check_remaining_slot(original, current, span, previous):
-    """Verify a continuation only touches unchanged template text between earlier writes."""
-    replacements = sorted((slot_span(original, marker), value) for marker, value in previous)
-    offset = 0
-    parts = []
-    start, end = span
-    shift = 0
-    for (left, right), value in replacements:
-        filled_start = left + shift
-        filled_end = filled_start + len(value)
-        if (
-            left < offset
-            or (start < filled_end and end > filled_start)
-            or (start == end == filled_start)
-        ):
-            raise ValueError("禁止覆盖已有产物中的已填写位置")
-        parts.extend((original[offset:left], value))
-        offset = right
-        shift += len(value) - (right - left)
-    if "".join(parts) + original[offset:] != current:
-        raise ValueError("位置与原待填表格及填写记录不一致，禁止覆盖")
 
 
 def revision_span(
@@ -110,21 +133,35 @@ def revision_candidates(previous, address, original=None):
     entries = list(revision_entries(previous, address))
     if original is None:
         return entries
-    markers = {entry.get("placeholder", "") for entry in entries}
-    for start, end in placeholder_spans(original):
+    indexed = []
+    for entry in entries:
+        span = slot_span(original, entry.get("placeholder", ""), entry.get("slot_index"))
+        indexed.append({**entry, "slot_index": slot_number(original, span)})
+    entries = indexed
+    filled = {entry["slot_index"] for entry in entries}
+    for index, (start, end) in enumerate(placeholder_spans(original)):
         marker = original[start:end]
-        if marker in markers:
+        if index in filled:
             continue
-        try:
-            slot_span(original, marker)
-        except ValueError:
-            continue
-        entries.append({"placeholder": marker, "value": marker, "pending": True})
+        entries.append(
+            {"placeholder": marker, "value": marker, "slot_index": index, "pending": True}
+        )
     return entries
 
 
-def selected_revision(previous, address, placeholder="", *, original=None):
-    entries = revision_candidates(previous, address, original)
+def selected_revision(
+    previous, address, placeholder="", *, original=None, slot_index=None, candidates=None
+):
+    entries = revision_candidates(previous, address, original) if candidates is None else candidates
+    if slot_index is not None:
+        if type(slot_index) is not int or slot_index < 0:
+            raise ValueError("slot_index 须为非负整数")
+        matches = [entry for entry in entries if entry.get("slot_index") == slot_index]
+        if len(matches) != 1:
+            raise ValueError("slot_index 超出原位置的空位范围")
+        if placeholder and matches[0].get("placeholder", "") != placeholder:
+            raise ValueError("placeholder 与 slot_index 指定的原空位不一致")
+        return matches[0]
     matches = [entry for entry in entries if entry.get("placeholder", "") == placeholder]
     if not placeholder and len(entries) == 1:
         return entries[0]
@@ -142,7 +179,10 @@ def multi_revision_span(current, original, entries, selected, render_value=None)
     if original is None:
         raise ValueError("无法确认原有填写值的位置，禁止覆盖")
     replacements = sorted(
-        ((slot_span(original, entry.get("placeholder", "")), entry) for entry in entries),
+        (
+            (slot_span(original, entry.get("placeholder", ""), entry.get("slot_index")), entry)
+            for entry in entries
+        ),
         key=lambda item: item[0],
     )
     parts, offset, length, selected_span = [], 0, 0, None
@@ -154,9 +194,8 @@ def multi_revision_span(current, original, entries, selected, render_value=None)
         parts.extend((prefix, value))
         length += len(prefix)
         if entry is selected or (
-            entry.get("pending")
-            and selected.get("pending")
-            and entry.get("placeholder", "") == selected.get("placeholder", "")
+            entry.get("slot_index") is not None
+            and entry.get("slot_index") == selected.get("slot_index")
         ):
             selected_span = length, length + len(value)
         length += len(value)

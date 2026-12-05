@@ -3,6 +3,50 @@ import type { Block } from "./api";
 import { addressLabel } from "./library/documentLabels";
 import type { CiteSelection, SheetRange } from "./preview/CiteBar";
 
+function SourceValue({ block }: { block?: Block }) {
+  if (!block) return <span className="empty-cell">—</span>;
+  const values = (block.cells ?? [block]).filter(
+    (item) =>
+      item.format_notice ||
+      (item.raw_value !== undefined &&
+        item.display_text !== undefined &&
+        String(item.raw_value ?? "") !== item.display_text),
+  );
+  const notices = [
+    ...new Set(
+      values.flatMap((item) =>
+        item.format_notice ? [item.format_notice] : [],
+      ),
+    ),
+  ];
+  return (
+    <div className="source-value">
+      {block.text || <span className="empty-cell">—</span>}
+      {notices.map((notice) => (
+        <small className="source-format-notice" key={notice}>
+          {notice}
+        </small>
+      ))}
+      {!!values.length && (
+        <details
+          onClick={(event) => event.stopPropagation()}
+          onMouseDown={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <summary>原始值与格式</summary>
+          {values.map((value) => (
+            <span key={value.address}>
+              {block.cells && `${addressLabel(value.address)}：`}
+              原始值 {String(value.raw_value ?? "")} · 格式{" "}
+              {value.number_format || "常规"}
+            </span>
+          ))}
+        </details>
+      )}
+    </div>
+  );
+}
+
 function columnIndex(label: string) {
   return (
     [...label.toUpperCase()].reduce(
@@ -26,8 +70,10 @@ type SheetCell = { block: Block; row: number; column: number };
 
 function inRange(range: SheetRange, row: number, column: number) {
   return (
-    row >= range.firstRow && row <= range.lastRow &&
-    column >= range.firstCol && column <= range.lastCol
+    row >= range.firstRow &&
+    row <= range.lastRow &&
+    column >= range.firstCol &&
+    column <= range.lastCol
   );
 }
 
@@ -96,7 +142,11 @@ export function DocumentContent({
     const c0 = Math.min(a.col, b.col);
     const c1 = Math.max(a.col, b.col);
     const range = {
-      sheet, firstRow: r0, lastRow: r1, firstCol: c0, lastCol: c1,
+      sheet,
+      firstRow: r0,
+      lastRow: r1,
+      firstCol: c0,
+      lastCol: c1,
     };
     const texts = cells
       .filter(({ row, column }) => inRange(range, row, column))
@@ -225,9 +275,10 @@ export function DocumentContent({
                               tabIndex={onSelect && block ? 0 : undefined}
                               onKeyDown={
                                 onSelect && block
-                                  ? (event) => selectWithKeyboard(event, (extend) => {
-                                      selectCell(row, column, extend);
-                                    })
+                                  ? (event) =>
+                                      selectWithKeyboard(event, (extend) => {
+                                        selectCell(row, column, extend);
+                                      })
                                   : undefined
                               }
                               onMouseDown={(e) => {
@@ -250,9 +301,7 @@ export function DocumentContent({
                                 }
                               }}
                             >
-                              {block?.text || (
-                                <span className="empty-cell">—</span>
-                              )}
+                              <SourceValue block={block} />
                             </td>
                           );
                         })}
@@ -284,16 +333,17 @@ export function DocumentContent({
             tabIndex={onSelect ? 0 : undefined}
             onKeyDown={
               onSelect
-                ? (event) => selectWithKeyboard(event, (extend) => {
-                    selectBlockAt(index, extend);
-                  })
+                ? (event) =>
+                    selectWithKeyboard(event, (extend) => {
+                      selectBlockAt(index, extend);
+                    })
                 : undefined
             }
             onClick={(e) => selectBlockAt(index, e.shiftKey)}
             className={`block-row ${isHighlighted(block.address) ? "highlighted" : ""} ${isSelected(block.address) ? "selected-cite" : ""} ${onSelect ? "citeable" : ""}`}
           >
             <code title={block.address}>{addressLabel(block.address)}</code>
-            <span>{block.text || <em className="empty-cell">—</em>}</span>
+            <SourceValue block={block} />
           </div>
         ))}
       </div>
@@ -360,9 +410,10 @@ export function DocumentContent({
                             tabIndex={onSelect && entry ? 0 : undefined}
                             onKeyDown={
                               onSelect && entry
-                                ? (event) => selectWithKeyboard(event, (extend) => {
-                                    selectBlockAt(entry.index, extend);
-                                  })
+                                ? (event) =>
+                                    selectWithKeyboard(event, (extend) => {
+                                      selectBlockAt(entry.index, extend);
+                                    })
                                 : undefined
                             }
                             onClick={(e) => {
@@ -376,9 +427,7 @@ export function DocumentContent({
                               .filter(Boolean)
                               .join(" ")}
                           >
-                            {entry?.block.text || (
-                              <span className="empty-cell">—</span>
-                            )}
+                            <SourceValue block={entry?.block} />
                           </td>
                         );
                       })}
@@ -398,15 +447,16 @@ export function DocumentContent({
             tabIndex={onSelect ? 0 : undefined}
             onKeyDown={
               onSelect
-                ? (event) => selectWithKeyboard(event, (extend) => {
-                    selectBlockAt(index, extend);
-                  })
+                ? (event) =>
+                    selectWithKeyboard(event, (extend) => {
+                      selectBlockAt(index, extend);
+                    })
                 : undefined
             }
             onClick={(e) => selectBlockAt(index, e.shiftKey)}
             className={`reading-block ${isHighlighted(block.address) ? "highlighted" : ""} ${isSelected(block.address) ? "selected-cite" : ""} ${onSelect ? "citeable" : ""}`}
           >
-            {block.text || <span className="empty-cell">—</span>}
+            <SourceValue block={block} />
           </div>
         );
       })}

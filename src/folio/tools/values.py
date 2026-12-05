@@ -17,6 +17,16 @@ def verify_number(value, citations, address):
     for citation in citations:
         if citation._verified_text is None:
             raise ValueError("数值核验前须核验引用地址与原文")
+        if citation.value_mode != "raw" and any(
+            type(cell.get("raw_value")) in (int, float)
+            and cell.get("display_text") != str(cell["raw_value"])
+            and (len(citation._xlsx_cells) == 1 or cell.get("display_text") in citation.quote)
+            for cell in citation._xlsx_cells
+        ):
+            raise ValueError(
+                "Excel 格式显示值不可直接作为原始数值计算；抄录请用显示文本，"
+                "计算请设置引用 value_mode=raw 并引用 raw_value"
+            )
         text = normalize_quantity_text(citation._verified_text)
         quote = normalize_quantity_text(citation.quote)
         spans = [(match.start(), match.end()) for match in re.finditer(re.escape(quote), text)]
@@ -42,6 +52,21 @@ def verify_patch(patch, cite):
     if patch.derivation is None:
         if kind == "number":
             verify_number(value, patch.sources, patch.address)
+        elif isinstance(value, str):
+            for source in patch.sources:
+                if source.value_mode == "raw":
+                    continue
+                for cell in source._xlsx_cells:
+                    displayed = cell.get("display_text", "")
+                    if (
+                        cell.get("display_kind") in {"identifier", "percentage"}
+                        and displayed
+                        and (len(source._xlsx_cells) == 1 or displayed in source.quote)
+                        and re.search(
+                            r"(?<![\d.])" + re.escape(displayed) + r"(?!\d)", value
+                        ) is None
+                    ):
+                        raise ValueError("抄录须保留 Excel 显示文本中的前导零或百分号")
         return
     if kind != "number":
         raise ValueError("推导仅用于数值字段")

@@ -1,7 +1,7 @@
 from pathlib import Path
 from zipfile import ZipFile
 
-from folio.documents.docx_read import docx_structure, read_docx
+from folio.documents.docx_read import docx_slots, docx_structure, read_docx
 from folio.documents.markdown_read import markdown_structure, read_markdown
 from folio.documents.pdf_read import read_pdf
 from folio.documents.tables import generate_summary_table as generate_summary_table
@@ -25,8 +25,10 @@ def parse(path: Path) -> list[dict]:
                 raise ValueError("文档解压后体积超过 100MB 上限")
     blocks: list[dict] = []
 
-    def add(address: str, text):
-        blocks.append({"address": address, "text": str(text) if text is not None else ""})
+    def add(address: str, text, **metadata):
+        blocks.append({
+            "address": address, "text": str(text) if text is not None else "", **metadata
+        })
         if len(blocks) > (200000 if suffix == ".xlsx" else 30000):
             raise ValueError("文档内容过长，超出解析上限")
 
@@ -57,12 +59,14 @@ def form_structure(
     original=None,
     written_addresses=frozenset(),
     allow_append=True,
+    slot_patches=(),
 ):
     if path.suffix == ".xlsx":
         return {"sheets": xlsx_structure(path, append_starts, written_addresses)}
     if path.suffix == ".docx":
         return {
-            "tables": docx_structure(path, original, written_addresses, allow_append=allow_append)
+            "tables": docx_structure(path, original, written_addresses, allow_append=allow_append),
+            "word_slots": docx_slots(path, original, slot_patches),
         }
     if path.suffix == ".md":
         return markdown_structure(path)

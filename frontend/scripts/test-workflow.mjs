@@ -90,6 +90,7 @@ function mount(file, exportName, props, request, globals = {}) {
           return {
             useTaskStream: () => ({ eventHistory: {}, resumeTask() {} }),
           };
+        if (name.endsWith("usePreview")) return {};
         if (name.endsWith("/api"))
           return {
             json: (method, body) => ({ method, body: JSON.stringify(body) }),
@@ -98,6 +99,7 @@ function mount(file, exportName, props, request, globals = {}) {
       },
       AbortController,
       Error,
+      DOMException,
       File,
       FormData,
       crypto,
@@ -108,6 +110,7 @@ function mount(file, exportName, props, request, globals = {}) {
     { filename: file },
   );
   return {
+    exports: module.exports,
     render(nextProps = props) {
       props = nextProps;
       cursor = 0;
@@ -131,6 +134,85 @@ const settle = async () => {
   await Promise.resolve();
   await Promise.resolve();
 };
+
+test("all artifact surfaces share one save and repeated underline slots retain separate identities", async () => {
+  const requests = [];
+  const published = [];
+  let complete;
+  const hook = mount(
+    "preview/useArtifactEditing.ts",
+    "useArtifactDrafts",
+    [scope(), (artifact) => published.push(artifact)],
+    async (_, url, request) => {
+      requests.push({ url, body: JSON.parse(request.body) });
+      return await new Promise((resolve) => {
+        complete = resolve;
+      });
+    },
+  );
+  const card = hook.render();
+  const key = hook.exports.artifactEditKey;
+  card.update("v1", (draft) => ({
+    ...draft,
+    edits: new Map([
+      [
+        key({ address: "paragraph:0", placeholder: "________", slot_index: 0 }),
+        "Alice",
+      ],
+      [
+        key({ address: "paragraph:0", placeholder: "________", slot_index: 1 }),
+        "002041",
+      ],
+    ]),
+  }));
+  const preview = hook.render();
+  assert.equal(card.hasDraft("v1"), true);
+  const one = card.save("v1");
+  const two = preview.save("v1");
+  assert.equal(one, two);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(
+    requests[0].body.edits.map(({ slot_index, value }) => [slot_index, value]),
+    [
+      [0, "Alice"],
+      [1, "002041"],
+    ],
+  );
+  complete({
+    id: "v2",
+    name: "Form.docx",
+    report: { parent_artifact_id: "v1" },
+    versions: [],
+  });
+  assert.equal((await one).id, "v2");
+  assert.equal(card.hasDraft("v1"), false);
+  assert.equal(published[0].id, "v2");
+  hook.unmount();
+});
+
+test("failed artifact save retains the shared draft and never publishes an old version", async () => {
+  const published = [];
+  const hook = mount(
+    "preview/useArtifactEditing.ts",
+    "useArtifactDrafts",
+    [scope(), (artifact) => published.push(artifact)],
+    async () => {
+      throw new Error("write validation failed");
+    },
+  );
+  let drafts = hook.render();
+  drafts.update("v1", (draft) => ({
+    ...draft,
+    edits: new Map([["Sheet!A1", "123"]]),
+  }));
+  await assert.rejects(drafts.save("v1"), /write validation failed/);
+  drafts = hook.render();
+  assert.equal(drafts.hasDraft("v1"), true);
+  assert.equal(drafts.drafts.get("v1").edits.get("Sheet!A1"), "123");
+  assert.equal(drafts.errors.get("v1"), "write validation failed");
+  assert.equal(published.length, 0);
+  hook.unmount();
+});
 
 test("a background task remains subscribed after switching conversations and refreshes at completion", async () => {
   const streams = [];

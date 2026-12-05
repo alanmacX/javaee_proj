@@ -7,12 +7,14 @@ from shutil import copyfile
 
 from folio.documents import TEMPLATE_FORMATS, generate_summary_table
 from folio.documents.artifact_read import artifact_blocks
+from folio.documents.delivery import DELIVERY_FORMATS, inspect_delivery
 from folio.documents.docx_write import docx_editable_cells, write_docx
 from folio.documents.metadata import typed_value
 from folio.documents.missing import reconcile_missing, report_missing_state, report_missing_targets
 from folio.documents.preview_grid import table_grids
 from folio.documents.xlsx_write import write_xlsx, xlsx_editable_cells
 from folio.errors import ArtifactSuperseded, NotFoundError
+from folio.services.delivery import ensure_delivery_summaries, inspect_artifact
 from folio.store import Store, uid
 
 _INVALID_CELL_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
@@ -91,6 +93,7 @@ def _preview_edits(store, workspace, path, report, grids, previous, generated):
 
 def task_detail(store: Store, workspace: str, task_id: str):
     task = store.task(workspace, task_id)
+    ensure_delivery_summaries(store, workspace, [task_id])
     task["artifacts"] = store.artifacts(workspace, task_id)
     for artifact in task["artifacts"]:
         artifact["download_url"] = _download_url(workspace, artifact["id"])
@@ -105,6 +108,7 @@ def task_detail(store: Store, workspace: str, task_id: str):
 def conversation_history(store: Store, workspace: str, conversation: str, limit: int, before):
     session = store.conversation(workspace, conversation)
     tasks, cursor = store.conversation_tasks(workspace, conversation, limit, before)
+    ensure_delivery_summaries(store, workspace, [task["id"] for task in tasks])
     by_task = {task["id"]: [] for task in tasks}
     for artifact in store.artifact_summaries(workspace, list(by_task)):
         artifact["download_url"] = _download_url(workspace, artifact["id"])
@@ -120,7 +124,10 @@ def read_artifact(store: Store, workspace: str, artifact_id: str, offset: int, l
         raise ValueError("offset 须大于或等于 0")
     limit = max(1, min(100, limit))
     path = Path(artifact["path"])
-    report = json.loads(artifact["report"])
+    report = (
+        inspect_artifact(store, workspace, artifact)
+        if path.suffix.lower() in DELIVERY_FORMATS else json.loads(artifact["report"])
+    )
     blocks = artifact_blocks(path, report)
     preview = {
         "name": artifact["name"],
@@ -132,6 +139,8 @@ def read_artifact(store: Store, workspace: str, artifact_id: str, offset: int, l
     generated = report.get("kind") == "generated_table"
     targets, unlocated = report_missing_state(path, report)
     requested = previous.keys() | {
+        p["address"] for p in report.get("remaining_placeholders", [])
+    } | {
         target["address"] for addresses in targets.values() for target in addresses
     }
     grids = table_grids(path, generated=generated, written_addresses=requested)
@@ -186,25 +195,33 @@ def edit_artifact(store: Store, workspace: str, artifact_id: str, edits, resolve
                 revisions=previous,
                 generated=report.get("kind") == "generated_table",
             )
+            def revision_key(patch):
+                index = patch.get("slot_index")
+                return (
+                    patch["address"], index if index is not None else patch.get("placeholder", "")
+                )
+
             revised = {
-                (patch["address"], patch.get("placeholder", "")): {
-                    **patch,
-                    "source": "人工修订",
-                    "sources": [],
-                }
+                revision_key(patch): {**patch, "source": "人工修订", "sources": []}
                 for patch in written
             }
-            prior_keys = {
-                (patch["address"], patch.get("placeholder", ""))
-                for patch in report.get("patches", [])
-            }
-            report["patches"] = [
-                revised.get((patch["address"], patch.get("placeholder", "")), patch)
-                for patch in report.get("patches", [])
-            ]
-            report["patches"].extend(
-                patch for key, patch in revised.items() if key not in prior_keys
-            )
+            consumed = set()
+            updated = []
+            for patch in report.get("patches", []):
+                key = revision_key(patch)
+                if key not in revised and patch.get("slot_index") is None:
+                    matches = [candidate for candidate, value in revised.items()
+                               if value["address"] == patch["address"]
+                               and value.get("placeholder", "") == patch.get("placeholder", "")]
+                    if len(matches) == 1:
+                        key = matches[0]
+                if key in revised:
+                    updated.append(revised[key])
+                    consumed.add(key)
+                else:
+                    updated.append(patch)
+            updated.extend(value for key, value in revised.items() if key not in consumed)
+            report["patches"] = updated
             if "total_written_cells" in (report.get("validation") or {}):
                 report["validation"]["total_written_cells"] = len(
                     previous.keys() | {address for address, _ in revised}
@@ -223,6 +240,7 @@ def edit_artifact(store: Store, workspace: str, artifact_id: str, edits, resolve
         )
         report.pop("base_artifact_id", None)
         report["parent_artifact_id"] = artifact_id
+        report.update(inspect_delivery(output, report, original=original))
         store.save_artifact(workspace, task, version_id, output, report, artifact["name"])
     except BaseException:
         output.unlink(missing_ok=True)

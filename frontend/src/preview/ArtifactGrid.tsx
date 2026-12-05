@@ -16,7 +16,12 @@ import {
   ArtifactMissing,
   ArtifactValueInput,
 } from "./ArtifactEditControls";
-import { artifactEditKey, type ArtifactEditing } from "./useArtifactEditing";
+import {
+  artifactEditKey,
+  artifactSlotLabel,
+  sameArtifactSlot,
+  type ArtifactEditing,
+} from "./useArtifactEditing";
 import "./artifact-grid.css";
 
 type Props = {
@@ -26,8 +31,12 @@ type Props = {
   docs: Doc[];
   reviewed: ReadonlySet<string>;
   initialAddress?: string;
+  initialSlotIndex?: number;
   missingAddresses?: Record<string, string>;
-  missingTargets?: Record<string, { address: string; placeholder?: string }[]>;
+  missingTargets?: Record<
+    string,
+    { address: string; placeholder?: string; slot_index?: number }[]
+  >;
   missingUnlocated?: Record<string, string>;
   missingFocus: number;
   edit?: ArtifactEditing;
@@ -58,6 +67,7 @@ function CellReview({
   onEdit,
   cell,
   edit,
+  initialSlotIndex,
 }: {
   scope: WorkspaceScope;
   patches: Patch[];
@@ -70,22 +80,36 @@ function CellReview({
   onEdit?: () => void;
   cell?: ArtifactGridCell;
   edit?: ArtifactEditing;
+  initialSlotIndex?: number;
 }) {
-  const [activeSlot, setActiveSlot] = useState<string>();
+  const [activeSlot, setActiveSlot] = useState<string | undefined>(() =>
+    initialSlotIndex === undefined
+      ? undefined
+      : artifactEditKey({
+          address: cell?.address ?? patches[0].address,
+          slot_index: initialSlotIndex,
+        }),
+  );
   const fields: Patch[] = [...patches];
   for (const slot of cell?.edit_slots ?? []) {
     if (
       slot.pending &&
-      !fields.some((patch) => patch.placeholder === slot.placeholder)
+      !fields.some((patch) => sameArtifactSlot(patch, slot))
     ) {
       fields.push({
         address: cell?.address ?? patches[0].address,
         placeholder: slot.placeholder,
+        slot_index: slot.slot_index,
         value: "",
         sources: [],
       });
     }
   }
+  fields.sort((a, b) =>
+    a.slot_index !== undefined && b.slot_index !== undefined
+      ? a.slot_index - b.slot_index
+      : 0,
+  );
   return (
     <section
       className="grid-review"
@@ -106,8 +130,8 @@ function CellReview({
         </button>
       </div>
       {fields.map((patch, index) => {
-        const slot = cell?.edit_slots?.find(
-          (item) => item.placeholder === patch.placeholder,
+        const slot = cell?.edit_slots?.find((item) =>
+          sameArtifactSlot(item, patch),
         );
         const slotCell =
           slot && cell
@@ -119,7 +143,7 @@ function CellReview({
         return (
           <Fragment key={index}>
             <dl className="grid-review-value">
-              <dt>{patch.placeholder || "填入值"}</dt>
+              <dt>{artifactSlotLabel(patch)}</dt>
               <dd>
                 {draft === undefined && slot?.pending
                   ? "待补"
@@ -129,9 +153,9 @@ function CellReview({
             </dl>
             {slotCell &&
               edit &&
-              (activeSlot === slotCell.placeholder ? (
+              (activeSlot === artifactEditKey(slotCell) ? (
                 <ArtifactValueInput
-                  key={slotCell.placeholder}
+                  key={artifactEditKey(slotCell)}
                   cell={slotCell}
                   initialValue={draft ?? slotCell.edit_value ?? patch.value}
                   onConfirm={(value) => {
@@ -145,9 +169,9 @@ function CellReview({
                   type="button"
                   className="grid-review-action"
                   disabled={edit.saving}
-                  onClick={() => setActiveSlot(slotCell.placeholder)}
+                  onClick={() => setActiveSlot(artifactEditKey(slotCell))}
                 >
-                  {slot?.pending ? "补填" : "修改"} {patch.placeholder}
+                  {slot?.pending ? "补填" : "修改"} {artifactSlotLabel(patch)}
                 </button>
               ))}
             {patch.source && (
@@ -229,6 +253,7 @@ export function ArtifactGrid({
   docs,
   reviewed,
   initialAddress,
+  initialSlotIndex,
   missingAddresses,
   missingTargets,
   missingUnlocated,
@@ -276,6 +301,7 @@ export function ArtifactGrid({
           cell.edit_slots.map((slot) => ({
             address,
             placeholder: slot.placeholder,
+            slot_index: slot.slot_index,
             value: slot.edit_value,
             sources: [],
           })),
@@ -410,7 +436,7 @@ export function ArtifactGrid({
                       const editing =
                         editable && !edit.saving && address === editingAddress;
                       const draft = address
-                        ? edit?.draft.edits.get(address)
+                        ? edit?.draft.edits.get(artifactEditKey(cell))
                         : undefined;
                       const display =
                         draft === undefined
@@ -530,6 +556,9 @@ export function ArtifactGrid({
           patches={activePatches}
           cell={cells.get(activeAddress)}
           edit={edit}
+          initialSlotIndex={
+            activeAddress === initialAddress ? initialSlotIndex : undefined
+          }
           docs={docs}
           reviewed={reviewed.has(activeAddress)}
           reviewId={reviewId}

@@ -45,6 +45,27 @@ def search_workspace(store: Store, workspace: str, q: str, limit: int):
         }
         for hit in hits
     ]
+    exact_names = []
+    partial_names = []
+    matched_documents = {item["document_id"] for item in documents}
+    for document in store.documents(workspace, include_memory_documents=False):
+        name = document["name"].casefold()
+        if query not in name:
+            continue
+        entry = {
+            "document_id": document["id"], "name": document["name"], "role": document["role"],
+            "snippet": document.get("doc_type") or "文件名匹配",
+        }
+        if query == name:
+            exact_names.append(entry)
+        elif document["id"] not in matched_documents:
+            partial_names.append(entry)
+    exact_ids = {entry["document_id"] for entry in exact_names}
+    documents = [
+        *exact_names,
+        *(entry for entry in documents if entry["document_id"] not in exact_ids),
+        *partial_names,
+    ][:limit]
     artifacts = store.search_artifacts(workspace, query, limit)
     for artifact in artifacts:
         artifact["summary"] = _snippet(artifact["summary"], query)

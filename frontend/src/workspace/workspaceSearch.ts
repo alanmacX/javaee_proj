@@ -4,8 +4,8 @@ import { workspaceRequest, type WorkspaceScope } from "./useWorkspaceDirectory";
 
 type DocumentMatch = Pick<Doc, "name" | "role"> & {
   document_id: Doc["id"];
-  offset: number;
-  address: string;
+  offset?: number | null;
+  address?: string | null;
   snippet: string;
 };
 
@@ -34,7 +34,7 @@ export function resultGroups(response: SearchResponse | undefined) {
   if (!response) return [];
   const groups: { label: string; items: SpotlightResult[] }[] = [
     {
-      label: "资料原文",
+      label: "资料库",
       items: response.documents.map((item) => ({ kind: "document", item })),
     },
     {

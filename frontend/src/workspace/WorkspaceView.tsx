@@ -9,7 +9,11 @@ import { useLibraryClassification } from "../library/useLibraryClassification";
 import { MemoriesPage } from "../memories/MemoriesPage";
 import { useMemoryEditor } from "../memories/useMemoryEditor";
 import { Inspector, type InspectorTab } from "../preview/Inspector";
-import { useArtifactDrafts } from "../preview/useArtifactEditing";
+import {
+  supportsArtifactEditing,
+  useArtifactDrafts,
+} from "../preview/useArtifactEditing";
+import { ArtifactDownloadProvider } from "../preview/ArtifactDownloads";
 import { useArtifactReview } from "../preview/useArtifactReview";
 import { usePreview, type Target } from "../preview/usePreview";
 import { useSupplement, type Supplement } from "../preview/useSupplement";
@@ -124,15 +128,20 @@ export function WorkspaceView({
   const preview = usePreview();
   const artifactReview = useArtifactReview(scope.id);
   const { target, openPreview, closePreview, forgetDocument } = preview;
-  const artifactDrafts = useArtifactDrafts((artifact) => {
+  const artifactDrafts = useArtifactDrafts(scope, (artifact) => {
     conversation.publishArtifact(artifact);
     if (target?.kind === "artifact") {
-      setInspectorArtifact((previous) =>
-        previous && artifact.versions?.some(({ id }) => id === previous.id)
-          ? { kind: "artifact", id: artifact.id }
-          : previous,
-      );
+      if (
+        artifact.versions?.some(({ id }) => id === target.id) ||
+        artifact.report.parent_artifact_id === target.id
+      )
+        openPreview({ ...target, id: artifact.id, slot_index: undefined });
     }
+    setInspectorArtifact((previous) =>
+      previous && artifact.versions?.some(({ id }) => id === previous.id)
+        ? { ...previous, id: artifact.id, slot_index: undefined }
+        : previous,
+    );
   });
   const memory = useMemoryEditor(scope, resources.refresh, setNotice, fail);
 
@@ -143,7 +152,7 @@ export function WorkspaceView({
     focusComposer();
   }
 
-  function selectTemplate(id: string, startDraft = false) {
+  function selectTemplate(id: string, startDraft = true) {
     const previous = resources.templates.find(
       (template) => template.id === conversation.templateId,
     );
@@ -182,8 +191,11 @@ export function WorkspaceView({
     fail,
     setError,
     setNotice,
-    onTemplateUpload: (id) => {
-      if (page === "agent") conversation.setTemplateId(id);
+    onTemplateUpload: (doc) => {
+      conversation.setTemplateId(doc.id);
+      conversation.setDraft((current) =>
+        current.trim() ? current : `用我的资料填写《${doc.name}》`,
+      );
     },
     onDefaultTemplate: (id) =>
       conversation.setTemplateId((current) => current || id),
@@ -305,7 +317,32 @@ export function WorkspaceView({
   );
 
   return (
-    <>
+    <ArtifactDownloadProvider
+      scope={scope}
+      drafts={artifactDrafts}
+      onFill={(check, placeholder) => {
+        setInspector(false);
+        if (supportsArtifactEditing(check.name))
+          openPreview({
+            kind: "artifact",
+            id: check.id,
+            address: placeholder.address,
+            slot_index: placeholder.slot_index,
+          });
+        else
+          supplement.continueArtifact({
+            id: check.id,
+            name: check.name,
+            report: {
+              ...check.report,
+              missing: check.placeholders.map(
+                (item) =>
+                  `${item.label || item.placeholder}（${item.address}）`,
+              ),
+            },
+          });
+      }}
+    >
       <input
         hidden
         type="file"
@@ -409,7 +446,7 @@ export function WorkspaceView({
             active={!!conversation.active}
             openPreview={openPreview}
             onFillTemplate={(id) => {
-              selectTemplate(id);
+              selectTemplate(id, true);
               returnToComposer();
             }}
             requestRemoval={library.removal.requestRemoval}
@@ -464,9 +501,7 @@ export function WorkspaceView({
         artifactDrafts={artifactDrafts}
         continueArtifact={continueArtifact}
         onUseTemplate={(id) => {
-          conversation.setTemplateId(id);
-          if (!conversation.draft)
-            conversation.setDraft("用我的资料填写这张表");
+          selectTemplate(id, true);
           returnToComposer();
         }}
         onCite={(citeText) => {
@@ -483,6 +518,6 @@ export function WorkspaceView({
         onClose={spotlight.close}
         onSelect={openSearchResult}
       />
-    </>
+    </ArtifactDownloadProvider>
   );
 }

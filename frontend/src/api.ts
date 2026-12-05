@@ -12,6 +12,7 @@ export type Citation = {
   address: string;
   quote: string;
   source_task_id?: string | null;
+  value_mode?: "display" | "raw";
 };
 export type ArtifactValue = string | number | boolean;
 export type Patch = {
@@ -21,6 +22,7 @@ export type Patch = {
   source?: "人工修订";
   explanation?: string;
   placeholder?: string;
+  slot_index?: number;
   record_group?: string;
   data_type?: string;
 };
@@ -45,6 +47,8 @@ export type Artifact = {
     parent_artifact_id?: string;
     partial?: boolean;
     partial_reason?: string;
+    remaining_placeholder_count?: number;
+    unresolved_count?: number;
   };
 };
 export type ArtifactVersion = Pick<Artifact, "id" | "name" | "download_url"> & {
@@ -153,10 +157,40 @@ export type AgentEvent = {
     detail?: string;
   };
 };
-export type Block = { address: string; text: string };
+export type DisplayValue = {
+  cell_type?: string;
+  raw_value?: string | number | boolean | null;
+  display_text?: string;
+  number_format?: string;
+  display_kind?: "raw" | "number" | "identifier" | "percentage" | "date";
+  format_supported?: boolean;
+  format_notice?: string;
+};
+export type Block = DisplayValue & {
+  address: string;
+  text: string;
+  cells?: (DisplayValue & { address: string })[];
+};
+export type ArtifactPlaceholder = {
+  address: string;
+  placeholder: string;
+  slot_index?: number;
+  occurrence?: number;
+  label?: string;
+  text?: string;
+};
+export type ArtifactDownloadCheck = Pick<
+  Artifact,
+  "id" | "name" | "download_url" | "report"
+> & {
+  placeholders: ArtifactPlaceholder[];
+  placeholder_count?: number;
+  truncated?: boolean;
+};
 export type ArtifactGridCell = {
   address: string | null;
   placeholder?: string;
+  slot_index?: number;
   value: string;
   colSpan: number;
   rowSpan: number;
@@ -170,6 +204,7 @@ export type ArtifactGridCell = {
   edit_slots?: {
     pending?: boolean;
     placeholder: string;
+    slot_index?: number;
     edit_value: ArtifactValue;
     edit_type: string;
     edit_prefix?: string;
@@ -194,7 +229,10 @@ export type Preview = {
   grids?: ArtifactGridData[];
   versions?: ArtifactVersion[];
   missing_addresses?: Record<string, string>;
-  missing_targets?: Record<string, { address: string; placeholder?: string }[]>;
+  missing_targets?: Record<
+    string,
+    { address: string; placeholder?: string; slot_index?: number }[]
+  >;
   missing_unlocated?: Record<string, string>;
 };
 

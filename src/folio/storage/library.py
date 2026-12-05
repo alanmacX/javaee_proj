@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
 
+from folio.documents.xlsx_display import searchable_block_text
 from folio.errors import ConversationBusy, NotFoundError
 from folio.storage.common import uid
 
@@ -23,15 +24,35 @@ def _fts_phrase(text: str) -> str:
 def index_source(conn, workspace, document, blocks):
     first_id = conn.execute("SELECT coalesce(max(id),0)+1 FROM search_blocks").fetchone()[0]
     rows = [
-        (first_id + i, document, i, block["address"], block["text"])
+        (first_id + i, document, i, block["address"], block["text"], searchable_block_text(block))
         for i, block in enumerate(blocks)
         if block["text"]
     ]
-    conn.executemany("INSERT INTO search_blocks VALUES (?,?,?,?,?)", rows)
+    conn.executemany(
+        "INSERT INTO search_blocks(id,document_id,ordinal,address,text,search_text) "
+        "VALUES (?,?,?,?,?,?)", rows,
+    )
     conn.executemany(
         "INSERT INTO search_fts (rowid,scope,tokens) VALUES (?,?,?)",
-        ((row[0], workspace, _search_tokens(row[4])) for row in rows),
+        ((row[0], workspace, _search_tokens(row[5])) for row in rows),
     )
+
+
+def replace_source_index(conn, workspace, document, blocks):
+    rows = conn.execute(
+        "SELECT b.id,b.text,b.search_text FROM search_blocks b "
+        "JOIN documents d ON d.id=b.document_id "
+        "WHERE d.workspace=? AND d.id=?", (workspace, document),
+    ).fetchall()
+    conn.executemany(
+        "INSERT INTO search_fts(search_fts,rowid,scope,tokens) VALUES ('delete',?,?,?)",
+        ((row["id"], workspace, _search_tokens(row["search_text"] or row["text"])) for row in rows),
+    )
+    conn.execute(
+        "DELETE FROM search_blocks WHERE document_id IN "
+        "(SELECT id FROM documents WHERE workspace=? AND id=?)", (workspace, document),
+    )
+    index_source(conn, workspace, document, blocks)
 
 
 class DocumentRecords:
@@ -115,7 +136,8 @@ class DocumentRecords:
             for term in terms:
                 phrase = _fts_phrase(_search_tokens(term))
                 rows = conn.execute(
-                    "SELECT b.id,d.id AS document_id,d.name,b.ordinal AS offset,b.address,b.text "
+                    "SELECT b.id,d.id AS document_id,d.name,b.ordinal AS offset,b.address,b.text,"
+                    "b.search_text "
                     "FROM search_fts JOIN search_blocks b ON b.id=search_fts.rowid "
                     "JOIN documents d ON d.id=b.document_id "
                     "WHERE search_fts MATCH ? AND d.workspace=? AND d.role='source' "
@@ -132,7 +154,7 @@ class DocumentRecords:
         for row in candidates.values():
             item = dict(row)
             item.pop("id")
-            text = item["text"].casefold()
+            text = (item.pop("search_text") or item["text"]).casefold()
             results.append({**item, "score": sum(term in text for term in terms)})
         return sorted(results, key=lambda hit: hit["score"], reverse=True)[:limit]
 
@@ -275,6 +297,11 @@ class DocumentRecords:
             "VALUES (?,?,?,?,?,?,?,?,?)", prepared["row"],
         )
         document = prepared["response"]
+        if prepared["path"].suffix.lower() == ".xlsx":
+            conn.execute(
+                "UPDATE documents SET display_version=1 WHERE workspace=? AND id=?",
+                (workspace, document["id"]),
+            )
         if document["role"] == "source":
             index_source(conn, workspace, document["id"], prepared["blocks"])
         conn.execute(

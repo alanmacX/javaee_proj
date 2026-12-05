@@ -4,7 +4,7 @@ from pathlib import Path
 from openpyxl import load_workbook
 from openpyxl.utils import column_index_from_string, get_column_letter
 
-from folio.documents.xlsx_read import EXCEL_COLUMNS
+from folio.documents.xlsx_read import EXCEL_COLUMNS, read_xlsx_rows
 from folio.store import Store
 from folio.tools.models import Citation, SourceRange, TableRow
 
@@ -34,56 +34,45 @@ def read_source_rows(
     if doc["role"] != "source" or path.suffix != ".xlsx" or source.document_id == target_id:
         raise ValueError("行批次来源区域须位于目标表单之外的 Excel 资料")
     columns = _columns(source.columns)
-    left, right = min(col for col in columns if col), max(col for col in columns if col)
-    blocks = {block["address"]: block["text"] for block in doc["blocks"]}
+    book = load_workbook(path, read_only=True)
+    try:
+        if source.sheet not in book.sheetnames:
+            raise ValueError(f"来源工作表不存在：{source.sheet}")
+        rows, _ = read_xlsx_rows(book[source.sheet], with_metadata=True)
+    finally:
+        book.close()
+    blocks = {block["address"]: block for block in doc["blocks"]}
     compact = {}
     for address in blocks:
         sheet, _, coordinates = address.rpartition("!")
         if sheet == source.sheet and (match := re.fullmatch(r"A(\d+):[A-Z]+\d+", coordinates)):
             compact[int(match[1])] = address
-    book = load_workbook(path, read_only=True)
-    try:
-        if source.sheet not in book.sheetnames:
-            raise ValueError(f"来源工作表不存在：{source.sheet}")
-        sheet = book[source.sheet]
-        sheet.reset_dimensions()
-        rows = []
-        for number, cells in enumerate(
-            sheet.iter_rows(
-                min_row=source.start_row,
-                max_row=source.end_row,
-                min_col=left,
-                max_col=right,
-            ),
-            source.start_row,
-        ):
-            values, citations, cell_sources = [], [], {}
-            for index, column in enumerate(columns):
-                cell = None if column is None else cells[column - left]
-                if cell is None or cell.value is None or cell.value == "":
-                    values.append(None)
-                    continue
-                if cell.data_type == "f":
-                    raise ValueError(
-                        f"来源区域包含公式，请明确提交其可核实的结果：{cell.coordinate}"
-                    )
-                raw = cell.value
-                value = raw if type(raw) in (str, int, float, bool) else str(raw)
-                values.append(value)
-                address = f"{source.sheet}!{get_column_letter(column)}{number}"
-                quote = str(raw)
-                if address not in blocks and number in compact:
-                    address, quote = compact[number], f"{get_column_letter(column)}: {quote}"
-                if not quote or len(quote) > 2000 or quote not in blocks.get(address, ""):
-                    raise ValueError(f"无法核对来源单元格：{address}")
-                citation = Citation(document_id=source.document_id, address=address, quote=quote)
-                citations.append(citation)
-                cell_sources[index] = [citation]
-            if not citations:
-                raise ValueError(f"来源行没有可核实的值：{source.sheet}!{number}")
-            rows.append(TableRow(values=values, sources=citations, cell_sources=cell_sources))
-        if len(rows) != source.end_row - source.start_row + 1:
-            raise ValueError("来源区域超出工作表实际行数")
-        return rows
-    finally:
-        book.close()
+    output = []
+    for number in range(source.start_row, source.end_row + 1):
+        values, citations, cell_sources = [], [], {}
+        for index, column in enumerate(columns):
+            cell = rows.get(number, {}).get(column)
+            if column is None or cell is None:
+                values.append(None)
+                continue
+            coordinate = f"{get_column_letter(column)}{number}"
+            if cell["cell_type"] == "f":
+                raise ValueError(f"来源区域包含公式，请明确提交其可核实的结果：{coordinate}")
+            raw = cell["raw_value"]
+            displayed = cell["display_text"]
+            value = raw if source.value_mode == "raw" or displayed == str(raw) else displayed
+            values.append(value)
+            address = f"{source.sheet}!{coordinate}"
+            quote = str(raw) if source.value_mode == "raw" else displayed
+            if address not in blocks and number in compact:
+                address, quote = compact[number], f"{get_column_letter(column)}: {quote}"
+            if not quote or len(quote) > 2000 or address not in blocks:
+                raise ValueError(f"无法核对来源单元格：{coordinate}")
+            citation = Citation(document_id=source.document_id, address=address,
+                                quote=quote, value_mode=source.value_mode)
+            citations.append(citation)
+            cell_sources[index] = [citation]
+        if not citations:
+            raise ValueError(f"来源行没有可核实的值：{source.sheet}!{number}")
+        output.append(TableRow(values=values, sources=citations, cell_sources=cell_sources))
+    return output

@@ -213,6 +213,11 @@ class Database:
                 conn.execute("ALTER TABLE documents ADD COLUMN summary TEXT NOT NULL DEFAULT ''")
             if "created_at" not in doc_cols:
                 conn.execute("ALTER TABLE documents ADD COLUMN created_at TEXT")
+            if "display_version" not in doc_cols:
+                conn.execute("ALTER TABLE documents ADD COLUMN display_version INTEGER DEFAULT 0")
+            search_cols = {r[1] for r in conn.execute("PRAGMA table_info(search_blocks)")}
+            if "search_text" not in search_cols:
+                conn.execute("ALTER TABLE search_blocks ADD COLUMN search_text TEXT DEFAULT ''")
 
             for statement in INDEXES:
                 conn.execute(statement)
@@ -243,7 +248,9 @@ class Database:
                 conn.execute("INSERT INTO search_migrations VALUES (1)")
 
         from folio.storage.migrations import reconcile_legacy_data
+        from folio.storage.xlsx_metadata import migrate_xlsx_display
 
+        migrate_xlsx_display(self)
         reconcile_legacy_data(self)
 
     @contextmanager

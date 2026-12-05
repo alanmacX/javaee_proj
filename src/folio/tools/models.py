@@ -20,7 +20,9 @@ class Citation(BaseModel):
     address: str
     quote: str = Field(min_length=1, max_length=2000)
     source_task_id: str | None = None
+    value_mode: Literal["display", "raw"] = "display"
     _verified_text: str | None = PrivateAttr(default=None)
+    _xlsx_cells: list[dict] = PrivateAttr(default_factory=list)
 
 
 class NumericInput(BaseModel):
@@ -42,6 +44,7 @@ class Patch(BaseModel):
     sources: list[Citation] = Field(min_length=1)
     explanation: str = ""
     placeholder: str = ""
+    slot_index: int | None = Field(default=None, ge=0, strict=True)
     record_group: str = ""
     data_type: DataType = ""
     derivation: Derivation | None = None
@@ -70,6 +73,7 @@ class SummaryRow(BaseModel):
 class MissingTarget(BaseModel):
     address: str = Field(min_length=1, max_length=256)
     placeholder: str = ""
+    slot_index: int | None = Field(default=None, ge=0, strict=True)
 
 
 class ReplacementPair(BaseModel):
@@ -87,6 +91,7 @@ class SourceRange(BaseModel):
     start_row: int = Field(ge=1, le=1048576)
     end_row: int = Field(ge=1, le=1048576)
     columns: list[str | None] = Field(min_length=1)
+    value_mode: Literal["display", "raw"] = "display"
 
 
 class RowBatch(BaseModel):

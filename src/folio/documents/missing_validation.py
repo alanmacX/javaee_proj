@@ -36,12 +36,17 @@ def _validate_text(path, targets, report, original):
             _incomplete(target)
         row = int(match[1])
         marker = target.get("placeholder", "")
-        if match[2] is None and not marker:
+        requested_index = target.get("slot_index")
+        if match[2] is None and requested_index is None and not marker:
             if line_slots(current[row]) or placeholder_spans(current[row]):
                 _incomplete(target)
             continue
         slots = line_slots(template[row])
-        if match[2] is None:
+        if requested_index is not None:
+            if match[2] is not None and int(match[2]) != requested_index:
+                _incomplete(target)
+            slot = requested_index
+        elif match[2] is None:
             candidates = [
                 index
                 for index, (start, end) in enumerate(slots)
@@ -89,26 +94,52 @@ def validate_missing_targets(path, targets, report, *, original=None):
     for target in targets:
         address, marker = target["address"], target.get("placeholder", "")
         text = cells.get(address, "")
-        if marker:
+        slot_index = target.get("slot_index")
+        if marker or slot_index is not None:
             metadata = verified.get(address, {})
             choices = metadata.get("edit_slots", [metadata])
-            field = next(
-                (choice for choice in choices if choice.get("placeholder") == marker), None
-            )
-            if field is None and len(choices) == 1 and metadata.get("editable"):
+            matching = [
+                choice
+                for choice in choices
+                if (
+                    choice.get("slot_index") == slot_index
+                    if slot_index is not None
+                    else choice.get("placeholder") == marker
+                )
+            ]
+            field = matching[0] if len(matching) == 1 else None
+            if (
+                field is None
+                and slot_index is None
+                and len(choices) == 1
+                and metadata.get("editable")
+            ):
                 field = metadata
-            written = next(
-                (
+            patches = [
+                patch for patch in report.get("patches", []) if patch.get("address") == address
+            ]
+            matching = [
+                patch
+                for patch in patches
+                if (
+                    patch.get("slot_index") == slot_index
+                    if slot_index is not None
+                    else patch.get("placeholder") == marker
+                )
+            ]
+            if not matching and field and slot_index is not None:
+                matching = [
                     patch
-                    for patch in report.get("patches", [])
-                    if patch.get("address") == address and patch.get("placeholder") == marker
-                ),
-                None,
-            )
+                    for patch in patches
+                    if patch.get("slot_index") is None
+                    and patch.get("placeholder", "") == field.get("placeholder", "")
+                ]
+            written = matching[0] if len(matching) == 1 else None
             incomplete = (
                 field is None
                 or written is None
                 or field.get("pending")
+                or bool(marker and field.get("placeholder") != marker)
                 or bool(placeholder_spans(str(written["value"])))
             )
         else:

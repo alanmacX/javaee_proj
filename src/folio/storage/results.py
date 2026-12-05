@@ -279,6 +279,8 @@ class ResultRecords:
                 "json_extract(a.report,'$.template_id') AS template_id,"
                 "json_extract(a.report,'$.missing') AS missing,"
                 "json_extract(a.report,'$.notices') AS notices,"
+                "json_extract(a.report,'$.remaining_placeholder_count') AS remaining_count,"
+                "json_extract(a.report,'$.unresolved_count') AS unresolved_count,"
                 "coalesce(json_array_length(a.report,'$.patches'),"
                 "json_array_length(a.report,'$.fields'),0) AS field_count,"
                 "coalesce(json_array_length(a.report,'$.operations'),0) AS operation_count,"
@@ -305,10 +307,40 @@ class ResultRecords:
                     "field_count": row["field_count"],
                     "source_count": row["source_count"],
                     "operation_count": row["operation_count"],
+                    **({"remaining_placeholder_count": row["remaining_count"],
+                        "unresolved_count": row["unresolved_count"]}
+                       if row["remaining_count"] is not None else {}),
                 },
             }
             for row in rows
         ]
+
+    def unchecked_delivery_artifacts(self, workspace: str, task_ids: list[str]):
+        if not task_ids:
+            return []
+        slots = ",".join("?" for _ in task_ids)
+        with self.connect() as conn:
+            return [dict(row) for row in conn.execute(
+                "SELECT a.id,a.path,a.report FROM artifacts a JOIN tasks t "
+                "ON t.workspace=a.workspace AND t.id=a.task "
+                f"WHERE a.workspace=? AND a.task IN ({slots}) AND NOT {_SUPERSEDED} "
+                "AND t.status!='recovery_failed' "
+                "AND coalesce(json_extract(a.report,'$.delivery_scan_version'),0)<1",
+                (workspace, *task_ids),
+            )]
+
+    def update_delivery_metadata(self, workspace: str, artifact_id: str, report):
+        metadata = {key: report[key] for key in (
+            "delivery_scan_version", "remaining_placeholders", "remaining_placeholder_count",
+            "remaining_placeholders_truncated", "unresolved_count",
+        )}
+        with self.connect() as conn:
+            changed = conn.execute(
+                "UPDATE artifacts SET report=json_patch(report,?) WHERE workspace=? AND id=?",
+                (json.dumps(metadata, ensure_ascii=False), workspace, artifact_id),
+            )
+            if not changed.rowcount:
+                raise NotFoundError("未找到生成的文件")
 
     def artifacts(self, workspace: str, task: str):
         with self.connect() as conn:

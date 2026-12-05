@@ -145,7 +145,14 @@ def normalize_missing_targets(path, missing, targets=None, *, grids=None):
                 placeholder and not PLACEHOLDER_FULL_RE.fullmatch(placeholder)
             ):
                 raise ValueError("待补项目标 placeholder 须为支持的占位符")
-            target = {"address": address, **({"placeholder": placeholder} if placeholder else {})}
+            index = entry.get("slot_index")
+            if index is not None and (type(index) is not int or index < 0):
+                raise ValueError("待补项目标 slot_index 须为非负整数")
+            target = {
+                "address": address,
+                **({"placeholder": placeholder} if placeholder else {}),
+                **({"slot_index": index} if index is not None else {}),
+            }
             if target not in normalized:
                 normalized.append(target)
         result[item] = normalized

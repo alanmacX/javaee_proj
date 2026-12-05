@@ -3,7 +3,7 @@ from docx.oxml.ns import qn
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 
-from folio.documents.slots import writable
+from folio.documents.slots import placeholder_spans, slot_span, writable
 
 _CLONE_UNSAFE = {qn(f"w:{tag}") for tag in ("tbl", "drawing", "object", "fldSimple", "fldChar")}
 
@@ -54,6 +54,55 @@ def target_text(target):
     if isinstance(target, Paragraph):
         return target.text
     return target.text.strip() or target.text
+
+
+def word_slot_spans(target):
+    paragraphs = [target] if isinstance(target, Paragraph) else target.paragraphs
+    if all(not paragraph.text.strip() for paragraph in paragraphs):
+        paragraphs = paragraphs[:1]
+    return [
+        (paragraph, span)
+        for paragraph in paragraphs
+        if paragraph.text.strip() or len(paragraphs) == 1
+        for span in placeholder_spans(paragraph.text)
+    ]
+
+
+def docx_slots(path, original=None, patches=()):
+    """Expose original, zero-based slot positions independently of surviving placeholder text."""
+    targets = dict(word_targets(Document(original or path)))
+    written = {}
+    for patch in patches:
+        written.setdefault(patch["address"], []).append(patch)
+    result = []
+    for address, target in targets.items():
+        slots = word_slot_spans(target)
+        filled = set()
+        for patch in written.get(address, []):
+            if patch.get("slot_index") is not None:
+                filled.add(patch["slot_index"])
+                continue
+            matches = []
+            for index, (paragraph, span) in enumerate(slots):
+                try:
+                    located = slot_span(paragraph.text, patch.get("placeholder", ""))
+                except ValueError:
+                    continue
+                if located == span:
+                    matches.append(index)
+            if len(matches) == 1:
+                filled.add(matches[0])
+        result.extend(
+            {
+                "address": address,
+                "slot_index": index,
+                "placeholder": paragraph.text[start:end],
+                "text": target_text(target)[:300],
+                "filled": index in filled,
+            }
+            for index, (paragraph, (start, end)) in enumerate(slots)
+        )
+    return result[:1000]
 
 
 def is_table_header(row):
