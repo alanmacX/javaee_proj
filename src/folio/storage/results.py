@@ -10,6 +10,16 @@ _SUPERSEDED = """EXISTS (
 )"""
 
 
+def _searchable_report_summary(report_json: str) -> str:
+    report = json.loads(report_json)
+    parts = []
+    for key in ("summary", "title", "notices", "missing", "operations"):
+        value = report.get(key)
+        parts.extend(value if isinstance(value, list) else [value])
+    texts = (part.strip() for part in parts if isinstance(part, str) and part.strip())
+    return " · ".join(dict.fromkeys(texts))
+
+
 class ResultRecords:
     def save_artifact(self, workspace, task, artifact, path, report, name, records=()):
         with self.connect() as conn:
@@ -46,6 +56,22 @@ class ResultRecords:
                 (workspace, conversation_id),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def search_artifacts(self, workspace: str, query: str, limit: int):
+        with self.connect() as conn:
+            conn.create_function(
+                "report_summary", 1, _searchable_report_summary, deterministic=True
+            )
+            rows = conn.execute(
+                "SELECT a.id,a.name,a.task AS task_id,t.conversation_id,"
+                "report_summary(a.report) AS summary "
+                "FROM artifacts a JOIN tasks t ON t.id=a.task AND t.workspace=a.workspace "
+                "WHERE a.workspace=? AND (instr(casefold(a.name),?)>0 "
+                "OR instr(casefold(report_summary(a.report)),?)>0) "
+                f"AND NOT {_SUPERSEDED} ORDER BY a.rowid DESC LIMIT ?",
+                (workspace, query, query, limit),
+            )
+            return [dict(row) for row in rows]
 
     @staticmethod
     def _save_extractions(conn, workspace, task_id, artifact_id, records):

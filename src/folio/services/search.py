@@ -1,0 +1,56 @@
+from folio.store import Store
+from folio.tools.search import find_source_hits
+
+SEARCH_GROUP_LIMIT = 50
+
+
+def _snippet(text: str, query: str) -> str:
+    width = 144
+    text = " ".join(text.split())
+    if len(text) <= width:
+        return text
+
+    folded = text.casefold()
+    match = max(0, folded.find(" ".join(query.split())))
+    if match and len(folded) != len(text):
+        # Case folding can expand one source character into several characters.
+        remaining = match
+        for match, character in enumerate(text):
+            remaining -= len(character.casefold())
+            if remaining < 0:
+                break
+    start = max(0, match - width // 6)
+    end = start + width
+    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
+
+
+def search_workspace(store: Store, workspace: str, q: str, limit: int):
+    store.workspace(workspace)
+    query = q.strip().casefold()
+    if not query:
+        return {"documents": [], "memories": [], "artifacts": [], "conversations": []}
+    if "\0" in query:
+        raise ValueError("检索词不能包含空字符")
+
+    limit = max(1, min(SEARCH_GROUP_LIMIT, limit))
+    hits = find_source_hits(store, workspace, [query], limit, include_memory_documents=False)
+    documents = [
+        {
+            "document_id": hit["document_id"],
+            "name": hit["name"],
+            "role": "source",
+            "offset": hit["offset"],
+            "address": hit["address"],
+            "snippet": _snippet(hit["text"], query),
+        }
+        for hit in hits
+    ]
+    artifacts = store.search_artifacts(workspace, query, limit)
+    for artifact in artifacts:
+        artifact["summary"] = _snippet(artifact["summary"], query)
+    return {
+        "documents": documents,
+        "memories": store.search_memories(workspace, query, limit),
+        "artifacts": artifacts,
+        "conversations": store.search_conversations(workspace, query, limit),
+    }

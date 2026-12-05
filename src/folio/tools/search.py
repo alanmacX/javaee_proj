@@ -53,11 +53,19 @@ def _add_row_context(store: Store, workspace: str, hits: list[dict]):
             hit["row_context"] = row_context
 
 
-def _fallback_search(store: Store, workspace: str, terms: list[str], limit: int):
+def _fallback_search(
+    store: Store,
+    workspace: str,
+    terms: list[str],
+    limit: int,
+    *,
+    include_memory_documents: bool,
+    include_row_context: bool,
+):
     query_subterms = {t: _subterms(t) for t in terms}
 
     hits = []
-    for summary in store.documents(workspace):
+    for summary in store.documents(workspace, include_memory_documents=include_memory_documents):
         if summary["role"] != "source":
             continue
         doc = store.document(workspace, summary["id"])
@@ -94,10 +102,37 @@ def _fallback_search(store: Store, workspace: str, terms: list[str], limit: int)
                     "offset": offset,
                     "score": round(score, 2),
                 }
-                if block["address"] in row_ctx:
+                if include_row_context and block["address"] in row_ctx:
                     entry["row_context"] = row_ctx[block["address"]]
                 hits.append(entry)
     return sorted(hits, key=lambda hit: hit["score"], reverse=True)[:limit]
+
+
+def find_source_hits(
+    store: Store,
+    workspace: str,
+    terms: list[str],
+    limit: int,
+    *,
+    include_memory_documents: bool = True,
+    include_row_context: bool = False,
+):
+    if include_memory_documents:
+        hits = store.search_sources(workspace, terms, limit)
+    else:
+        hits = store.search_sources(workspace, terms, limit, include_memory_documents=False)
+    if hits:
+        if include_row_context:
+            _add_row_context(store, workspace, hits)
+        return hits
+    return _fallback_search(
+        store,
+        workspace,
+        terms,
+        limit,
+        include_memory_documents=include_memory_documents,
+        include_row_context=include_row_context,
+    )
 
 
 def search_sources(store: Store, workspace: str, queries: list[str], limit: int):
@@ -107,11 +142,7 @@ def search_sources(store: Store, workspace: str, queries: list[str], limit: int)
         raise ValueError("检索词最多 30 个，每个最多 200 字")
     if not terms:
         raise ValueError("提供至少一个有效关键词")
-    hits = store.search_sources(workspace, terms, limit)
-    if hits:
-        _add_row_context(store, workspace, hits)
-    else:
-        hits = _fallback_search(store, workspace, terms, limit)
+    hits = find_source_hits(store, workspace, terms, limit, include_row_context=True)
     for hit in hits:
         address = hit["address"]
         if cell := EXCEL_ADDR_RE.fullmatch(address):

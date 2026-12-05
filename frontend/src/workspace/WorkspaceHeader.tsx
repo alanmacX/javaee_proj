@@ -4,6 +4,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
 } from "lucide-react";
+import type { ReactNode } from "react";
 
 import type { Provider } from "../api";
 import type { SettingsSection } from "./NavigationRail";
@@ -21,6 +22,7 @@ type HeaderProps = {
   setSidebarCollapsed: (collapsed: boolean) => void;
   setInspector: (open: boolean) => void;
   showSettings: (section: SettingsSection) => void;
+  searchAction: ReactNode;
 };
 
 export function WorkspaceHeader({
@@ -36,6 +38,7 @@ export function WorkspaceHeader({
   setSidebarCollapsed,
   setInspector,
   showSettings,
+  searchAction,
 }: HeaderProps) {
   return (
     <header className="topbar">
@@ -71,8 +74,9 @@ export function WorkspaceHeader({
           {provider?.configured ? provider.model : "连接模型"}
         </button>
       </div>
-      {hasTasks && (
-        <div className="topbar-actions">
+      <div className="topbar-actions">
+        {searchAction}
+        {hasTasks && (
           <button
             className="icon-button"
             aria-label={inspector ? "收起侧边面板" : "展开参考资料与结果"}
@@ -85,8 +89,8 @@ export function WorkspaceHeader({
               <PanelRightOpen size="var(--icon-md)" />
             )}
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </header>
   );
 }

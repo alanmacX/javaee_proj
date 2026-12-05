@@ -15,6 +15,16 @@ class ConversationRecords:
                 )
             ]
 
+    def search_conversations(self, workspace: str, query: str, limit: int):
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id,title,template_id FROM conversations "
+                "WHERE workspace=? AND instr(casefold(title),?)>0 "
+                "ORDER BY updated_at DESC,rowid DESC LIMIT ?",
+                (workspace, query, limit),
+            )
+            return [dict(row) for row in rows]
+
     def conversation(self, workspace: str, conversation: str):
         with self.connect() as conn:
             row = conn.execute(
@@ -109,6 +119,16 @@ class ConversationRecords:
                     "SELECT * FROM memories WHERE workspace=? ORDER BY rowid", (workspace,)
                 )
             ]
+
+    def search_memories(self, workspace: str, query: str, limit: int):
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id,label,value,document_id FROM memories "
+                "WHERE workspace=? AND (instr(casefold(label),?)>0 OR instr(casefold(value),?)>0) "
+                "ORDER BY updated_at DESC,rowid DESC LIMIT ?",
+                (workspace, query, query, limit),
+            )
+            return [dict(row) for row in rows]
 
     def remember(self, workspace: str, label: str, value: str):
         doc = self.add_document(

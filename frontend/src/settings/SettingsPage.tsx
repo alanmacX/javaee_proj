@@ -1,5 +1,5 @@
 import { Check, ChevronDown, LoaderCircle } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { api, json, type ModelList, type Provider } from "../api";
 import {
   AdvancedRuntimeSettings,
@@ -15,6 +15,7 @@ export function SettingsPage({
   onEnvironment,
   provider,
   onSaved,
+  searchAction,
 }: {
   initialSection: "appearance" | "model";
   onSectionChange: (section: "appearance" | "model") => void;
@@ -24,6 +25,7 @@ export function SettingsPage({
   onEnvironment: (environment: string) => void;
   provider: Provider | null;
   onSaved: (p: Provider) => void;
+  searchAction: ReactNode;
 }) {
   const section = initialSection;
   const [model, setModel] = useState(provider?.model || "deepseek-chat");
@@ -97,6 +99,7 @@ export function SettingsPage({
     >
       <div className="page-heading">
         <h1>设置</h1>
+        {searchAction}
       </div>
       <div className="settings-tabs" role="group" aria-label="设置分类">
         <button

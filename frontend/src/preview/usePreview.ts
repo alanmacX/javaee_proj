@@ -9,15 +9,24 @@ export type Target = {
   kind: "document" | "artifact";
   id: string;
   address?: string;
+  offset?: number;
 };
 export type OpenPreview = (target: Target, back?: Target) => void;
 type PreviewPage = Preview & { offset?: number };
 
 export function usePreview() {
-  const [frame, setFrame] = useState<{ target: Target; back?: Target } | null>(
-    null,
-  );
-  const openPreview: OpenPreview = (target, back) => setFrame({ target, back });
+  const [frame, setFrame] = useState<{
+    target: Target;
+    back?: Target;
+    revision: number;
+  } | null>(null);
+  const openPreview: OpenPreview = (target, back) => {
+    setFrame((current) => ({
+      target,
+      back,
+      revision: (current?.revision ?? 0) + 1,
+    }));
+  };
   function closePreview() {
     setFrame(null);
   }
@@ -31,6 +40,7 @@ export function usePreview() {
   }
   return {
     target: frame?.target,
+    revision: frame?.revision,
     hasBack: !!frame?.back,
     openPreview,
     goBack,
@@ -50,7 +60,7 @@ export function usePreviewContent(
     const controller = new AbortController();
     const endpoint = target.kind === "document" ? "documents" : "artifacts";
     const parameters = new URLSearchParams({
-      offset: String(pageOffset ?? 0),
+      offset: String(pageOffset ?? target.offset ?? 0),
       limit: "50",
     });
     if (target.address && pageOffset === null)

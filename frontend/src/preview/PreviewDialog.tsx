@@ -49,7 +49,7 @@ export function PreviewDialog({
   const [citeSelection, setCiteSelection] = useState<CiteSelection | null>(
     null,
   );
-  const offset = pageOffset ?? 0;
+  const offset = pageOffset ?? target.offset ?? 0;
   const { preview, previewError } = usePreviewContent(
     scope,
     target,

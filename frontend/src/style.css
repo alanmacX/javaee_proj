@@ -3907,3 +3907,205 @@ body {
   font-size: var(--font-small);
   flex-shrink: 0;
 }
+
+/* Workspace search */
+.spotlight-trigger {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-optical-6);
+  min-height: var(--control-sm);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-full);
+  background: var(--material-platter);
+  box-shadow: var(--elevation-platter);
+  color: var(--color-label-secondary);
+  font-size: var(--font-label);
+  pointer-events: auto;
+}
+
+.spotlight-trigger:hover:not(:disabled) {
+  background: var(--material-platter-hover);
+  color: var(--color-label-primary);
+}
+
+.spotlight-trigger kbd {
+  color: var(--color-label-tertiary);
+  font: inherit;
+  white-space: nowrap;
+}
+
+.spotlight-layer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: clamp(var(--space-4), 22dvh, var(--layout-sidebar)) var(--space-4)
+    var(--space-4);
+  border: 0;
+  overflow: hidden;
+  color: var(--color-label-primary);
+  background: transparent;
+}
+
+.spotlight-layer[open] {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: start;
+  justify-items: center;
+}
+
+.spotlight-layer::backdrop {
+  background: var(--color-sheet-scrim);
+}
+
+.spotlight-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(100%, var(--layout-hero));
+  max-height: 100%;
+  overflow: hidden;
+  border: var(--stroke-width) solid var(--stroke-sheet);
+  border-radius: var(--radius-lg);
+  background: var(--material-sheet);
+  box-shadow: var(--elevation-sheet);
+  -webkit-backdrop-filter: var(--filter-sheet);
+  backdrop-filter: var(--filter-sheet);
+  animation: var(--motion-sheet-enter);
+}
+
+.spotlight-field {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-ornament);
+  padding: var(--space-1) var(--space-4);
+  color: var(--color-label-secondary);
+  cursor: text;
+}
+
+.spotlight-field input {
+  width: 100%;
+  min-width: 0;
+  padding: var(--space-2) 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-label-primary);
+  font-size: var(--font-title-small);
+  line-height: var(--leading-tight);
+  letter-spacing: var(--tracking-tight);
+}
+
+.spotlight-field input::placeholder {
+  color: var(--color-label-tertiary);
+}
+
+.spotlight-field input:focus-visible {
+  outline: none;
+}
+
+.spotlight-results,
+.spotlight-status {
+  border-top: var(--stroke-width) solid var(--stroke-divider);
+}
+
+.spotlight-results {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-2);
+}
+
+.spotlight-group-label {
+  padding: var(--space-optical-6) var(--space-3) var(--space-optical-2);
+  color: var(--color-label-tertiary);
+  font-size: var(--font-label);
+  font-weight: var(--weight-medium);
+}
+
+.spotlight-result {
+  display: grid;
+  gap: var(--space-optical-2);
+  min-height: var(--control-md);
+  align-content: center;
+  padding: var(--space-optical-6) var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-body);
+  line-height: var(--leading-tight);
+  cursor: pointer;
+}
+
+.spotlight-result:hover {
+  background: var(--state-hover-fill);
+}
+
+.spotlight-result[aria-selected="true"] {
+  background: var(--color-selection);
+}
+
+.spotlight-result-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-weight: var(--weight-medium);
+}
+
+.spotlight-result-heading span,
+.spotlight-result-heading small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spotlight-result-detail {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.spotlight-result-heading small,
+.spotlight-result-detail,
+.spotlight-status {
+  color: var(--color-label-secondary);
+  font-size: var(--font-small);
+  font-weight: var(--weight-regular);
+}
+
+.spotlight-result-heading small {
+  flex-shrink: 0;
+  max-width: 40%;
+}
+
+.spotlight-status {
+  padding: var(--space-3) var(--space-4);
+}
+
+@supports not (backdrop-filter: blur(0)) {
+  .spotlight-panel {
+    background: var(--material-sheet-solid);
+  }
+}
+
+@media (max-width: 760px) {
+  .spotlight-trigger span {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spotlight-panel {
+    animation: none;
+  }
+}
+
+.memory-row[data-search-match] {
+  outline: var(--focus-outline);
+  outline-offset: var(--space-optical-2);
+}

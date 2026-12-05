@@ -55,6 +55,7 @@ uv run uvicorn folio.api:app --host 127.0.0.1 --port 8000
 | GET / PUT | `/api/settings` | 读取 / 保存模型配置（密钥只写不回显） |
 | POST | `/api/settings/models` | 获取 OpenAI 兼容接口可用模型列表 |
 | GET / POST | `/api/workspaces` | 列出 / 创建独立个人空间 |
+| GET | `/api/workspaces/{w}/search?q=...&limit=...` | 搜索当前工作区的资料原文、常用信息、生成文件与对话 |
 | POST | `/api/workspaces/{w}/seed` | 一键导入纯校园场景四格式演示资料与模板 |
 | POST | `/api/workspaces/{w}/classify` | **异步智能识别分类接口**（返回 202 任务 ID） |
 | GET | `/api/workspaces/{w}/classify/{id}` | 查询异步文档分类与数据类型识别结果 |
@@ -75,12 +76,14 @@ uv run uvicorn folio.api:app --host 127.0.0.1 --port 8000
 src/folio/
   agent.py         Deep Agents 编排配置、子 Agent 边界与高效执行提示词
   tools/           八个自定义工具、混合检索、逐字引用校验与入库落盘
+  services/search.py 工作区聚合搜索与原文摘录
   documents/       五种格式的结构化解析、类型识别、模板写回、汇总制表与中文排版
   campus_seed.py   纯校园场景（大创/竞赛/成绩/通讯录）四格式样本与双模板生成
   store.py         SQLite 持久化（资料、记忆、提取台账、异步分类、会话与事件）
   api.py           FastAPI 异步服务、智能分类接口、台账导出与静态前端托管
   config.py        环境变量与默认配置
 frontend/          React 19 + TypeScript + Vite visionOS 分层玻璃工作台
+  src/workspace/   工作区导航和 Spotlight 全局搜索
 scripts/           命令行演示脚本与全流程准确率/响应时间验收脚本
 tests/             Deep Agents 调度闭环、文档读写与界面隔离验收测试
 ```

@@ -15,6 +15,7 @@ INDEXES = (
     "CREATE INDEX IF NOT EXISTS tasks_by_conversation ON tasks(workspace,conversation_id)",
     "CREATE INDEX IF NOT EXISTS active_tasks_by_workspace_conversation "
     "ON tasks(workspace,conversation_id) WHERE status IN ('queued','running')",
+    "CREATE INDEX IF NOT EXISTS artifacts_by_workspace ON artifacts(workspace)",
     "CREATE INDEX IF NOT EXISTS artifacts_by_task ON artifacts(task,workspace)",
     "CREATE INDEX IF NOT EXISTS artifact_continuations "
     "ON artifacts(task,workspace,json_extract(report,'$.base_artifact_id')) "
@@ -156,6 +157,7 @@ class Database:
         conn = sqlite3.connect(self.db, timeout=20)
         conn.row_factory = sqlite3.Row
         try:
+            conn.create_function("casefold", 1, str.casefold, deterministic=True)
             yield conn
             conn.commit()
         except BaseException:

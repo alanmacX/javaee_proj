@@ -4,6 +4,10 @@ from pathlib import Path
 from folio.errors import ConversationBusy, NotFoundError
 from folio.storage.common import uid
 
+_NOT_MEMORY_DOCUMENT = (
+    "NOT EXISTS (SELECT 1 FROM memories m WHERE m.workspace=d.workspace AND m.document_id=d.id)"
+)
+
 
 def _search_tokens(text: str) -> str:
     # Padding lets the trigram tokenizer index one- and two-character terms, too.
@@ -29,12 +33,13 @@ def index_source(conn, workspace, document, blocks):
 
 
 class DocumentRecords:
-    def documents(self, workspace: str):
+    def documents(self, workspace: str, *, include_memory_documents: bool = True):
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT id,name,role,doc_type,data_types,summary FROM documents "
-                "WHERE workspace=? AND role!='archived' ORDER BY rowid",
-                (workspace,),
+                "SELECT id,name,role,doc_type,data_types,summary FROM documents d "
+                f"WHERE workspace=? AND role!='archived' AND (? OR {_NOT_MEMORY_DOCUMENT}) "
+                "ORDER BY rowid",
+                (workspace, include_memory_documents),
             ).fetchall()
         result = []
         for row in rows:
@@ -91,7 +96,9 @@ class DocumentRecords:
                 (workspace, document),
             )
 
-    def search_sources(self, workspace: str, terms: list[str], limit: int):
+    def search_sources(
+        self, workspace: str, terms: list[str], limit: int, *, include_memory_documents: bool = True
+    ):
         if not terms:
             return []
         scope = _fts_phrase(workspace)
@@ -103,8 +110,14 @@ class DocumentRecords:
                     "SELECT b.id,d.id AS document_id,d.name,b.ordinal AS offset,b.address,b.text "
                     "FROM search_fts JOIN search_blocks b ON b.id=search_fts.rowid "
                     "JOIN documents d ON d.id=b.document_id "
-                    "WHERE search_fts MATCH ? AND d.workspace=? AND d.role='source' LIMIT ?",
-                    (f"scope:{scope} AND tokens:{phrase}", workspace, limit * 2),
+                    "WHERE search_fts MATCH ? AND d.workspace=? AND d.role='source' "
+                    f"AND (? OR {_NOT_MEMORY_DOCUMENT}) LIMIT ?",
+                    (
+                        f"scope:{scope} AND tokens:{phrase}",
+                        workspace,
+                        include_memory_documents,
+                        limit * 2,
+                    ),
                 )
                 candidates.update((row["id"], row) for row in rows)
         results = []

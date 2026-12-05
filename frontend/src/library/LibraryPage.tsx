@@ -6,7 +6,7 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import type { Doc, ExtractionRecord } from "../api";
 import type { OpenPreview } from "../preview/usePreview";
@@ -29,6 +29,7 @@ type LibraryProps = {
   seedCampusSamples: () => void;
   pickTemplate: () => void;
   pickSource: () => void;
+  searchAction: ReactNode;
 };
 
 export function LibraryPage({
@@ -48,6 +49,7 @@ export function LibraryPage({
   seedCampusSamples,
   pickTemplate,
   pickSource,
+  searchAction,
 }: LibraryProps) {
   const [docQuery, setDocQuery] = useState("");
   const [docFilter, setDocFilter] = useState("all");
@@ -73,6 +75,7 @@ export function LibraryPage({
       <div className="page-heading">
         <h1>资料库</h1>
         <div className="heading-actions">
+          {searchAction}
           {docFilter === "extractions" ? (
             extractions.length > 0 && (
               <a className="primary" href={`${base}/extractions/export`}>

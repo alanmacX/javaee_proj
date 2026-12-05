@@ -2,21 +2,19 @@ import { Check } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Conversation, Provider } from "../api";
 import { ConversationPage } from "../conversation/ConversationPage";
-import { DeleteConversationDialog } from "../conversation/DeleteConversationDialog";
 import { useConversation } from "../conversation/useConversation";
 import { LibraryPage } from "../library/LibraryPage";
 import { useLibraryActions } from "../library/useLibraryActions";
 import { MemoriesPage } from "../memories/MemoriesPage";
-import { MemoryDialog } from "../memories/MemoryDialog";
 import { useMemoryEditor } from "../memories/useMemoryEditor";
 import { Inspector, type InspectorTab } from "../preview/Inspector";
-import { PreviewDialog } from "../preview/PreviewDialog";
-import { SupplementDialog } from "../preview/SupplementDialog";
 import { usePreview } from "../preview/usePreview";
 import { useSupplement, type Supplement } from "../preview/useSupplement";
 import { SettingsPage } from "../settings/SettingsPage";
 import type { useAppearance } from "../settings/useAppearance";
 import { Sheet } from "../Sheet";
+import { Spotlight, SpotlightTrigger, useSpotlight } from "./Spotlight";
+import { WorkspaceDialogs } from "./WorkspaceDialogs";
 import { ErrorBanner, Loading } from "./WorkspaceFeedback";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
@@ -26,6 +24,7 @@ import type {
   WorkspaceScope,
 } from "./useWorkspaceDirectory";
 import { useWorkspaceResources } from "./useWorkspaceResources";
+import { useWorkspaceSearchResults } from "./useWorkspaceSearchResults";
 
 type Props = {
   scope: WorkspaceScope;
@@ -38,6 +37,8 @@ type Props = {
     | "setProvider"
     | "changeWorkspace"
     | "workspaceCreating"
+    | "workspaceSaving"
+    | "setWorkspaceCreating"
   >;
 };
 
@@ -59,13 +60,7 @@ export function WorkspaceView({
     sidebarCollapsed,
     setSidebarCollapsed,
   } = navigation;
-  const {
-    workspaces,
-    provider,
-    setProvider,
-    changeWorkspace,
-    workspaceCreating,
-  } = directory;
+  const { workspaces, provider, setProvider, changeWorkspace } = directory;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [inspector, setInspector] = useState(false);
@@ -74,6 +69,7 @@ export function WorkspaceView({
   const handledFocus = useRef(0);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const focusComposer = () => setFocusRequest((sequence) => sequence + 1);
+  const spotlight = useSpotlight(scope.id);
 
   const fail = useCallback(
     (reason: unknown) => {
@@ -95,8 +91,8 @@ export function WorkspaceView({
     refreshResources: resources.refresh,
   });
   const { removal } = conversation;
-  const { target, hasBack, openPreview, goBack, closePreview, forgetDocument } =
-    usePreview();
+  const preview = usePreview();
+  const { target, openPreview, closePreview, forgetDocument } = preview;
   const memory = useMemoryEditor(scope, resources.refresh, setNotice);
 
   function returnToComposer() {
@@ -160,20 +156,21 @@ export function WorkspaceView({
       supplement.supplement ||
       memory.memoryEdit ||
       removal.target
-    ) || workspaceCreating !== null;
+    ) || directory.workspaceCreating !== null;
   useEffect(() => {
     if (
       focusRequest === handledFocus.current ||
       page !== "agent" ||
       !composerRef.current ||
       modalOpen ||
+      spotlight.open ||
       sidebarOpen ||
       inspector
     )
       return;
     handledFocus.current = focusRequest;
     composerRef.current.focus();
-  }, [focusRequest, page, modalOpen, sidebarOpen, inspector]);
+  }, [focusRequest, page, modalOpen, spotlight.open, sidebarOpen, inspector]);
 
   function openConversation(session?: Conversation) {
     if (conversation.sending) return;
@@ -184,6 +181,29 @@ export function WorkspaceView({
     if (!session) focusComposer();
   }
 
+  const { memoryFocus, openSearchResult } = useWorkspaceSearchResults({
+    page,
+    navigate,
+    preview,
+    openConversation,
+    sending: conversation.sending,
+    submitting:
+      directory.workspaceSaving ||
+      removal.busy ||
+      memory.memorySaving ||
+      supplement.supplementSaving,
+    prepareNavigation() {
+      setSidebarOpen(false);
+      setInspector(false);
+      removal.cancelRemoval();
+      memory.setMemoryEdit(null);
+      supplement.cancelSupplement();
+      directory.setWorkspaceCreating(null);
+    },
+    resources,
+    fail,
+  });
+
   function continueArtifact(artifact: Supplement) {
     setInspector(false);
     supplement.continueArtifact(artifact);
@@ -192,6 +212,7 @@ export function WorkspaceView({
   const hasTasks = conversation.tasks.length > 0;
   const currentWorkspaceName =
     workspaces.find((item) => item.id === scope.id)?.name || "空间";
+  const searchAction = <SpotlightTrigger onClick={spotlight.show} />;
   const sidebar = (
     <WorkspaceSidebar
       workspace={scope.id}
@@ -261,6 +282,7 @@ export function WorkspaceView({
             setSidebarCollapsed={setSidebarCollapsed}
             setInspector={setInspector}
             showSettings={showSettings}
+            searchAction={searchAction}
           />
         )}
         <ErrorBanner error={error} dismiss={() => setError("")} />
@@ -281,6 +303,7 @@ export function WorkspaceView({
           />
         ) : page === "settings" ? (
           <SettingsPage
+            searchAction={searchAction}
             initialSection={settingsSection}
             onSectionChange={setSettingsSection}
             theme={appearance.theme}
@@ -295,6 +318,7 @@ export function WorkspaceView({
           />
         ) : page === "documents" ? (
           <LibraryPage
+            searchAction={searchAction}
             base={scope.base}
             docs={resources.docs}
             templates={resources.templates}
@@ -316,22 +340,12 @@ export function WorkspaceView({
           <MemoriesPage
             memories={resources.memories}
             setMemoryEdit={memory.setMemoryEdit}
+            focusRequest={memoryFocus}
+            searchAction={searchAction}
           />
         )}
       </main>
 
-      {removal.target && (
-        <DeleteConversationDialog
-          title={removal.target.title}
-          busy={removal.busy}
-          error={removal.error}
-          onCancel={removal.cancelRemoval}
-          onConfirm={removal.confirmRemoval}
-        />
-      )}
-      {supplement.supplement && (
-        <SupplementDialog {...supplement} supplement={supplement.supplement} />
-      )}
       {page === "agent" && inspector && !modalOpen && (
         <Inspector
           sources={resources.sources}
@@ -351,35 +365,34 @@ export function WorkspaceView({
           {notice}
         </div>
       )}
-      {memory.memoryEdit && (
-        <MemoryDialog {...memory} memoryEdit={memory.memoryEdit} />
-      )}
-      {target && !supplement.supplement && (
-        <PreviewDialog
-          key={`${target.kind}/${target.id}/${target.address || ""}`}
-          scope={scope}
-          target={target}
-          docs={resources.docs}
-          hasBack={hasBack}
-          goBack={goBack}
-          closePreview={closePreview}
-          openPreview={openPreview}
-          continueArtifact={continueArtifact}
-          onUseTemplate={(id) => {
-            conversation.setTemplateId(id);
-            if (!conversation.draft)
-              conversation.setDraft("用我的资料填写这张表");
-            returnToComposer();
-          }}
-          onCite={(citeText) => {
-            conversation.setDraft((current) =>
-              current.trim() ? `${current.trim()}\n\n${citeText}` : citeText,
-            );
-            setNotice("已添加到对话引用");
-            returnToComposer();
-          }}
-        />
-      )}
+      <WorkspaceDialogs
+        removal={removal}
+        supplement={supplement}
+        memory={memory}
+        preview={preview}
+        scope={scope}
+        docs={resources.docs}
+        continueArtifact={continueArtifact}
+        onUseTemplate={(id) => {
+          conversation.setTemplateId(id);
+          if (!conversation.draft)
+            conversation.setDraft("用我的资料填写这张表");
+          returnToComposer();
+        }}
+        onCite={(citeText) => {
+          conversation.setDraft((current) =>
+            current.trim() ? `${current.trim()}\n\n${citeText}` : citeText,
+          );
+          setNotice("已添加到对话引用");
+          returnToComposer();
+        }}
+      />
+      <Spotlight
+        scope={scope}
+        open={spotlight.open}
+        onClose={spotlight.close}
+        onSelect={openSearchResult}
+      />
     </>
   );
 }
