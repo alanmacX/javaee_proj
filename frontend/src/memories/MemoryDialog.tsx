@@ -1,13 +1,17 @@
 import { LoaderCircle, Trash2, X } from "lucide-react";
-import type { FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 
+import { ConfirmDialog } from "../ConfirmDialog";
 import { Sheet } from "../Sheet";
 import type { MemoryEdit } from "./useMemoryEditor";
+
+const memoryPageAction = ".memory-page .heading-actions .primary";
 
 export function MemoryDialog({
   memoryEdit,
   memorySaving,
   memoryError,
+  clearMemoryError,
   setMemoryEdit,
   removeMemory,
   saveMemory,
@@ -15,95 +19,125 @@ export function MemoryDialog({
   memoryEdit: MemoryEdit;
   memorySaving: boolean;
   memoryError: string;
+  clearMemoryError: () => void;
   setMemoryEdit: (edit: MemoryEdit | null) => void;
   removeMemory: () => void;
   saveMemory: (event: FormEvent) => void;
 }) {
+  const [confirmingRemoval, setConfirmingRemoval] = useState(false);
+  const title = memoryEdit.id ? "编辑常用信息" : "添加常用信息";
+
   return (
-    <Sheet onDismiss={() => setMemoryEdit(null)} busy={memorySaving}>
-      <form
-        className="dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-label="常用信息"
-        onSubmit={saveMemory}
+    <>
+      <Sheet
+        onDismiss={() => setMemoryEdit(null)}
+        busy={memorySaving}
+        fallbackFocus={memoryPageAction}
       >
-        <div className="dialog-heading">
-          <h2>常用信息</h2>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="关闭"
-            disabled={memorySaving}
-            onClick={() => setMemoryEdit(null)}
-          >
-            <X size="var(--icon-md)" />
-          </button>
-        </div>
-        <div className="sheet-body">
-          <label>
-            名称
-            <input
-              required
-              disabled={memorySaving}
-              maxLength={80}
-              data-autofocus
-              placeholder="如：学号、邮箱、填表偏好"
-              value={memoryEdit.label}
-              readOnly={!!memoryEdit.original}
-              onChange={(e) =>
-                setMemoryEdit({ ...memoryEdit, label: e.target.value })
-              }
-            />
-          </label>
-          <label>
-            内容
-            <textarea
-              required
-              disabled={memorySaving}
-              rows={4}
-              maxLength={4000}
-              value={memoryEdit.value}
-              onChange={(e) =>
-                setMemoryEdit({ ...memoryEdit, value: e.target.value })
-              }
-              placeholder="具体内容…"
-            />
-          </label>
-          {memoryError && (
-            <p className="inline-error" role="alert">
-              {memoryError}
-            </p>
-          )}
-        </div>
-        <div className="dialog-actions">
-          {memoryEdit.id && (
+        <form
+          className="dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+          onSubmit={saveMemory}
+        >
+          <div className="dialog-heading">
+            <h2>{title}</h2>
             <button
               type="button"
-              className="danger-button"
+              className="icon-button"
+              aria-label="关闭"
               disabled={memorySaving}
-              onClick={removeMemory}
+              onClick={() => setMemoryEdit(null)}
             >
-              <Trash2 size="var(--icon-sm)" />
-              删除
+              <X size="var(--icon-md)" />
             </button>
-          )}
-          <button
-            type="button"
-            className="secondary"
-            disabled={memorySaving}
-            onClick={() => setMemoryEdit(null)}
-          >
-            取消
-          </button>
-          <button className="primary" type="submit" disabled={memorySaving}>
-            {memorySaving && (
-              <LoaderCircle size="var(--icon-md)" className="spin" />
+          </div>
+          <div className="sheet-body">
+            <label>
+              名称
+              <input
+                required
+                disabled={memorySaving}
+                maxLength={80}
+                data-autofocus={!memoryEdit.original || undefined}
+                placeholder="如：学号、邮箱、填表偏好"
+                value={memoryEdit.label}
+                readOnly={!!memoryEdit.original}
+                onChange={(e) =>
+                  setMemoryEdit({ ...memoryEdit, label: e.target.value })
+                }
+              />
+            </label>
+            <label>
+              内容
+              <textarea
+                required
+                disabled={memorySaving}
+                rows={4}
+                maxLength={4000}
+                data-autofocus={!!memoryEdit.original || undefined}
+                value={memoryEdit.value}
+                onChange={(e) =>
+                  setMemoryEdit({ ...memoryEdit, value: e.target.value })
+                }
+                placeholder="具体内容…"
+              />
+            </label>
+            {memoryError && !confirmingRemoval && (
+              <p className="inline-error" role="alert">
+                {memoryError}
+              </p>
             )}
-            保存
-          </button>
-        </div>
-      </form>
-    </Sheet>
+          </div>
+          <div className="dialog-actions">
+            {memoryEdit.id && (
+              <button
+                type="button"
+                className="danger-button"
+                disabled={memorySaving}
+                onClick={() => {
+                  clearMemoryError();
+                  setConfirmingRemoval(true);
+                }}
+              >
+                <Trash2 size="var(--icon-sm)" />
+                删除
+              </button>
+            )}
+            <button
+              type="button"
+              className="secondary"
+              disabled={memorySaving}
+              onClick={() => setMemoryEdit(null)}
+            >
+              取消
+            </button>
+            <button className="primary" type="submit" disabled={memorySaving}>
+              {memorySaving && (
+                <LoaderCircle size="var(--icon-md)" className="spin" />
+              )}
+              保存
+            </button>
+          </div>
+        </form>
+      </Sheet>
+      {confirmingRemoval && (
+        <ConfirmDialog
+          title="删除常用信息"
+          description={`删除「${memoryEdit.label}」？此操作无法撤销。`}
+          confirmLabel="确认删除"
+          destructive
+          busy={memorySaving}
+          error={memoryError}
+          fallbackFocus={memoryPageAction}
+          onCancel={() => {
+            clearMemoryError();
+            setConfirmingRemoval(false);
+          }}
+          onConfirm={removeMemory}
+        />
+      )}
+    </>
   );
 }

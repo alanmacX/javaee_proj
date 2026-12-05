@@ -294,8 +294,6 @@ def campus_sample_files() -> tuple[list[tuple[str, str, bytes]], list[tuple[str,
 
 def seed_campus_workspace(store: Store, workspace: str) -> dict:
     """Idempotently populate a workspace with the 4-format campus dataset and 2 templates."""
-    existing = {d["name"] for d in store.documents(workspace)}
-    existing_mem = {m["label"] for m in store.memories(workspace)}
     files, memories = campus_sample_files()
 
     added_sources = 0
@@ -304,26 +302,22 @@ def seed_campus_workspace(store: Store, workspace: str) -> dict:
     first_template_id = None
 
     for name, role, content in files:
-        if name in existing:
+        created, added = store.add_document_once(
+            workspace, name, role, content, f"campus-sample:{role}:{name}",
+            reuse_existing_name=True, restore_archived=True,
+        )
+        if role == "template" and first_template_id is None:
+            first_template_id = created["id"]
+        if not added:
             continue
-        created = store.add_document(workspace, name, role, content)
         if role == "template":
             added_templates += 1
-            if first_template_id is None:
-                first_template_id = created["id"]
         else:
             added_sources += 1
 
     for label, value in memories:
-        if label in existing_mem:
-            continue
-        store.remember(workspace, label, value)
-        added_memories += 1
-
-    if first_template_id is None:
-        templates = [d for d in store.documents(workspace) if d["role"] == "template"]
-        if templates:
-            first_template_id = templates[0]["id"]
+        memory = store.remember(workspace, label, value, only_if_absent=True)
+        added_memories += int(memory["created"])
 
     return {
         "added_sources": added_sources,

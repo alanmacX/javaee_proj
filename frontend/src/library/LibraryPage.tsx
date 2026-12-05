@@ -1,151 +1,271 @@
 import {
   Download,
   FileText,
-  MessageSquare,
-  Search,
+  ListFilter,
+  LoaderCircle,
+  Sparkles,
   Trash2,
   Upload,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState, type DragEvent, type ReactNode } from "react";
 
 import type { Doc, ExtractionRecord } from "../api";
+import { InstructionCitation } from "../preview/InstructionCitation";
 import type { OpenPreview } from "../preview/usePreview";
-import { dataTypeNames, DocBadge } from "./documentLabels";
+import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
+import {
+  dataTypeNames,
+  DocBadge,
+  documentCategory,
+  documentRoleLabels,
+} from "./documentLabels";
+import type { LibraryRemoval } from "./useLibraryActions";
+
+const filters = [
+  ["all", "全部"],
+  ["source", "资料"],
+  ["template", "待填表格"],
+  ["extractions", "提取记录"],
+] as const;
+type DocFilter = (typeof filters)[number][0];
 
 type LibraryProps = {
-  base: string;
+  scope: WorkspaceScope;
   docs: Doc[];
   templates: Doc[];
   sources: Doc[];
   extractions: ExtractionRecord[];
   memoryDocuments: Set<string>;
   uploading: boolean;
-  deleting: string;
   seeding: boolean;
+  isClassifying: boolean;
+  checkingClassification: boolean;
   active: boolean;
   openPreview: OpenPreview;
-  deleteDocument: (doc: Doc) => void;
-  removeExtraction: (id: string) => void;
+  requestRemoval: (target: LibraryRemoval) => void;
   seedCampusSamples: () => void;
   pickTemplate: () => void;
   pickSource: () => void;
+  onUpload: (files: FileList, role: Doc["role"]) => void;
+  onClassify: () => void;
+  onFillTemplate: (id: string) => void;
+  searchAction: ReactNode;
 };
 
 export function LibraryPage({
-  base,
+  scope,
   docs,
   templates,
   sources,
   extractions,
   memoryDocuments,
   uploading,
-  deleting,
   seeding,
+  isClassifying,
+  checkingClassification,
   active,
   openPreview,
-  deleteDocument,
-  removeExtraction,
+  requestRemoval,
   seedCampusSamples,
   pickTemplate,
   pickSource,
+  onUpload,
+  onClassify,
+  onFillTemplate,
+  searchAction,
 }: LibraryProps) {
   const [docQuery, setDocQuery] = useState("");
-  const [docFilter, setDocFilter] = useState("all");
-  const filteredDocs = docs.filter(
+  const [docFilter, setDocFilter] = useState<DocFilter>("all");
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const fileDragDepth = useRef(0);
+  const query = docQuery.trim().toLowerCase();
+  const visibleDocs = docs.filter(
     (d) =>
       !memoryDocuments.has(d.id) &&
-      d.name.toLowerCase().includes(docQuery.toLowerCase()) &&
       (docFilter === "all" || d.role === docFilter),
   );
-
-  const filteredExtractions = extractions.filter((item) => {
-    const q = docQuery.toLowerCase();
-    if (!q) return true;
-    return (
-      item.field_name.toLowerCase().includes(q) ||
-      item.field_value.toLowerCase().includes(q) ||
-      item.record_group.toLowerCase().includes(q) ||
-      item.document_name.toLowerCase().includes(q)
+  const filteredDocs = visibleDocs
+    .map((doc) => ({ doc, ...documentCategory(doc) }))
+    .filter(({ doc, category, summary }) =>
+      [doc.name, category, summary].some((value) =>
+        value.toLowerCase().includes(query),
+      ),
     );
-  });
+  const hasCategories = filteredDocs.some(({ category, summary }) =>
+    Boolean(category || summary),
+  );
+
+  const filteredExtractions = extractions.filter(
+    (item) =>
+      item.field_name.toLowerCase().includes(query) ||
+      item.field_value.toLowerCase().includes(query) ||
+      item.record_group.toLowerCase().includes(query) ||
+      item.document_name.toLowerCase().includes(query),
+  );
+  const showingExtractions = docFilter === "extractions";
+  const listCount = showingExtractions
+    ? extractions.length
+    : visibleDocs.length;
+  const hasDocuments = sources.length + templates.length > 0;
+  const uploadBlocked = uploading || seeding;
+  const canDrop = !showingExtractions && !uploadBlocked;
+  const dropRole = docFilter === "template" ? "template" : "source";
+
+  function dragEnter(event: DragEvent<HTMLElement>) {
+    if (event.dataTransfer.types.includes("Files")) fileDragDepth.current += 1;
+  }
+
+  function dragOver(event: DragEvent<HTMLElement>) {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = canDrop ? "copy" : "none";
+    if (canDrop) setDraggingFiles(true);
+  }
+
+  function dragLeave(event: DragEvent<HTMLElement>) {
+    fileDragDepth.current = Math.max(0, fileDragDepth.current - 1);
+    if (
+      event.relatedTarget instanceof Node
+        ? event.currentTarget.contains(event.relatedTarget)
+        : fileDragDepth.current > 0
+    ) {
+      return;
+    }
+    fileDragDepth.current = 0;
+    setDraggingFiles(false);
+  }
+
+  function drop(event: DragEvent<HTMLElement>) {
+    const { files, types } = event.dataTransfer;
+    if (!files.length && !types.includes("Files")) return;
+    event.preventDefault();
+    fileDragDepth.current = 0;
+    setDraggingFiles(false);
+    if (canDrop && files.length) onUpload(files, dropRole);
+  }
+
   return (
-    <section className="library page-scroll">
-      <div className="page-heading">
+    <section
+      className="library page-scroll"
+      onDragEnter={dragEnter}
+      onDragOver={dragOver}
+      onDragLeave={dragLeave}
+      onDrop={drop}
+    >
+      <div className="page-heading library-heading">
         <h1>资料库</h1>
+        {searchAction}
         <div className="heading-actions">
-          {docFilter === "extractions" ? (
+          {showingExtractions ? (
             extractions.length > 0 && (
-              <a className="primary" href={`${base}/extractions/export`}>
+              <a className="primary" href={`${scope.base}/extractions/export`}>
                 <Download size="var(--icon-md)" />
                 导出 Excel
               </a>
             )
           ) : (
             <>
-              {!sources.length && !templates.length && (
+              {docFilter !== "template" && (
                 <button
+                  type="button"
+                  className="primary"
+                  disabled={uploadBlocked}
+                  onClick={pickSource}
+                >
+                  {uploading ? (
+                    <LoaderCircle size="var(--icon-md)" className="spin" />
+                  ) : (
+                    <Upload size="var(--icon-md)" />
+                  )}
+                  上传资料
+                </button>
+              )}
+              {docFilter !== "source" && (
+                <button
+                  type="button"
+                  className={docFilter === "template" ? "primary" : "secondary"}
+                  disabled={uploadBlocked}
+                  onClick={pickTemplate}
+                >
+                  {docFilter === "template" && uploading ? (
+                    <LoaderCircle size="var(--icon-md)" className="spin" />
+                  ) : (
+                    <Upload size="var(--icon-md)" />
+                  )}
+                  上传待填表格
+                </button>
+              )}
+              {!hasDocuments && (
+                <button
+                  type="button"
                   className="secondary"
-                  disabled={seeding || uploading}
+                  disabled={uploadBlocked}
                   onClick={seedCampusSamples}
                 >
+                  {seeding && (
+                    <LoaderCircle size="var(--icon-md)" className="spin" />
+                  )}
                   {seeding ? "导入中…" : "导入示例"}
                 </button>
               )}
-              <button
-                className="primary"
-                disabled={uploading}
-                onClick={() =>
-                  docFilter === "template" ? pickTemplate() : pickSource()
-                }
-              >
-                <Upload size="var(--icon-md)" />
-                {uploading
-                  ? "上传中…"
-                  : docFilter === "template"
-                    ? "上传表格"
-                    : "上传资料"}
-              </button>
             </>
           )}
         </div>
       </div>
       <div className="library-toolbar">
-        <div className="tabs">
-          {[
-            ["all", "全部"],
-            ["source", "资料"],
-            ["template", "表格"],
-            ["extractions", "提取记录"],
-          ].map(([id, label]) => (
+        <div className="tabs" role="group" aria-label="资料库筛选">
+          {filters.map(([id, label]) => (
             <button
               key={id}
+              type="button"
               className={docFilter === id ? "active" : ""}
-              onClick={() => setDocFilter(id)}
+              aria-pressed={docFilter === id}
+              onClick={() => {
+                setDraggingFiles(false);
+                setDocFilter(id);
+              }}
             >
               {label}
             </button>
           ))}
         </div>
-        {(Boolean(docQuery) ||
-          (docFilter === "extractions"
-            ? extractions.length > 0
-            : docs.some(
-                (d) =>
-                  !memoryDocuments.has(d.id) &&
-                  (docFilter === "all" || d.role === docFilter),
-              ))) && (
-          <label className="search">
-            <Search size="var(--icon-md)" />
-            <input
-              placeholder="搜索"
-              value={docQuery}
-              onChange={(e) => setDocQuery(e.target.value)}
-            />
-          </label>
-        )}
+        <div className="library-tools">
+          {(docQuery || listCount >= 6) && (
+            <label className="search">
+              <ListFilter size="var(--icon-md)" aria-hidden="true" />
+              <input
+                type="search"
+                placeholder="过滤当前列表…"
+                aria-label="过滤当前列表"
+                value={docQuery}
+                onChange={(event) => setDocQuery(event.target.value)}
+              />
+            </label>
+          )}
+          {!showingExtractions && (
+            <button
+              type="button"
+              className="library-classify"
+              disabled={
+                !hasDocuments ||
+                checkingClassification ||
+                isClassifying ||
+                uploadBlocked
+              }
+              onClick={onClassify}
+            >
+              {isClassifying ? (
+                <LoaderCircle size="var(--icon-sm)" className="spin" />
+              ) : (
+                <Sparkles size="var(--icon-sm)" />
+              )}
+              {isClassifying ? "分类中…" : "智能分类"}
+            </button>
+          )}
+        </div>
       </div>
 
-      {docFilter === "extractions" ? (
+      {showingExtractions ? (
         <div className="file-table">
           {filteredExtractions.length > 0 ? (
             <>
@@ -163,20 +283,17 @@ export function LibraryPage({
                     {rec.record_group && <small>{rec.record_group}</small>}
                   </div>
                   <div className="extraction-value">{rec.field_value}</div>
-                  <div>
+                  <div className="extraction-type">
                     <span className="type-pill">
                       {dataTypeNames[rec.data_type] || rec.data_type}
                     </span>
                   </div>
                   {rec.document_id === "task_input" ? (
-                    <span className="extraction-source" title={rec.quote}>
-                      <MessageSquare size="var(--icon-sm)" />
-                      本次指令
-                    </span>
+                    <InstructionCitation scope={scope} source={rec} />
                   ) : (
                     <button
                       className="extraction-source"
-                      title={rec.quote}
+                      title={`${rec.document_name}\n${rec.quote}`}
                       onClick={() =>
                         openPreview({
                           kind: "document",
@@ -191,9 +308,15 @@ export function LibraryPage({
                   )}
                   <button
                     className="icon-button row-delete"
-                    aria-label={`删除 ${rec.field_name}`}
+                    aria-label={`删除提取记录 ${rec.field_name}`}
                     title="删除"
-                    onClick={() => removeExtraction(rec.id)}
+                    onClick={() =>
+                      requestRemoval({
+                        kind: "extraction",
+                        id: rec.id,
+                        name: rec.field_name,
+                      })
+                    }
                   >
                     <Trash2 size="var(--icon-sm)" />
                   </button>
@@ -207,55 +330,107 @@ export function LibraryPage({
           )}
         </div>
       ) : (
-        <div className="file-table">
-          {filteredDocs.length > 0 && (
-            <div className="file-table-head with-actions">
-              <span>文件名</span>
-              <span>类别</span>
-              <span>格式</span>
-              <span />
-            </div>
-          )}
-          {filteredDocs.map((doc) => (
-            <div
-              className="file-row-entry"
-              key={doc.id}
-              onClick={(event) => {
-                if (!(event.target as Element).closest("button")) {
-                  openPreview({ kind: "document", id: doc.id });
-                }
-              }}
-            >
-              <button
-                className="file-row-main"
-                onClick={() => openPreview({ kind: "document", id: doc.id })}
+        <div className="library-drop-zone">
+          <div
+            className={`file-table${hasCategories ? " has-categories" : ""}`}
+          >
+            {filteredDocs.length > 0 && (
+              <div className="library-file-head library-file-grid">
+                <span>文件名</span>
+                {hasCategories && <span>类别</span>}
+              </div>
+            )}
+            {filteredDocs.map(({ doc, category, summary }) => (
+              <div
+                className="file-row-entry library-file-grid"
+                key={doc.id}
+                onClick={(event) => {
+                  if (!(event.target as Element).closest("button, a")) {
+                    openPreview({ kind: "document", id: doc.id });
+                  }
+                }}
               >
-                <DocBadge name={doc.name} size="sm" />
-                <span className="file-row-meta">
-                  <strong>{doc.name}</strong>
-                </span>
-              </button>
-              <span className="doc-category">
-                {doc.doc_type ||
-                  (doc.role === "template" ? "表格模板" : "资料")}
-              </span>
-              <span className="doc-format">
-                {doc.name.split(".").at(-1)?.toUpperCase()}
-              </span>
-              <button
-                className="icon-button row-delete"
-                aria-label={`删除 ${doc.name}`}
-                title="删除"
-                disabled={!!active || !!deleting}
-                onClick={() => deleteDocument(doc)}
-              >
-                <Trash2 size="var(--icon-sm)" />
-              </button>
-            </div>
-          ))}
-          {!filteredDocs.length && (
-            <div className="table-empty">
-              {docs.length ? "无匹配文件" : "暂无文件"}
+                <button
+                  type="button"
+                  className="file-row-main"
+                  title={doc.name}
+                  onClick={() => openPreview({ kind: "document", id: doc.id })}
+                >
+                  <DocBadge name={doc.name} size="sm" />
+                  <span className="file-row-meta">
+                    <strong>{doc.name}</strong>
+                    <small
+                      className="library-document-role"
+                      data-role={doc.role}
+                    >
+                      {documentRoleLabels[doc.role]}
+                    </small>
+                  </span>
+                </button>
+                {hasCategories && (
+                  <span
+                    className="library-document-category"
+                    title={[category, summary].filter(Boolean).join("\n")}
+                  >
+                    {category && <span>{category}</span>}
+                    {summary && <span>{summary}</span>}
+                  </span>
+                )}
+                <div className="library-file-actions">
+                  {doc.role === "template" && (
+                    <button
+                      type="button"
+                      className="library-fill-action"
+                      onClick={() => onFillTemplate(doc.id)}
+                    >
+                      去填表
+                    </button>
+                  )}
+                  <a
+                    className="icon-button library-file-action"
+                    href={`${scope.base}/documents/${encodeURIComponent(doc.id)}/download`}
+                    aria-label={`下载原件 ${doc.name}`}
+                    title="下载原件"
+                  >
+                    <Download size="var(--icon-sm)" />
+                  </a>
+                  <button
+                    type="button"
+                    className="icon-button library-file-action library-delete-action"
+                    aria-label={`删除 ${doc.name}`}
+                    title="删除"
+                    disabled={active}
+                    onClick={() =>
+                      requestRemoval({
+                        kind: "document",
+                        id: doc.id,
+                        name: doc.name,
+                      })
+                    }
+                  >
+                    <Trash2 size="var(--icon-sm)" />
+                  </button>
+                </div>
+              </div>
+            ))}
+            {!filteredDocs.length && (
+              <div className="table-empty">
+                {visibleDocs.length
+                  ? "无匹配文件"
+                  : docFilter === "template"
+                    ? "暂无待填表格"
+                    : docFilter === "source"
+                      ? "暂无资料"
+                      : "暂无文件"}
+              </div>
+            )}
+          </div>
+          {draggingFiles && canDrop && (
+            <div className="library-drop-glass" role="status">
+              <div>
+                <Upload size="var(--icon-lg)" aria-hidden="true" />
+                松手上传为{documentRoleLabels[dropRole]}
+              </div>
             </div>
           )}
         </div>

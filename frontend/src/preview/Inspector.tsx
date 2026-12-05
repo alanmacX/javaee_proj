@@ -1,14 +1,22 @@
 import { Check, ChevronRight, Files, X } from "lucide-react";
-
 import type { Artifact, Doc } from "../api";
 import { DocIcon } from "../library/documentLabels";
 import { Sheet } from "../Sheet";
+import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import { ArtifactRow } from "./ArtifactRow";
-import type { OpenPreview } from "./usePreview";
+import { InspectorArtifact } from "./InspectorArtifact";
+import {
+  supportsArtifactEditing,
+  type ArtifactDrafts,
+} from "./useArtifactEditing";
+import type { ArtifactReview } from "./useArtifactReview";
+import type { OpenPreview, Target } from "./usePreview";
 
 export type InspectorTab = "sources" | "outputs";
 
 type InspectorProps = {
+  scope: WorkspaceScope;
+  docs: Doc[];
   sources: Doc[];
   templates: Doc[];
   outputs: Artifact[];
@@ -17,10 +25,16 @@ type InspectorProps = {
   setInspectorTab: (tab: InspectorTab) => void;
   setInspector: (open: boolean) => void;
   openPreview: OpenPreview;
+  artifactTarget: Target | null;
+  setArtifactTarget: (target: Target | null) => void;
+  artifactReview: ArtifactReview;
+  artifactDrafts: ArtifactDrafts;
   continueArtifact: (artifact: Artifact) => void;
 };
 
 export function Inspector({
+  scope,
+  docs,
   sources,
   templates,
   outputs,
@@ -28,9 +42,50 @@ export function Inspector({
   inspectorTab,
   setInspectorTab,
   openPreview,
+  artifactTarget,
+  setArtifactTarget,
+  artifactReview,
+  artifactDrafts,
   setInspector,
   continueArtifact,
 }: InspectorProps) {
+  const activeArtifact = outputs.find(
+    (output) =>
+      output.id === artifactTarget?.id ||
+      output.versions?.some((version) => version.id === artifactTarget?.id),
+  );
+
+  if (artifactTarget) {
+    return (
+      <InspectorArtifact
+        key={artifactTarget.id}
+        scope={scope}
+        target={artifactTarget}
+        artifactName={activeArtifact?.name}
+        docs={docs}
+        artifactReview={artifactReview}
+        artifactDrafts={artifactDrafts}
+        onBack={() => setArtifactTarget(null)}
+        onClose={() => setInspector(false)}
+        onExpand={(target) => {
+          setArtifactTarget(target);
+          openPreview(target, "inspector");
+        }}
+        onOpenSource={(source, target) => {
+          setArtifactTarget(target);
+          openPreview(
+            {
+              kind: "document",
+              id: source.document_id,
+              address: source.address,
+            },
+            "inspector",
+          );
+        }}
+      />
+    );
+  }
+
   return (
     <Sheet kind="inspector" onDismiss={() => setInspector(false)}>
       <aside
@@ -49,15 +104,15 @@ export function Inspector({
             <X size="var(--icon-md)" />
           </button>
         </div>
-        <div className="inspector-tabs">
+        <div className="inspector-tabs" role="group" aria-label="资料与结果视图">
           <button
-            className={inspectorTab === "sources" ? "active" : ""}
+            aria-pressed={inspectorTab === "sources"}
             onClick={() => setInspectorTab("sources")}
           >
             资料 <span>{sources.length + templates.length}</span>
           </button>
           <button
-            className={inspectorTab === "outputs" ? "active" : ""}
+            aria-pressed={inspectorTab === "outputs"}
             onClick={() => setInspectorTab("outputs")}
           >
             生成文件 <span>{outputs.length}</span>
@@ -80,7 +135,7 @@ export function Inspector({
                       <span className="file-symbol">
                         <DocIcon name={doc.name} />
                       </span>
-                      <span>{doc.name}</span>
+                      <span title={doc.name}>{doc.name}</span>
                       {templateId === doc.id && <Check size="var(--icon-sm)" />}
                     </button>
                   ))}
@@ -96,7 +151,7 @@ export function Inspector({
                   <span className="file-symbol">
                     <DocIcon name={doc.name} />
                   </span>
-                  <span>{doc.name}</span>
+                  <span title={doc.name}>{doc.name}</span>
                   <ChevronRight size="var(--icon-sm)" />
                 </button>
               ))}
@@ -108,7 +163,16 @@ export function Inspector({
                 key={a.id}
                 artifact={a}
                 onContinue={() => continueArtifact(a)}
-                onPreview={() => openPreview({ kind: "artifact", id: a.id })}
+                onPreview={(showMissing) => {
+                  const target: Target = {
+                    kind: "artifact",
+                    id: a.id,
+                    showMissing,
+                  };
+                  if (supportsArtifactEditing(a.name))
+                    setArtifactTarget(target);
+                  else openPreview(target);
+                }}
               />
             ))
           ) : (

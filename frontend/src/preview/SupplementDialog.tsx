@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import type { FormEvent } from "react";
+import { useId, type FormEvent } from "react";
 
 import { Sheet } from "../Sheet";
 import type { Supplement } from "./useSupplement";
@@ -21,17 +21,20 @@ export function SupplementDialog({
   cancelSupplement: () => void;
   saveSupplement: (event: FormEvent) => void;
 }) {
+  const titleId = useId();
+  const missing = supplement.report.missing ?? [];
+  const hasMissing = missing.length > 0;
   return (
     <Sheet onDismiss={cancelSupplement} busy={supplementSaving}>
       <form
         className="dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="补全信息"
+        aria-labelledby={titleId}
         onSubmit={saveSupplement}
       >
         <div className="dialog-heading">
-          <h2>补全信息</h2>
+          <h2 id={titleId}>{hasMissing ? "补全信息" : "口径与风险提示"}</h2>
           <button
             type="button"
             className="icon-button"
@@ -44,10 +47,16 @@ export function SupplementDialog({
         </div>
         <div className="sheet-body">
           <p className="sheet-context">{supplement.name}</p>
-          {!!supplement.report.missing?.length && (
+          {hasMissing && (
             <>
+              <section className="missing-fields" aria-label="待补项">
+                <h3>待补项</h3>
+                {missing.map((item) => (
+                  <p key={item}>{item}</p>
+                ))}
+              </section>
               <label>
-                待补数据
+                补充内容
                 <textarea
                   data-autofocus
                   rows={5}
@@ -59,20 +68,20 @@ export function SupplementDialog({
                 />
               </label>
               <p className="form-intro">
-                保存为参考资料，返回对话后可发送续填指令
+                保存前确认来源对话；无来源对话时创建续填对话，以所选版本继续填写
               </p>
             </>
           )}
           {!!supplement.report.notices?.length && (
             <section className="missing-fields" aria-label="口径与风险提示">
-              <h3>口径与风险提示</h3>
+              {hasMissing && <h3>口径与风险提示</h3>}
               {supplement.report.notices.map((notice) => (
                 <p key={notice}>{notice}</p>
               ))}
             </section>
           )}
           {supplementError && (
-            <p className="task-error" role="alert">
+            <p className="inline-error" role="alert">
               {supplementError}
             </p>
           )}
@@ -84,9 +93,9 @@ export function SupplementDialog({
             disabled={supplementSaving}
             onClick={cancelSupplement}
           >
-            {supplement.report.missing?.length ? "取消" : "关闭"}
+            {hasMissing ? "取消" : "关闭"}
           </button>
-          {!!supplement.report.missing?.length && (
+          {hasMissing && (
             <button
               type="submit"
               className="primary"

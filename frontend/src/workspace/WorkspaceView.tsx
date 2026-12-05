@@ -2,22 +2,27 @@ import { Check } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Conversation, Provider } from "../api";
 import { ConversationPage } from "../conversation/ConversationPage";
-import { DeleteConversationDialog } from "../conversation/DeleteConversationDialog";
 import { useConversation } from "../conversation/useConversation";
 import { LibraryPage } from "../library/LibraryPage";
 import { useLibraryActions } from "../library/useLibraryActions";
+import { useLibraryClassification } from "../library/useLibraryClassification";
 import { MemoriesPage } from "../memories/MemoriesPage";
-import { MemoryDialog } from "../memories/MemoryDialog";
 import { useMemoryEditor } from "../memories/useMemoryEditor";
 import { Inspector, type InspectorTab } from "../preview/Inspector";
-import { PreviewDialog } from "../preview/PreviewDialog";
-import { SupplementDialog } from "../preview/SupplementDialog";
-import { usePreview } from "../preview/usePreview";
+import {
+  supportsArtifactEditing,
+  useArtifactDrafts,
+} from "../preview/useArtifactEditing";
+import { ArtifactDownloadProvider } from "../preview/ArtifactDownloads";
+import { useArtifactReview } from "../preview/useArtifactReview";
+import { usePreview, type Target } from "../preview/usePreview";
 import { useSupplement, type Supplement } from "../preview/useSupplement";
 import { SettingsPage } from "../settings/SettingsPage";
 import type { useAppearance } from "../settings/useAppearance";
 import { Sheet } from "../Sheet";
-import { ErrorBanner, Loading } from "./WorkspaceFeedback";
+import { Spotlight, SpotlightTrigger, useSpotlight } from "./Spotlight";
+import { WorkspaceDialogs } from "./WorkspaceDialogs";
+import { ErrorBanner, Loading, UploadFeedback } from "./WorkspaceFeedback";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import type { useNavigation } from "./useNavigation";
@@ -26,6 +31,7 @@ import type {
   WorkspaceScope,
 } from "./useWorkspaceDirectory";
 import { useWorkspaceResources } from "./useWorkspaceResources";
+import { useWorkspaceSearchResults } from "./useWorkspaceSearchResults";
 
 type Props = {
   scope: WorkspaceScope;
@@ -38,6 +44,8 @@ type Props = {
     | "setProvider"
     | "changeWorkspace"
     | "workspaceCreating"
+    | "workspaceSaving"
+    | "setWorkspaceCreating"
   >;
 };
 
@@ -59,21 +67,19 @@ export function WorkspaceView({
     sidebarCollapsed,
     setSidebarCollapsed,
   } = navigation;
-  const {
-    workspaces,
-    provider,
-    setProvider,
-    changeWorkspace,
-    workspaceCreating,
-  } = directory;
+  const { workspaces, provider, setProvider, changeWorkspace } = directory;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [inspector, setInspector] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("sources");
+  const [inspectorArtifact, setInspectorArtifact] = useState<Target | null>(
+    null,
+  );
   const [focusRequest, setFocusRequest] = useState(0);
   const handledFocus = useRef(0);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const focusComposer = () => setFocusRequest((sequence) => sequence + 1);
+  const spotlight = useSpotlight(scope.id);
 
   const fail = useCallback(
     (reason: unknown) => {
@@ -83,6 +89,15 @@ export function WorkspaceView({
     [scope],
   );
   const resources = useWorkspaceResources(scope, fail);
+  const classification = useLibraryClassification({
+    scope,
+    enabled: page === "documents",
+    hasDocuments: resources.sources.length + resources.templates.length > 0,
+    refresh: resources.refresh,
+    fail,
+    setError,
+    notify: setNotice,
+  });
   const conversation = useConversation({
     scope,
     conversations: resources.conversations,
@@ -92,12 +107,43 @@ export function WorkspaceView({
     showModelSettings: () => showSettings("model"),
     fail,
     clearError: () => setError(""),
+    notify: setNotice,
     refreshResources: resources.refresh,
   });
   const { removal } = conversation;
-  const { target, hasBack, openPreview, goBack, closePreview, forgetDocument } =
-    usePreview();
-  const memory = useMemoryEditor(scope, resources.refresh, setNotice);
+  const resourceView =
+    page === "agent" ? `agent/${conversation.selected}` : page;
+  const previousView = useRef(resourceView);
+  const refreshResources = resources.refresh;
+  useEffect(() => {
+    if (previousView.current === resourceView) return;
+    previousView.current = resourceView;
+    if (page === "settings") return;
+    const controller = new AbortController();
+    refreshResources(controller.signal).catch((error) => {
+      if (!controller.signal.aborted) fail(error);
+    });
+    return () => controller.abort();
+  }, [resourceView, page, refreshResources, fail]);
+  const preview = usePreview();
+  const artifactReview = useArtifactReview(scope.id);
+  const { target, openPreview, closePreview, forgetDocument } = preview;
+  const artifactDrafts = useArtifactDrafts(scope, (artifact) => {
+    conversation.publishArtifact(artifact);
+    if (target?.kind === "artifact") {
+      if (
+        artifact.versions?.some(({ id }) => id === target.id) ||
+        artifact.report.parent_artifact_id === target.id
+      )
+        openPreview({ ...target, id: artifact.id, slot_index: undefined });
+    }
+    setInspectorArtifact((previous) =>
+      previous && artifact.versions?.some(({ id }) => id === previous.id)
+        ? { ...previous, id: artifact.id, slot_index: undefined }
+        : previous,
+    );
+  });
+  const memory = useMemoryEditor(scope, resources.refresh, setNotice, fail);
 
   function returnToComposer() {
     closePreview();
@@ -106,13 +152,26 @@ export function WorkspaceView({
     focusComposer();
   }
 
+  function selectTemplate(id: string, startDraft = true) {
+    const next = resources.templates.find((template) => template.id === id);
+    conversation.applyTemplate(id, next?.name, startDraft);
+  }
+
   const supplement = useSupplement(
     scope,
     resources.docs,
     resources.refresh,
-    (draft, templateId) => {
+    (draft, artifact, source, document, templateId) => {
+      resources.setConversations((current) => [
+        source,
+        ...current.filter(({ id }) => id !== source.id),
+      ]);
+      if (source.id !== conversation.selected)
+        conversation.selectConversation(source);
       conversation.setDraft(draft);
-      if (templateId) conversation.setTemplateId(templateId);
+      conversation.setTemplateId(templateId ?? "");
+      conversation.setBaseArtifact({ id: artifact.id, name: artifact.name });
+      conversation.setSupplementaryDocuments([document]);
       returnToComposer();
     },
   );
@@ -122,9 +181,8 @@ export function WorkspaceView({
     fail,
     setError,
     setNotice,
-    onTemplateUpload: (id) => {
-      conversation.setTemplateId(id);
-      navigate("agent");
+    onTemplateUpload: (doc) => {
+      conversation.applyTemplate(doc.id, doc.name);
     },
     onDefaultTemplate: (id) =>
       conversation.setTemplateId((current) => current || id),
@@ -159,21 +217,23 @@ export function WorkspaceView({
       target ||
       supplement.supplement ||
       memory.memoryEdit ||
-      removal.target
-    ) || workspaceCreating !== null;
+      removal.target ||
+      library.removal.target
+    ) || directory.workspaceCreating !== null;
   useEffect(() => {
     if (
       focusRequest === handledFocus.current ||
       page !== "agent" ||
       !composerRef.current ||
       modalOpen ||
+      spotlight.open ||
       sidebarOpen ||
       inspector
     )
       return;
     handledFocus.current = focusRequest;
     composerRef.current.focus();
-  }, [focusRequest, page, modalOpen, sidebarOpen, inspector]);
+  }, [focusRequest, page, modalOpen, spotlight.open, sidebarOpen, inspector]);
 
   function openConversation(session?: Conversation) {
     if (conversation.sending) return;
@@ -181,8 +241,34 @@ export function WorkspaceView({
     if (session && session.id === conversation.selected) return;
     conversation.selectConversation(session);
     setInspectorTab("sources");
+    setInspectorArtifact(null);
     if (!session) focusComposer();
   }
+
+  const { memoryFocus, openSearchResult } = useWorkspaceSearchResults({
+    page,
+    navigate,
+    preview,
+    openConversation,
+    sending: conversation.sending,
+    submitting:
+      directory.workspaceSaving ||
+      removal.busy ||
+      library.removal.busy ||
+      memory.memorySaving ||
+      supplement.supplementSaving,
+    prepareNavigation() {
+      setSidebarOpen(false);
+      setInspector(false);
+      removal.cancelRemoval();
+      library.removal.cancelRemoval();
+      memory.setMemoryEdit(null);
+      supplement.cancelSupplement();
+      directory.setWorkspaceCreating(null);
+    },
+    resources,
+    fail,
+  });
 
   function continueArtifact(artifact: Supplement) {
     setInspector(false);
@@ -192,6 +278,7 @@ export function WorkspaceView({
   const hasTasks = conversation.tasks.length > 0;
   const currentWorkspaceName =
     workspaces.find((item) => item.id === scope.id)?.name || "空间";
+  const searchAction = <SpotlightTrigger onClick={spotlight.show} />;
   const sidebar = (
     <WorkspaceSidebar
       workspace={scope.id}
@@ -217,13 +304,38 @@ export function WorkspaceView({
   );
 
   return (
-    <>
+    <ArtifactDownloadProvider
+      scope={scope}
+      drafts={artifactDrafts}
+      onFill={(check, placeholder) => {
+        setInspector(false);
+        if (supportsArtifactEditing(check.name))
+          openPreview({
+            kind: "artifact",
+            id: check.id,
+            address: placeholder.address,
+            slot_index: placeholder.slot_index,
+          });
+        else
+          supplement.continueArtifact({
+            id: check.id,
+            name: check.name,
+            report: {
+              ...check.report,
+              missing: check.placeholders.map(
+                (item) =>
+                  `${item.label || item.placeholder}（${item.address}）`,
+              ),
+            },
+          });
+      }}
+    >
       <input
         hidden
         type="file"
         multiple
         ref={library.sourceInput}
-        accept=".docx,.xlsx,.md,.txt"
+        accept=".docx,.xlsx,.md,.txt,.pdf"
         onChange={(event) =>
           event.target.files && library.upload(event.target.files, "source")
         }
@@ -232,14 +344,13 @@ export function WorkspaceView({
         hidden
         type="file"
         ref={library.templateInput}
-        accept=".docx,.xlsx,.txt,.md"
+        accept=".docx,.xlsx"
         onChange={(event) =>
           event.target.files && library.upload(event.target.files, "template")
         }
       />
       {narrowScreen
-        ? sidebarOpen &&
-          !removal.target && (
+        ? sidebarOpen && (
             <Sheet kind="navigation" onDismiss={() => setSidebarOpen(false)}>
               {sidebar}
             </Sheet>
@@ -261,9 +372,18 @@ export function WorkspaceView({
             setSidebarCollapsed={setSidebarCollapsed}
             setInspector={setInspector}
             showSettings={showSettings}
+            searchAction={searchAction}
           />
         )}
         <ErrorBanner error={error} dismiss={() => setError("")} />
+        {library.batch && (
+          <UploadFeedback
+            items={library.batch.items}
+            uploading={library.uploading}
+            retry={library.retryUpload}
+            dismiss={library.dismissUpload}
+          />
+        )}
         {resources.loading && page !== "settings" ? (
           <Loading />
         ) : page === "agent" ? (
@@ -274,6 +394,7 @@ export function WorkspaceView({
             library={library}
             composerRef={composerRef}
             focusComposer={focusComposer}
+            selectTemplate={selectTemplate}
             navigate={navigate}
             setMemoryEdit={memory.setMemoryEdit}
             openPreview={openPreview}
@@ -281,6 +402,7 @@ export function WorkspaceView({
           />
         ) : page === "settings" ? (
           <SettingsPage
+            searchAction={searchAction}
             initialSection={settingsSection}
             onSectionChange={setSettingsSection}
             theme={appearance.theme}
@@ -295,19 +417,26 @@ export function WorkspaceView({
           />
         ) : page === "documents" ? (
           <LibraryPage
-            base={scope.base}
+            searchAction={searchAction}
+            scope={scope}
             docs={resources.docs}
             templates={resources.templates}
             sources={resources.sources}
             extractions={resources.extractions}
             memoryDocuments={resources.memoryDocuments}
             uploading={library.uploading}
-            deleting={library.deleting}
             seeding={library.seeding}
+            isClassifying={classification.isClassifying}
+            checkingClassification={classification.recovering}
+            onClassify={classification.classify}
+            onUpload={library.upload}
             active={!!conversation.active}
             openPreview={openPreview}
-            deleteDocument={library.deleteDocument}
-            removeExtraction={library.removeExtraction}
+            onFillTemplate={(id) => {
+              selectTemplate(id, true);
+              returnToComposer();
+            }}
+            requestRemoval={library.removal.requestRemoval}
             seedCampusSamples={library.seedCampusSamples}
             pickTemplate={library.pickTemplate}
             pickSource={library.pickSource}
@@ -316,24 +445,16 @@ export function WorkspaceView({
           <MemoriesPage
             memories={resources.memories}
             setMemoryEdit={memory.setMemoryEdit}
+            focusRequest={memoryFocus}
+            searchAction={searchAction}
           />
         )}
       </main>
 
-      {removal.target && (
-        <DeleteConversationDialog
-          title={removal.target.title}
-          busy={removal.busy}
-          error={removal.error}
-          onCancel={removal.cancelRemoval}
-          onConfirm={removal.confirmRemoval}
-        />
-      )}
-      {supplement.supplement && (
-        <SupplementDialog {...supplement} supplement={supplement.supplement} />
-      )}
       {page === "agent" && inspector && !modalOpen && (
         <Inspector
+          scope={scope}
+          docs={resources.docs}
           sources={resources.sources}
           templates={resources.templates}
           outputs={conversation.outputs}
@@ -342,6 +463,10 @@ export function WorkspaceView({
           setInspectorTab={setInspectorTab}
           setInspector={setInspector}
           openPreview={openPreview}
+          artifactTarget={inspectorArtifact}
+          setArtifactTarget={setInspectorArtifact}
+          artifactReview={artifactReview}
+          artifactDrafts={artifactDrafts}
           continueArtifact={continueArtifact}
         />
       )}
@@ -351,35 +476,35 @@ export function WorkspaceView({
           {notice}
         </div>
       )}
-      {memory.memoryEdit && (
-        <MemoryDialog {...memory} memoryEdit={memory.memoryEdit} />
-      )}
-      {target && !supplement.supplement && (
-        <PreviewDialog
-          key={`${target.kind}/${target.id}/${target.address || ""}`}
-          scope={scope}
-          target={target}
-          docs={resources.docs}
-          hasBack={hasBack}
-          goBack={goBack}
-          closePreview={closePreview}
-          openPreview={openPreview}
-          continueArtifact={continueArtifact}
-          onUseTemplate={(id) => {
-            conversation.setTemplateId(id);
-            if (!conversation.draft)
-              conversation.setDraft("用我的资料填写这张表");
-            returnToComposer();
-          }}
-          onCite={(citeText) => {
-            conversation.setDraft((current) =>
-              current.trim() ? `${current.trim()}\n\n${citeText}` : citeText,
-            );
-            setNotice("已添加到对话引用");
-            returnToComposer();
-          }}
-        />
-      )}
-    </>
+      <WorkspaceDialogs
+        removal={removal}
+        libraryRemoval={library.removal}
+        supplement={supplement}
+        memory={memory}
+        preview={preview}
+        scope={scope}
+        docs={resources.docs}
+        artifactReview={artifactReview}
+        artifactDrafts={artifactDrafts}
+        continueArtifact={continueArtifact}
+        onUseTemplate={(id) => {
+          selectTemplate(id, true);
+          returnToComposer();
+        }}
+        onCite={(citeText) => {
+          conversation.setDraft((current) =>
+            current.trim() ? `${current.trim()}\n\n${citeText}` : citeText,
+          );
+          setNotice("已添加到对话引用");
+          returnToComposer();
+        }}
+      />
+      <Spotlight
+        scope={scope}
+        open={spotlight.open}
+        onClose={spotlight.close}
+        onSelect={openSearchResult}
+      />
+    </ArtifactDownloadProvider>
   );
 }

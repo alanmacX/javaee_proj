@@ -1,14 +1,17 @@
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, StrictStr
 
+from folio.errors import ArtifactSuperseded
 from folio.routers.dependencies import RuntimeDep
+from folio.services.artifacts import edit_artifact, task_detail
 from folio.services.artifacts import read_artifact as artifact_preview
-from folio.services.artifacts import task_detail
+from folio.services.delivery import download_check
 from folio.services.runtime import JobQueueFull
 from folio.services.task_events import task_event_stream
 from folio.services.tasks import ModelNotConfigured
 from folio.services.tasks import submit_task as enqueue_task
+from folio.services.trace import event_references
 
 router = APIRouter(prefix="/api/workspaces/{workspace}")
 
@@ -18,6 +21,22 @@ class TaskInput(BaseModel):
     template_id: str | None = None
     conversation_id: str | None = None
     clear_template: bool = False
+    base_artifact_id: str | None = None
+    allow_memory: bool = False
+    operation_id: str | None = Field(default=None, min_length=1, max_length=200)
+    supplementary_document_ids: list[str] = Field(default_factory=list, max_length=100)
+
+
+class ArtifactCellEdit(BaseModel):
+    address: str = Field(min_length=1, max_length=256)
+    value: StrictStr | StrictInt | StrictFloat | StrictBool
+    placeholder: str = ""
+    slot_index: int | None = Field(default=None, ge=0, strict=True)
+
+
+class ArtifactEditInput(BaseModel):
+    edits: list[ArtifactCellEdit] = Field(default_factory=list)
+    resolved_missing: list[str] = Field(default_factory=list)
 
 
 @router.post("/tasks", status_code=202)
@@ -30,6 +49,10 @@ def submit_task(workspace: str, body: TaskInput, runtime: RuntimeDep):
             body.template_id,
             body.conversation_id,
             body.clear_template,
+            base_artifact_id=body.base_artifact_id,
+            allow_memory=body.allow_memory,
+            operation_id=body.operation_id,
+            supplementary_document_ids=body.supplementary_document_ids,
         )
     except ModelNotConfigured as exc:
         raise HTTPException(503, str(exc)) from exc
@@ -37,9 +60,28 @@ def submit_task(workspace: str, body: TaskInput, runtime: RuntimeDep):
         raise HTTPException(429, str(exc)) from exc
 
 
+@router.get("/tasks")
+def active_tasks(workspace: str, runtime: RuntimeDep):
+    return runtime.store.active_tasks(workspace)
+
+
 @router.get("/tasks/{task_id}")
 def get_task(workspace: str, task_id: str, runtime: RuntimeDep):
     return task_detail(runtime.store, workspace, task_id)
+
+
+@router.post("/tasks/{task_id}/cancel")
+def cancel_task(workspace: str, task_id: str, runtime: RuntimeDep):
+    runtime.request_task_cancel(workspace, task_id)
+    return task_detail(runtime.store, workspace, task_id)
+
+
+@router.post("/tasks/{task_id}/recover", status_code=202)
+def recover_task(workspace: str, task_id: str, runtime: RuntimeDep):
+    try:
+        return runtime.retry_task_recovery(workspace, task_id)
+    except JobQueueFull as exc:
+        raise HTTPException(429, str(exc)) from exc
 
 
 @router.get("/tasks/{task_id}/stream")
@@ -59,7 +101,7 @@ async def stream_task(
 @router.get("/tasks/{task_id}/events")
 def events(workspace: str, task_id: str, runtime: RuntimeDep, after: int = 0):
     runtime.store.task(workspace, task_id)
-    return runtime.store.events(task_id, after)
+    return event_references(runtime.store, workspace, runtime.store.events(task_id, after))
 
 
 @router.get("/artifacts/{artifact_id}/download")
@@ -68,8 +110,29 @@ def download(workspace: str, artifact_id: str, runtime: RuntimeDep):
     return FileResponse(artifact["path"], filename=artifact["name"])
 
 
+@router.get("/artifacts/{artifact_id}/download-check")
+def check_download(workspace: str, artifact_id: str, runtime: RuntimeDep):
+    return download_check(runtime.store, workspace, artifact_id)
+
+
 @router.get("/artifacts/{artifact_id}")
 def read_artifact(
     workspace: str, artifact_id: str, runtime: RuntimeDep, offset: int = 0, limit: int = 60
 ):
     return artifact_preview(runtime.store, workspace, artifact_id, offset, limit)
+
+
+@router.post("/artifacts/{artifact_id}/edit", status_code=201)
+def save_artifact_edit(
+    workspace: str, artifact_id: str, body: ArtifactEditInput, runtime: RuntimeDep
+):
+    try:
+        return edit_artifact(
+            runtime.store,
+            workspace,
+            artifact_id,
+            [edit.model_dump() for edit in body.edits],
+            body.resolved_missing,
+        )
+    except ArtifactSuperseded as exc:
+        raise HTTPException(409, str(exc)) from exc

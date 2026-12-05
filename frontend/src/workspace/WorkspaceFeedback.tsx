@@ -1,4 +1,47 @@
 import { LoaderCircle, X } from "lucide-react";
+import type { UploadItem } from "../library/useLibraryActions";
+
+const uploadLabels = {
+  queued: "等待上传",
+  uploading: "上传中",
+  done: "已添加",
+  failed: "失败",
+};
+
+export function UploadFeedback({
+  items,
+  uploading,
+  retry,
+  dismiss,
+}: {
+  items: UploadItem[];
+  uploading: boolean;
+  retry: () => void;
+  dismiss: () => void;
+}) {
+  return (
+    <section className="upload-feedback" aria-label="文件上传结果">
+      <ul aria-live="polite">
+        {items.map(({ file, status, error }, index) => (
+          <li key={index}>
+            {file.name} · {uploadLabels[status]}
+            {error && `：${error}`}
+          </li>
+        ))}
+      </ul>
+      {!uploading && (
+        <div className="heading-actions">
+          <button className="secondary" onClick={retry}>
+            重试失败文件
+          </button>
+          <button className="text-button" onClick={dismiss}>
+            关闭
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
 
 export function ErrorBanner({
   error,
@@ -20,8 +63,8 @@ export function ErrorBanner({
 
 export function Loading() {
   return (
-    <div className="loading">
-      <LoaderCircle className="spin" />
+    <div className="loading" role="status">
+      <LoaderCircle className="spin" size="var(--icon-lg)" aria-hidden="true" />
       加载中…
     </div>
   );

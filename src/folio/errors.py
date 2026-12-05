@@ -4,3 +4,7 @@ class NotFoundError(LookupError):
 
 class ConversationBusy(ValueError):
     pass
+
+
+class ArtifactSuperseded(ValueError):
+    """An artifact already has a newer published version."""

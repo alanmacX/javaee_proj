@@ -1,4 +1,11 @@
-import { Check, ChevronRight, Plus } from "lucide-react";
+import {
+  Check,
+  ChevronRight,
+  FileSpreadsheet,
+  PenLine,
+  Plus,
+  Sparkles,
+} from "lucide-react";
 
 import type { Doc, Memory } from "../api";
 import { DocBadge } from "../library/documentLabels";
@@ -12,18 +19,38 @@ type DeskProps = {
   memories: Memory[];
   uploading: boolean;
   seeding: boolean;
+  sending: boolean;
   templateId: string;
-  draft: string;
-  setTemplateId: (id: string) => void;
-  setDraft: (draft: string) => void;
+  selectTemplate: (id: string) => void;
+  chooseStarter: (prompt: string) => void;
   setPage: (page: Page) => void;
   setMemoryEdit: (memory: MemoryEdit) => void;
   openPreview: OpenPreview;
   pickTemplate: () => void;
   pickSource: () => void;
   seedCampusSamples: () => void;
-  focusComposer: () => void;
 };
+
+const starters = [
+  {
+    label: "汇总成绩与奖项",
+    Icon: FileSpreadsheet,
+    tone: "sheet",
+    prompt: "汇总团队成员的学号、班级、核心课成绩、竞赛奖项和电话，生成一张 Excel 表",
+  },
+  {
+    label: "提取项目信息",
+    Icon: Sparkles,
+    tone: "note",
+    prompt: "提取大创项目的名称、编号、级别、指导教师、经费和获奖证书编号",
+  },
+  {
+    label: "排版报告格式",
+    Icon: PenLine,
+    tone: "word",
+    prompt: "为指定的 Word 报告排版，标题黑体三号居中，正文宋体小四、1.5 倍行距、首行缩进 2 字符",
+  },
+];
 
 export function Desk({
   templates,
@@ -31,18 +58,18 @@ export function Desk({
   memories,
   uploading,
   seeding,
+  sending,
   templateId,
-  draft,
-  setTemplateId,
-  setDraft,
+  selectTemplate,
+  chooseStarter,
   setPage,
   setMemoryEdit,
   openPreview,
   pickTemplate,
   pickSource,
   seedCampusSamples,
-  focusComposer,
 }: DeskProps) {
+  const canUpload = !uploading && !sending;
   return (
     <div className="personal-desk">
       <section className="desk-forms" aria-labelledby="forms-title">
@@ -51,10 +78,10 @@ export function Desk({
           {templates.length > 0 && (
             <button
               className="text-button"
-              disabled={uploading}
-              onClick={() => pickTemplate()}
+              disabled={!canUpload}
+              onClick={pickTemplate}
             >
-              <Plus size="var(--icon-sm)" /> 上传表格
+              <Plus size="var(--icon-sm)" /> 上传待填表格
             </button>
           )}
         </div>
@@ -73,28 +100,11 @@ export function Desk({
                   <button
                     className="desk-form-select"
                     aria-pressed={templateId === form.id}
-                    onClick={() => {
-                      const autoPrompt = `用我的资料填写《${form.name}》`;
-                      if (templateId === form.id) {
-                        setTemplateId("");
-                        if (draft.trim() === autoPrompt) {
-                          setDraft("");
-                        }
-                        return;
-                      }
-                      const prevForm = templates.find(
-                        (t) => t.id === templateId,
-                      );
-                      setTemplateId(form.id);
-                      if (
-                        !draft.trim() ||
-                        (prevForm &&
-                          draft.trim() === `用我的资料填写《${prevForm.name}》`)
-                      ) {
-                        setDraft(autoPrompt);
-                      }
-                      focusComposer();
-                    }}
+                    title={form.name}
+                    disabled={sending}
+                    onClick={() =>
+                      selectTemplate(templateId === form.id ? "" : form.id)
+                    }
                   >
                     <span className="desk-form-top">
                       <DocBadge name={form.name} size="md" />
@@ -107,7 +117,7 @@ export function Desk({
                     <span className="desk-form-copy">
                       <strong>{stem}</strong>
                       <small>
-                        {form.doc_type || "表格模板"}
+                        {form.doc_type || "待填表格"}
                         {ext ? ` · ${ext}` : ""}
                       </small>
                     </span>
@@ -130,33 +140,40 @@ export function Desk({
           </div>
         ) : (
           <div className="desk-empty">
-            <p>可选模板，也可直接在对话里描述要填写的文件</p>
-            <button className="secondary" onClick={() => pickTemplate()}>
-              上传表格
+            <p>可上传待填表格，也可直接在对话里描述填表要求</p>
+            <button
+              className="secondary"
+              disabled={!canUpload}
+              onClick={pickTemplate}
+            >
+              上传待填表格
             </button>
           </div>
         )}
       </section>
-      <section className="desk-context" aria-label="个人资料与常用信息">
+      <section className="desk-context" aria-label="资料库与常用信息">
         <div className="desk-source-section desk-panel">
           <div className="desk-heading">
             <h2>
-              个人资料 <span>{sources.length}</span>
+              资料库 <span>{sources.length}</span>
             </h2>
-            <button onClick={() => setPage("documents")}>管理</button>
+            <button aria-label="管理资料库" onClick={() => setPage("documents")}>
+              管理
+            </button>
           </div>
           {sources.length ? (
             <div className="desk-source-list">
               {sources.slice(0, 4).map((doc) => (
                 <button
                   key={doc.id}
+                  title={doc.name}
                   onClick={() => openPreview({ kind: "document", id: doc.id })}
                 >
                   <DocBadge name={doc.name} size="sm" />
                   <span className="desk-source-name">
                     {doc.name.replace(/\.[^.]+$/, "")}
                   </span>
-                  <small className="desk-source-tag">
+                  <small className="desk-source-tag" title={doc.doc_type || undefined}>
                     {doc.doc_type || doc.name.split(".").at(-1)?.toUpperCase()}
                   </small>
                 </button>
@@ -172,12 +189,12 @@ export function Desk({
             <>
               <p className="desk-empty-copy">暂无资料</p>
               <div className="desk-source-actions">
-                <button className="desk-add" onClick={() => pickSource()}>
+                <button className="desk-add" disabled={!canUpload} onClick={pickSource}>
                   上传资料
                 </button>
                 <button
                   className="desk-add"
-                  disabled={seeding}
+                  disabled={seeding || !canUpload}
                   onClick={seedCampusSamples}
                 >
                   {seeding ? "导入中…" : "导入示例"}
@@ -191,7 +208,9 @@ export function Desk({
             <h2>
               常用信息 <span>{memories.length}</span>
             </h2>
-            <button onClick={() => setPage("memories")}>管理</button>
+            <button aria-label="管理常用信息" onClick={() => setPage("memories")}>
+              管理
+            </button>
           </div>
           {memories.length ? (
             <div className="desk-memory-items">
@@ -218,13 +237,28 @@ export function Desk({
               <p className="desk-empty-copy">暂无常用信息</p>
               <button
                 className="desk-add"
-                onClick={() => setMemoryEdit({ label: "填表偏好", value: "" })}
+                onClick={() => setMemoryEdit({ label: "", value: "" })}
               >
-                添加信息
+                添加常用信息
               </button>
             </>
           )}
         </div>
+      </section>
+      <section className="desk-quick-links" aria-label="试试这些场景">
+        {starters.map(({ label, Icon, tone, prompt }) => (
+          <button
+            key={label}
+            className="desk-other"
+            disabled={sending}
+            onClick={() => chooseStarter(prompt)}
+          >
+            <span className={`chip-icon tone-${tone}`}>
+              <Icon size="var(--icon-sm)" />
+            </span>
+            {label}
+          </button>
+        ))}
       </section>
     </div>
   );

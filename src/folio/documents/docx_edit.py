@@ -1,6 +1,21 @@
-from docx import Document
+from collections import Counter
 
+from docx import Document
+from docx.text.paragraph import Paragraph
+
+from folio.documents.docx_read import target_text, word_targets
 from folio.documents.word_text import apply_paragraph_style, replace_text
+
+_REGIONS = {
+    "paragraph": "正文",
+    "table": "表格",
+    "header": "页眉",
+    "footer": "页脚",
+    "first_page_header": "首页页眉",
+    "first_page_footer": "首页页脚",
+    "even_page_header": "偶数页页眉",
+    "even_page_footer": "偶数页页脚",
+}
 
 
 def edit_docx(
@@ -10,6 +25,7 @@ def edit_docx(
     *,
     paragraph=None,
     paragraph_end=None,
+    replace_addresses=None,
     scope=None,
     bold=None,
     italic=None,
@@ -26,24 +42,45 @@ def edit_docx(
     operations = []
     count = 0
     book = Document(source)
-    all_paragraphs = list(book.paragraphs)
-    for table in book.tables:
-        seen = set()
-        for row in table.rows:
-            for cell in row.cells:
-                if cell._tc not in seen:
-                    seen.add(cell._tc)
-                    all_paragraphs.extend(cell.paragraphs)
+    # All indices and scopes refer to the input document, even after inserting paragraphs.
+    input_paragraphs = list(book.paragraphs)
+    has_style = any(
+        option is not None
+        for option in (
+            bold,
+            italic,
+            underline,
+            alignment,
+            font_name,
+            font_size,
+            line_spacing,
+            first_line_indent_chars,
+        )
+    )
+    if paragraph is not None:
+        end = paragraph if paragraph_end is None else paragraph_end
+        if not (0 <= paragraph <= end < len(book.paragraphs)):
+            raise ValueError("段落索引超出范围")
+        if pairs and replace_addresses is None and not has_style:
+            replace_addresses = [f"paragraph:{i}" for i in range(paragraph, end + 1)]
+    locations = dict(word_targets(book))
+    if replace_addresses is not None:
+        if not replace_addresses or set(replace_addresses) - locations.keys():
+            raise ValueError("替换地址为空或不存在，请核对 Word 原文地址")
+        locations = {address: locations[address] for address in replace_addresses}
 
     for src_old, src_new in pairs:
-        pair_hits = 0
-        for p in all_paragraphs:
-            if src_old in p.text:
-                occ = replace_text(p, src_old, src_new)
-                pair_hits += occ
-                count += occ
-        if pair_hits:
-            operations.append(f"替换「{src_old}」→「{src_new}」（{pair_hits} 处）")
+        hits = Counter()
+        for address, item in locations.items():
+            paragraphs = [item] if isinstance(item, Paragraph) else item.paragraphs
+            area = _REGIONS[address.partition(":")[0]]
+            for p in paragraphs:
+                if src_old in p.text:
+                    hits[area] += replace_text(p, src_old, src_new)
+        if hits:
+            count += hits.total()
+            detail = "、".join(f"{area} {n} 处" for area, n in hits.items())
+            operations.append(f"替换「{src_old}」→「{src_new}」（{detail}）")
 
     if insert_after_paragraph is not None and insert_text.strip():
         if not 0 <= insert_after_paragraph < len(book.paragraphs):
@@ -58,49 +95,33 @@ def edit_docx(
             book.add_paragraph(extra.strip())
             operations.append(f"文末追加段落：{extra.strip()[:24]}")
 
-    has_style = any(
-        v is not None
-        for v in (
-            bold,
-            italic,
-            underline,
-            alignment,
-            font_name,
-            font_size,
-            line_spacing,
-            first_line_indent_chars,
-        )
-    )
     targets = []
     target_desc = ""
     if paragraph is not None:
-        end = paragraph if paragraph_end is None else paragraph_end
-        if not (0 <= paragraph <= end < len(book.paragraphs)):
-            raise ValueError("段落索引超出范围")
-        targets = book.paragraphs[paragraph : end + 1]
+        targets = input_paragraphs[paragraph : end + 1]
         target_desc = (
             f"第 {paragraph + 1} 段" if paragraph == end else f"第 {paragraph + 1}–{end + 1} 段"
         )
     elif scope:
         if scope == "title":
-            targets = book.paragraphs[:1]
+            targets = input_paragraphs[:1]
             target_desc = "文档主标题"
         elif scope == "headings":
             targets = [
                 p
-                for i, p in enumerate(book.paragraphs)
+                for i, p in enumerate(input_paragraphs)
                 if p.text.strip() and p.style.name.lower().startswith("heading")
             ]
             target_desc = "各级标题段落"
         elif scope == "body":
             targets = [
                 p
-                for i, p in enumerate(book.paragraphs)
+                for i, p in enumerate(input_paragraphs)
                 if i > 0 and p.text.strip() and not p.style.name.lower().startswith("heading")
             ]
             target_desc = "正文段落"
         elif scope == "all":
-            targets = [p for p in book.paragraphs if p.text.strip()]
+            targets = [p for p in input_paragraphs if p.text.strip()]
             target_desc = "全文段落"
         else:
             raise ValueError("scope 支持 title、headings、body、all")
@@ -145,10 +166,12 @@ def edit_docx(
             style_parts.append(f"首行缩进 {first_line_indent_chars:g} 字符")
         operations.append(f"{target_desc}设置：{'、'.join(style_parts)}")
 
-    if not operations and paragraph is None:
+    if not operations:
         raise ValueError("没有找到待替换文本或有效排版操作")
     book.save(output)
     verified = Document(output)
-    if [p.text for p in verified.paragraphs] != [p.text for p in book.paragraphs]:
+    if {a: target_text(t) for a, t in word_targets(verified)} != {
+        a: target_text(t) for a, t in word_targets(book)
+    }:
         raise ValueError("Word 编辑回读校验失败")
     return operations, count

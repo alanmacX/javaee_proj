@@ -49,10 +49,11 @@ const finished = new Set();
 for (const name of definitions) visit(name, new Set(), finished);
 
 const runtime = new Set(["--selected-row"]);
+const files = fs.readdirSync(source, { recursive: true });
 let stylesheetCount = 0;
-for (const file of fs
-  .readdirSync(source)
-  .filter((f) => f.endsWith(".css") && f !== "tokens.css")) {
+for (const file of files.filter(
+  (f) => f.endsWith(".css") && f !== "tokens.css",
+)) {
   stylesheetCount++;
   const tree = postcss.parse(fs.readFileSync(path.join(source, file), "utf8"));
   tree.walkDecls((declaration) => {
@@ -93,7 +94,7 @@ for (const file of fs
     }
   });
 }
-for (const file of fs.readdirSync(source, { recursive: true })) {
+for (const file of files) {
   if (!file.endsWith(".tsx")) continue;
   const component = fs.readFileSync(path.join(source, file), "utf8");
   if (/\b(?:size|strokeWidth)=\{\d/.test(component))

@@ -3,8 +3,15 @@ import { useState } from "react";
 
 export type CiteSelection = {
   label: string;
-  addresses: string[];
   preview: string;
+} & ({ addresses: string[]; range?: never } | { range: SheetRange; addresses?: never });
+
+export type SheetRange = {
+  sheet: string;
+  firstRow: number;
+  lastRow: number;
+  firstCol: number;
+  lastCol: number;
 };
 
 export function formatCiteText(
@@ -37,7 +44,7 @@ export function CiteBar({
   if (!selection) {
     return (
       <div className="cite-hint">
-        点击段落或拖拽/Shift 选择表格区域，可添加批注并引用到对话
+        选择段落或表格内容后可添加批注并引用到对话
       </div>
     );
   }
@@ -50,7 +57,9 @@ export function CiteBar({
   return (
     <div className="cite-bar" role="region" aria-label="批注引用">
       <div className="cite-bar-meta">
-        <span className="cite-badge">{selection.label}</span>
+        <span className="cite-badge" title={selection.label}>
+          {selection.label}
+        </span>
         {selection.preview && (
           <span className="cite-snippet" title={selection.preview}>
             {selection.preview.slice(0, 64)}
@@ -62,7 +71,7 @@ export function CiteBar({
           aria-label="取消选择"
           onClick={onClear}
         >
-          <X size="14" />
+          <X size="var(--icon-sm)" />
         </button>
       </div>
       <div className="cite-bar-input">
@@ -71,16 +80,21 @@ export function CiteBar({
           value={comment}
           onChange={(e) => setComment(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
+            if (
+              e.key === "Enter" &&
+              !e.shiftKey &&
+              !e.nativeEvent.isComposing &&
+              e.keyCode !== 229
+            ) {
               e.preventDefault();
               submit();
             }
           }}
-          placeholder="输入批注说明（可选），回车直接引用到对话…"
+          placeholder="批注说明（可选）"
           aria-label="批注说明"
         />
         <button type="button" className="primary cite-submit" onClick={submit}>
-          <MessageSquarePlus size="15" />
+          <MessageSquarePlus size="var(--icon-sm)" />
           批注引用
         </button>
       </div>

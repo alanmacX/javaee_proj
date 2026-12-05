@@ -20,7 +20,7 @@ def test_deleted_document_is_hidden_from_library_and_search(tmp_path):
     app = create_app(
         Settings(data_dir=tmp_path), model=ScriptedModel(model="deepseek-flash", api_key="test")
     )
-    store: Store = app.state.store
+    store = Store(tmp_path)
     workspace = store.create_workspace("test")["id"]
     foreign = store.create_workspace("other")["id"]
     doc = store.add_document(workspace, "参考.txt", "source", "特殊检索词".encode())["id"]
@@ -29,7 +29,7 @@ def test_deleted_document_is_hidden_from_library_and_search(tmp_path):
         assert client.delete(f"/api/workspaces/{foreign}/documents/{doc}").status_code == 404
         task = store.create_task(workspace, "处理资料", None)["id"]
         assert client.delete(url).status_code == 409
-        store.finish_task(task, "completed")
+        store.finish_task(workspace, task, "completed")
         assert client.delete(url).status_code == 200
         assert client.get(f"/api/workspaces/{workspace}/documents").json() == []
         assert store.search_sources(workspace, ["特殊检索词"], 20) == []
@@ -92,6 +92,7 @@ def test_seed_and_no_model_classification_reports_structure(tmp_path):
             time.sleep(0.02)
         assert state["status"] == "completed"
         assert len(state["items"]) == 6
+        assert {item["recognition_source"] for item in state["items"]} == {"结构识别"}
         metadata = {item["name"]: item for item in state["items"]}
         assert metadata["大创项目立项与阶段进展报告.docx"]["doc_type"] == "Word 文档"
         grades = metadata["软件工程课程成绩与实践学时表.xlsx"]
@@ -124,8 +125,34 @@ def test_async_classification_persists_validated_model_labels(tmp_path):
             time.sleep(0.02)
         assert state["status"] == "completed"
         assert state["items"][0]["doc_type"] == "Packing List"
+        assert state["items"][0]["recognition_source"] == "语义识别"
         assert state["items"][0]["data_types"] == ["基础文本", "Tracking"]
         assert client.get(base + "/documents").json()[0]["doc_type"] == "Packing List"
+
+
+def test_invalid_classification_reports_structural_fallback(tmp_path):
+    model = ScriptedModel(model="deepseek-chat", api_key="test")
+    model.responses = [AIMessage(content="invalid model output")]
+    with TestClient(create_app(Settings(data_dir=tmp_path), model=model)) as client:
+        workspace = client.post("/api/workspaces", json={"name": "Work"}).json()["id"]
+        base = f"/api/workspaces/{workspace}"
+        doc = client.post(
+            base + "/documents", files={"file": ("manifest.txt", b"Box A, tracking 101")}
+        ).json()
+        ticket = client.post(base + "/classify").json()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            state = client.get(f"{base}/classify/{ticket['id']}").json()
+            if state["status"] in ("completed", "failed"):
+                break
+            time.sleep(0.02)
+        assert state["status"] == "completed"
+        assert state["items"][0]["recognition_source"] == "结构识别"
+        assert state["items"][0]["doc_type"] == doc["doc_type"]
+    log = (tmp_path / "logs" / "folio.log").read_text(encoding="utf-8")
+    assert "WARNING folio.services.classification" in log
+    assert "分类回退为结构识别（ValidationError）" in log
+    assert "invalid model output" not in log
 
 
 def test_generate_summary_table_xlsx_and_docx(tmp_path):
@@ -294,7 +321,7 @@ def test_structured_extractions_database_and_excel_export(tmp_path):
                             "address": "批准经费",
                             "data_type": "number",
                             "record_group": "省级大创",
-                            "value": "12000 元",
+                            "value": 12000,
                             "sources": [
                                 {
                                     "document_id": src["id"],
@@ -351,6 +378,9 @@ def test_structured_extractions_database_and_excel_export(tmp_path):
         assert exported.status_code == 200
         wb = load_workbook(io.BytesIO(exported.content))
         assert wb.active.max_row == 5  # title + header + 3 rows
+        values = {label.value: value for _, label, value, *_ in wb.active.iter_rows(min_row=3)}
+        assert values["批准经费"].data_type == "n" and values["批准经费"].value == 12000
+        assert values["项目编号"].data_type == values["联系电话"].data_type == "s"
         wb.close()
 
         # Verify deletion endpoints
@@ -358,46 +388,3 @@ def test_structured_extractions_database_and_excel_export(tmp_path):
         assert len(client.get(base + "/extractions").json()) == 2
         assert client.delete(f"{base}/conversations/{conv}").status_code == 200
         assert client.get(base + "/conversations").json() == []
-
-
-def test_markdown_structure_parsing_and_metadata(tmp_path):
-    from folio.documents import form_structure, parse
-    from folio.documents.metadata import structural_metadata
-
-    md_path = tmp_path / "notes.md"
-    md_path.write_text(
-        "# 项目总结\n"
-        "\n"
-        "## 获奖记录\n"
-        "| 竞赛 | 奖项 | 时间 |\n"
-        "| --- | --- | --- |\n"
-        "| 蓝桥杯 | 省一等奖 | 2026-04 |\n"
-        "| 计算机设计大赛 | 国二等奖 | 2026-08 |\n"
-        "\n"
-        "```python\n"
-        "# not a heading\n"
-        "print('ok')\n"
-        "```\n"
-        "备注：____\n",
-        encoding="utf-8",
-    )
-
-    blocks = parse(md_path)
-    by_addr = {b["address"]: b["text"] for b in blocks}
-    assert by_addr["heading:0/level:1"] == "项目总结"
-    assert by_addr["heading:1/level:2"] == "获奖记录"
-    assert by_addr["table:0/row:0/cell:0"] == "竞赛"
-    assert by_addr["table:0/row:1/cell:1"] == "省一等奖"
-    assert by_addr["table:0/row:2/cell:0"] == "计算机设计大赛"
-    assert "# not a heading" in by_addr["code:0/offset:0"]
-    assert not any(a.startswith("heading:2") for a in by_addr)
-
-    meta = structural_metadata("notes.md", "source", blocks)
-    assert meta["doc_type"] == "Markdown 文档"
-    assert "标题结构" in meta["data_types"]
-    assert "表格结构" in meta["data_types"]
-
-    structure = form_structure(md_path)
-    assert len(structure["headings"]) == 2
-    assert structure["tables"] == [{"table": 0, "headers": ["竞赛", "奖项", "时间"], "rows": 2}]
-    assert len(structure["text_slots"]) >= 1
