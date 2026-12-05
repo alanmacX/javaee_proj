@@ -2983,6 +2983,19 @@ body {
 .preview-dialog:has(.document-reading) {
   width: var(--layout-sheet-preview-compact);
 }
+.pdf-preview {
+  height: var(--layout-sheet-height);
+}
+.pdf-preview > .preview-scroll {
+  flex: 1;
+}
+.pdf-preview-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: var(--radius-lg);
+}
 @media (max-width: 700px) {
   .inspector-content .artifact-continue {
     min-height: var(--control-lg);

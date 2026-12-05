@@ -54,6 +54,21 @@ _VIRTUAL_FILE_REFERENCE = re.compile(
 )
 
 
+class CancellationGuard(AgentMiddleware):
+    def __init__(self, check_cancelled):
+        self.check_cancelled = check_cancelled
+
+    def wrap_model_call(self, request, handler):
+        self.check_cancelled()
+        response = handler(request)
+        self.check_cancelled()
+        return response
+
+    def wrap_tool_call(self, request, handler):
+        self.check_cancelled()
+        return handler(request)
+
+
 class FileDeliveryGuard(AgentMiddleware):
     def __init__(self, tools: DocumentTools):
         self.document_tools = tools

@@ -10,6 +10,8 @@ export const dataTypeNames: Record<string, string> = {
 };
 
 export function addressLabel(address: string) {
+  const pdfBlock = address.match(/^page:(\d+)\/block:(\d+)$/);
+  if (pdfBlock) return `第 ${pdfBlock[1]} 页 · 第 ${Number(pdfBlock[2]) + 1} 块`;
   const paragraph = address.match(/^paragraph:(\d+)$/);
   if (paragraph) return `第 ${Number(paragraph[1]) + 1} 段`;
   const header = address.match(/^header:(\d+)\/paragraph:(\d+)$/);

@@ -25,6 +25,11 @@ def structural_metadata(name: str, role: str, blocks: list[dict]) -> dict:
         label = "Word 文档"
         summary = f"{label} · {paragraphs} 段正文 · {tables} 张表格"
         types = (["段落文本"] if paragraphs else []) + (["表格结构"] if tables else [])
+    elif suffix == ".pdf":
+        page_count = len({address.partition("/")[0] for address in addresses})
+        label = "PDF 文档"
+        summary = f"{label} · {page_count} 页含可检索文本 · {len(blocks)} 个内容块"
+        types = ["页面文本"] if blocks else []
     elif suffix == ".md":
         headings = sum(address.startswith("heading:") for address in addresses)
         tables = len(

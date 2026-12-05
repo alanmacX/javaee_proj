@@ -82,6 +82,15 @@ class TaskRecords:
                     ),
                 )
 
+    def start_task(self, task: str):
+        with self.connect() as conn:
+            changed = conn.execute(
+                "UPDATE tasks SET status='running' WHERE id=? AND status='queued'", (task,)
+            ).rowcount
+            if changed:
+                self._add_status_event(conn, task, {"status": "running"})
+        return bool(changed)
+
     def finish_task(self, task: str, status: str, result=None, error=None, duration_ms=None):
         payload = {"status": status}
         if error:
@@ -99,10 +108,14 @@ class TaskRecords:
                     task,
                 ),
             )
-            conn.execute(
-                "INSERT INTO events (task,kind,payload) VALUES (?,'status',?)",
-                (task, json.dumps(payload, ensure_ascii=False)),
-            )
+            self._add_status_event(conn, task, payload)
+
+    @staticmethod
+    def _add_status_event(conn, task: str, payload: dict):
+        conn.execute(
+            "INSERT INTO events (task,kind,payload) VALUES (?,'status',?)",
+            (task, json.dumps(payload, ensure_ascii=False)),
+        )
 
     def event(self, task: str, kind: str, payload):
         with self.connect() as conn:

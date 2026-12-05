@@ -15,6 +15,14 @@ function formatDuration(ms?: number | null) {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+function taskStatusLabel(task: Task, stopping: boolean) {
+  if (task.status === "cancelled") return "已停止";
+  if (stopping) return "正在停止…";
+  if (task.status === "queued") return "排队中";
+  if (task.status === "running") return "处理中";
+  return formatDuration(task.duration_ms ?? task.result?.duration_ms);
+}
+
 function Markdown({ children }: { children: string }) {
   return (
     <div className="markdown">
@@ -38,6 +46,7 @@ type TurnsProps = {
   scope: WorkspaceScope;
   tasks: Task[];
   eventHistory: Record<string, TaskEventHistory>;
+  stoppingTaskId?: string;
   openPreview: OpenPreview;
   continueArtifact: (artifact: Artifact) => void;
   setDraft: (draft: string) => void;
@@ -48,6 +57,7 @@ export function Turns({
   scope,
   tasks,
   eventHistory,
+  stoppingTaskId,
   openPreview,
   continueArtifact,
   setDraft,
@@ -62,23 +72,20 @@ export function Turns({
   return (
     <div className="turns">
       {tasks.map((task) => {
-        const durationLabel = formatDuration(
-          task.duration_ms ?? task.result?.duration_ms,
-        );
+        const stopping = task.id === stoppingTaskId;
+        const taskRunning = running(task);
         return (
           <article className="turn" key={task.id}>
             <div className="user-message">{task.request}</div>
             <div className="assistant-header">
               <BookOpen size="var(--icon-md)" />
               <strong>Folio</strong>
-              {running(task) ? (
-                <span>
+              <span role="status">
+                {taskRunning && (
                   <LoaderCircle size="var(--icon-sm)" className="spin" />
-                  {task.status === "queued" ? "排队中" : "处理中"}
-                </span>
-              ) : (
-                durationLabel && <span>{durationLabel}</span>
-              )}
+                )}
+                {taskStatusLabel(task, stopping)}
+              </span>
             </div>
             <TaskActivity
               task={task}
@@ -91,7 +98,7 @@ export function Turns({
                   ? task.result.message
                   : JSON.stringify(task.result.message)}
               </Markdown>
-            ) : running(task) ? (
+            ) : taskRunning ? (
               <div className="working-message">
                 {task.id === latestTask?.id
                   ? eventHistory[task.id]?.rows
@@ -101,10 +108,10 @@ export function Turns({
                           ? e.payload.text
                           : "",
                       )
-                      .join("\n") || "正在检索资料并生成内容…"
+                      .join("\n") || (stopping ? "" : "正在检索资料并生成内容…")
                   : "处理中…"}
               </div>
-            ) : (
+            ) : task.status !== "cancelled" ? (
               <div className="task-error">
                 {task.error || "未能生成回复"}
                 <button
@@ -117,7 +124,7 @@ export function Turns({
                   重试
                 </button>
               </div>
-            )}
+            ) : null}
             {task.artifacts?.map((artifact) => (
               <ArtifactRow
                 key={artifact.id}

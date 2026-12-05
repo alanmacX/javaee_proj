@@ -3,12 +3,14 @@ from zipfile import ZipFile
 
 from folio.documents.docx_read import docx_structure, read_docx
 from folio.documents.markdown_read import markdown_structure, read_markdown
+from folio.documents.pdf_read import read_pdf
 from folio.documents.tables import generate_summary_table as generate_summary_table
 from folio.documents.text import read_text, text_form_structure
 from folio.documents.word_text import set_east_asia_font as set_east_asia_font
 from folio.documents.xlsx_read import xlsx_structure
 
-SUPPORTED = {".txt", ".md", ".docx", ".xlsx"}
+TEMPLATE_FORMATS = {".docx", ".xlsx"}
+SUPPORTED = TEMPLATE_FORMATS | {".txt", ".md", ".pdf"}
 MAX_TEXT = 5_000_000
 
 
@@ -16,8 +18,8 @@ def parse(path: Path) -> list[dict]:
     """Produce stable block addresses for source citations and template patching."""
     suffix = path.suffix.lower()
     if suffix not in SUPPORTED:
-        raise ValueError("仅支持 .txt、.md、.docx、.xlsx 格式")
-    if suffix in {".docx", ".xlsx"}:
+        raise ValueError("仅支持 .txt、.md、.docx、.xlsx、.pdf 格式")
+    if suffix in TEMPLATE_FORMATS:
         with ZipFile(path) as archive:
             if sum(i.file_size for i in archive.infolist()) > 100 * 1024 * 1024:
                 raise ValueError("文档解压后体积超过 100MB 上限")
@@ -37,6 +39,8 @@ def parse(path: Path) -> list[dict]:
                 add(f"line:{index}/offset:{start}", line[start : start + 2000])
     elif suffix == ".docx":
         read_docx(path, add)
+    elif suffix == ".pdf":
+        read_pdf(path, add, MAX_TEXT)
     else:
         from folio.documents.xlsx_read import read_xlsx
 
@@ -60,6 +64,8 @@ def form_structure(
         return {
             "tables": docx_structure(path, original, written_addresses, allow_append=allow_append)
         }
-    if path.suffix in {".md", ".txt"}:
+    if path.suffix == ".md":
+        return markdown_structure(path)
+    if path.suffix == ".txt":
         return {"text_slots": text_form_structure(path)}
     return {}

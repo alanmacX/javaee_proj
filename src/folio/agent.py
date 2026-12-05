@@ -16,7 +16,12 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 
-from folio.agent_policy import DELEGATION_DESCRIPTION, SYSTEM_PROMPT, FileDeliveryGuard
+from folio.agent_policy import (
+    DELEGATION_DESCRIPTION,
+    SYSTEM_PROMPT,
+    CancellationGuard,
+    FileDeliveryGuard,
+)
 from folio.config import Settings
 from folio.deepseek_chat import DeepSeekChat
 from folio.tools import DocumentTools
@@ -52,7 +57,7 @@ def _task_model(settings: Settings):
     )
 
 
-def _template_reviewer(tools: DocumentTools, model, template_id: str):
+def _template_reviewer(tools: DocumentTools, model, template_id: str, middleware):
     read_document = next(
         t for t in tools.as_tools(actor="template-reviewer") if t.name == "read_document"
     )
@@ -75,6 +80,7 @@ def _template_reviewer(tools: DocumentTools, model, template_id: str):
         "runnable": create_agent(
             model=model,
             tools=[read_current_template],
+            middleware=middleware,
             system_prompt=(
                 "你只审查当前任务的待填表格。按指定位置分页读取，跳过主 Agent 已核对的位置。"
                 "返回字段对应的确切 address，以及需要保护的标签和公式。不要查证源资料或委派。"
@@ -91,6 +97,7 @@ def build_agent(
     model=None,
     *,
     task_context: dict | None = None,
+    check_cancelled=None,
 ):
     # Upstream handles the agent loop, tool dispatch, context compaction and checkpoints.
     register_harness_profile(
@@ -103,6 +110,7 @@ def build_agent(
     )
     if model is None:
         model = _task_model(settings)
+    cancellation = [CancellationGuard(check_cancelled)] if check_cancelled else []
     evidence_tools = [
         t
         for t in tools.as_tools(actor="evidence-reader")
@@ -115,6 +123,7 @@ def build_agent(
             "runnable": create_agent(
                 model=model,
                 tools=evidence_tools,
+                middleware=cancellation,
                 system_prompt=(
                     "只核对委派中指定的事实，先用 search_sources 定位。"
                     "需要上下文时，直接用命中结果中的 offset 调用 read_document 读取附近内容。"
@@ -130,7 +139,7 @@ def build_agent(
         doc["id"] == template_id and doc["role"] == "template"
         for doc in tools.store.documents(tools.workspace)
     ):
-        specialists.append(_template_reviewer(tools, model, template_id))
+        specialists.append(_template_reviewer(tools, model, template_id, cancellation))
     # Deep Agents requires this middleware for its state schema. Register no model file tools.
     filesystem = FilesystemMiddleware(
         tool_token_limit_before_evict=None, human_message_token_limit_before_evict=None
@@ -145,7 +154,7 @@ def build_agent(
         tools=tools.as_tools(),
         subagents=specialists,
         system_prompt=system_prompt,
-        middleware=[filesystem, FileDeliveryGuard(tools)],
+        middleware=[*cancellation, filesystem, FileDeliveryGuard(tools)],
         checkpointer=checkpointer,
         name="folio",
     )

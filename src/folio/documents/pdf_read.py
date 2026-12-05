@@ -1,0 +1,68 @@
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+from pypdf import PdfReader, apply_configuration
+from pypdf.errors import LimitReachedError
+
+MAX_PDF_PAGES = 500
+_MAX_STREAM_BYTES = 20 * 1024 * 1024
+_BLOCK_CHARS = 2_000
+
+
+def _page_blocks(text: str) -> Iterator[str]:
+    start = 0
+    while start < len(text):
+        end = min(start + _BLOCK_CHARS, len(text))
+        if end < len(text):
+            newline = text.rfind("\n", start + _BLOCK_CHARS // 2, end)
+            if newline != -1:
+                end = newline + 1
+        yield text[start:end]
+        start = end
+
+
+def read_pdf(path: Path, add: Callable[[str, str], None], max_text: int) -> None:
+    """Index the PDF text layer using physical page numbers and stable block offsets."""
+    remaining = max_text
+    visited = 0
+
+    def count_text(text, *_):
+        nonlocal visited
+        visited += len(text)
+        if visited > remaining:
+            raise ValueError("PDF 字数超出解析上限")
+
+    try:
+        with (
+            apply_configuration(
+                page_tree_maximum_entries=2 * MAX_PDF_PAGES + 1,
+                maximum_declared_stream_length=_MAX_STREAM_BYTES,
+                array_based_stream_maximum_output_length=_MAX_STREAM_BYTES,
+                zlib_maximum_output_length=_MAX_STREAM_BYTES,
+                lzw_maximum_output_length=_MAX_STREAM_BYTES,
+                run_length_maximum_output_length=_MAX_STREAM_BYTES,
+                brotli_maximum_output_length=_MAX_STREAM_BYTES,
+                stream_decoding_work_maximum_length=2 * _MAX_STREAM_BYTES,
+                stream_parsing_work_maximum_count=300_000,
+            ),
+            path.open("rb") as file,
+        ):
+            if file.read(5) != b"%PDF-":
+                raise ValueError("无效的 PDF 文件头")
+            file.seek(0)
+            with PdfReader(file) as reader:
+                if reader.is_encrypted:
+                    raise ValueError("请先移除 PDF 密码保护再上传")
+                if len(reader.pages) > MAX_PDF_PAGES:
+                    raise ValueError(f"PDF 页数超过 {MAX_PDF_PAGES} 页上限")
+                for page_num, page in enumerate(reader.pages, 1):
+                    visited = 0
+                    text = page.extract_text(visitor_text=count_text)
+                    # The parser can swallow visitor exceptions inside embedded form objects.
+                    if max(visited, len(text)) > remaining:
+                        raise ValueError("PDF 字数超出解析上限")
+                    remaining -= len(text)
+                    for block_num, block in enumerate(_page_blocks(text.strip())):
+                        add(f"page:{page_num}/block:{block_num}", block)
+    except LimitReachedError as exc:
+        raise ValueError("PDF 结构或内容超出解析上限") from exc

@@ -223,7 +223,7 @@ export function WorkspaceView({
         type="file"
         multiple
         ref={library.sourceInput}
-        accept=".docx,.xlsx,.md,.txt"
+        accept=".docx,.xlsx,.md,.txt,.pdf"
         onChange={(event) =>
           event.target.files && library.upload(event.target.files, "source")
         }
@@ -232,7 +232,7 @@ export function WorkspaceView({
         hidden
         type="file"
         ref={library.templateInput}
-        accept=".docx,.xlsx,.txt,.md"
+        accept=".docx,.xlsx"
         onChange={(event) =>
           event.target.files && library.upload(event.target.files, "template")
         }

@@ -264,7 +264,7 @@ def test_queued_classification_keeps_its_settings_snapshot(tmp_path, monkeypatch
 def test_running_task_blocks_config_changes(tmp_path, monkeypatch):
     started, release = Event(), Event()
 
-    def run_task(store, workspace, task_id, queued_at, settings, model):
+    def run_task(store, workspace, task_id, queued_at, settings, model, cancellation):
         store.set_task(task_id, "running")
         started.set()
         assert release.wait(5)

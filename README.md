@@ -1,6 +1,6 @@
 # Folio · 基于大语言模型的文档理解与多源数据融合系统
 
-面向校园申报与多源材料复用场景的个人文档工作台（金陵科技学院软件工程综合课设）。基于 **Deep Agents** 编排架构构建，支持上传 `DOCX / XLSX / MD / TXT` 多源非结构化与半结构化资料，通过自然语言完成**文档智能编辑排版**、**非结构化关键信息提取入库**以及**Word/Excel 模板填写与自定义汇总制表**。
+面向校园申报与多源材料复用场景的个人文档工作台（金陵科技学院软件工程综合课设）。基于 **Deep Agents** 编排架构构建，支持上传 `DOCX / XLSX / MD / TXT / PDF` 多源非结构化与半结构化资料，通过自然语言完成**文档智能编辑排版**、**非结构化关键信息提取入库**以及**Word/Excel 模板填写与自定义汇总制表**。
 
 ## 三大核心模块与已实现能力
 
@@ -12,6 +12,7 @@
    - 导入文档时自动识别文档类别（项目课题记录、竞赛成果、课程成绩、申报登记模板等）及包含的数据类型（表格结构、日期时间、数值指标、编号标识、联系方式）。
    - 提供异步智能分类识别接口 `POST /api/workspaces/{w}/classify`，支持结合大模型细化文档类别与结构摘要。
    - 提取结果经原文逐字引用核查后持久化至 SQLite `extractions` 数据表，支持按字段检索、回跳高亮原文位置及一键导出标准 `提取数据台账.xlsx`。
+   - PDF 资料可在原件和解析文本预览之间切换。可提取文本按页定位、检索和引用，纯扫描件可查看原件。
 3. **表格自定义数据填写与汇总生成模块**
    - 支持 Word 表格/行内占位符与 Excel 单元格填写，支持 `{{字段}}`、`____` 占位符及多行动态续写，严格保护原有表头标签、合并区域与公式（如 `=SUM`、`=AVERAGE`）。
    - 支持在无预设模板时按用户要求直接从多源资料生成格式严谨、列宽自适应的 `.xlsx` 或 `.docx` 汇总表格（`generate_table`）。
@@ -63,6 +64,7 @@ uv run uvicorn folio.api:app --host 127.0.0.1 --port 8000
 | GET / PUT / DELETE | `/api/workspaces/{w}/memories[/{id}]` | 管理跨对话生效的个人常用信息与填表偏好 |
 | GET / POST / DELETE | `/api/workspaces/{w}/conversations[/{id}]` | 管理持久化多轮会话与历史记录 |
 | POST | `/api/workspaces/{w}/tasks` | 异步提交填表、制表、提取或文档编辑任务（返回 202） |
+| POST | `/api/workspaces/{w}/tasks/{id}/cancel` | 停止排队或运行中的任务，返回任务当前状态 |
 | GET | `/api/workspaces/{w}/tasks/{id}` | 查询任务状态、耗时（`duration_ms`）、回复与生成文件 |
 | GET | `/api/workspaces/{w}/tasks/{id}/events?after=0` | 按序号增量获取主/子 Agent 工具调用轨迹 |
 | GET | `/api/workspaces/{w}/artifacts/{id}[/download]` | 预览生成文件与原文依据报告 / 下载生成文件 |
@@ -72,8 +74,8 @@ uv run uvicorn folio.api:app --host 127.0.0.1 --port 8000
 ```text
 src/folio/
   agent.py         Deep Agents 编排配置、子 Agent 边界与高效执行提示词
-  tools.py         十大领域工具、混合检索、逐字引用校验与入库落盘
-  documents.py     四格式结构化解析、类型识别、模板写回、汇总制表与中文排版
+  tools/           八个自定义工具、混合检索、逐字引用校验与入库落盘
+  documents/       五种格式的结构化解析、类型识别、模板写回、汇总制表与中文排版
   campus_seed.py   纯校园场景（大创/竞赛/成绩/通讯录）四格式样本与双模板生成
   store.py         SQLite 持久化（资料、记忆、提取台账、异步分类、会话与事件）
   api.py           FastAPI 异步服务、智能分类接口、台账导出与静态前端托管

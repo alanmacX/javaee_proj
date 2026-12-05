@@ -5,6 +5,7 @@ import {
   Paperclip,
   PenLine,
   Sparkles,
+  Square,
   X,
 } from "lucide-react";
 import { useLayoutEffect, type RefObject } from "react";
@@ -16,6 +17,7 @@ import { DocIcon } from "../library/documentLabels";
 type ComposerProps = {
   hasTasks: boolean;
   active: boolean;
+  stopping: boolean;
   templates: Doc[];
   editableDoc?: Doc;
   templateId: string;
@@ -30,11 +32,13 @@ type ComposerProps = {
   upload: (files: FileList, role: "source") => void;
   focusComposer: () => void;
   send: () => void;
+  stop: () => void;
 };
 
 export function Composer({
   hasTasks,
   active,
+  stopping,
   templates,
   editableDoc,
   templateId,
@@ -49,6 +53,7 @@ export function Composer({
   upload,
   focusComposer,
   send,
+  stop,
 }: ComposerProps) {
   useLayoutEffect(() => {
     const input = composerRef.current;
@@ -198,12 +203,14 @@ export function Composer({
           </div>
           <button
             className="send-button"
-            aria-label="发送"
-            title="发送"
-            disabled={!draft.trim() || sending || !!active || uploading}
-            onClick={send}
+            aria-label={active ? "停止任务" : "发送"}
+            title={active ? (stopping ? "正在停止…" : "停止任务") : "发送"}
+            disabled={active ? stopping : !draft.trim() || sending || uploading}
+            onClick={active ? stop : send}
           >
-            {sending || active ? (
+            {active ? (
+              <Square size="var(--icon-sm)" fill="currentColor" />
+            ) : sending ? (
               <LoaderCircle size="var(--icon-md)" className="spin" />
             ) : (
               <ArrowUp size="var(--icon-md)" />

@@ -1,13 +1,14 @@
 import logging
 import sqlite3
-from contextlib import closing
+from contextlib import ExitStack, closing
 from time import perf_counter
 
 from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.graph import END
 
 from folio.agent import build_agent
 from folio.config import Settings
-from folio.services.runtime import Runtime
+from folio.services.runtime import Runtime, TaskCancellation
 from folio.store import Store
 from folio.tools import DocumentTools
 
@@ -27,6 +28,7 @@ def submit_task(
     clear_template: bool,
 ):
     store = runtime.store
+    cancellation = TaskCancellation()
 
     def create_task():
         task = store.create_task(
@@ -48,8 +50,9 @@ def submit_task(
         task = runtime.enqueue(
             create_task,
             lambda task, queued_at: run_task(
-                store, workspace, task["id"], queued_at, settings, runtime.model
+                store, workspace, task["id"], queued_at, settings, runtime.model, cancellation
             ),
+            cancellation=cancellation,
         )
 
     if task["conversation_id"]:
@@ -75,90 +78,130 @@ def _friendly_task_error(exc: Exception) -> str:
     return "模型请求失败，请检查接口配置或查看终端日志"
 
 
+def _restore_cancelled_checkpoint(cancellation, agent, checkpointer, config, previous):
+    if not cancellation.requested.is_set():
+        return
+    # An interrupted turn may leave tool calls without matching responses.
+    if previous is None:
+        checkpointer.delete_thread(config["configurable"]["thread_id"])
+    else:
+        agent.update_state(previous.config, None, as_node=END)
+
+
+def _execute_task(store, task, settings, model, cancellation, resources):
+    cancellation.check()
+    workspace, task_id = task["workspace"], task["id"]
+    tools = DocumentTools(store, workspace, task_id)
+    context = tools.task_context(task["template_id"], task["conversation_id"])
+    context["confirmed_memories"] = [
+        {key: memory[key] for key in ("label", "value", "document_id")}
+        for memory in store.memories(workspace)
+    ]
+    connection = resources.enter_context(
+        closing(sqlite3.connect(store.root / "checkpoints.sqlite", check_same_thread=False))
+    )
+    checkpointer = SqliteSaver(connection)
+    agent = build_agent(
+        settings,
+        tools,
+        checkpointer,
+        model=model,
+        task_context=context,
+        check_cancelled=cancellation.check,
+    )
+    config = {
+        "configurable": {"thread_id": task["conversation_id"] or task_id},
+        "recursion_limit": settings.max_steps,
+    }
+    resources.callback(
+        _restore_cancelled_checkpoint,
+        cancellation,
+        agent,
+        checkpointer,
+        config,
+        checkpointer.get_tuple(config),
+    )
+    cancellation.check()
+    with closing(
+        agent.stream(
+            {"messages": [{"role": "user", "content": task["request"]}]},
+            config,
+            stream_mode="updates",
+            subgraphs=True,
+        )
+    ) as updates:
+        for namespace, update in updates:
+            cancellation.check()
+            for payload in update.values():
+                if not isinstance(payload, dict):
+                    continue
+                for message in payload.get("messages", []):
+                    if message.type == "ai":
+                        if message.content and not namespace:
+                            store.event(task_id, "assistant_message", {"text": message.content})
+                        for call in message.tool_calls:
+                            if call["name"] == "task":
+                                store.event(task_id, "delegation", call["args"])
+    cancellation.check()
+    state = agent.get_state(config).values
+    return {
+        "message": state["messages"][-1].content,
+        "artifacts": store.artifacts(workspace, task_id),
+    }
+
+
 def run_task(
-    store: Store, workspace: str, task_id: str, queued_at: float, settings: Settings, model
+    store: Store,
+    workspace: str,
+    task_id: str,
+    queued_at: float,
+    settings: Settings,
+    model,
+    cancellation: TaskCancellation,
 ):
     started_at = perf_counter()
-    logger.info(
-        "Task started workspace=%s task_id=%s queue_ms=%.1f",
+    result = failure = None
+    with ExitStack() as resources:
+        try:
+            with cancellation.lock:
+                if not store.start_task(task_id):
+                    return
+            logger.info(
+                "Task started workspace=%s task_id=%s queue_ms=%.1f",
+                workspace,
+                task_id,
+                (started_at - queued_at) * 1000,
+            )
+            task = store.task(workspace, task_id)
+            result = _execute_task(store, task, settings, model, cancellation, resources)
+        except Exception as exc:
+            failure = exc
+
+        with cancellation.lock:
+            try:
+                resources.close()
+            except Exception as exc:
+                logger.exception("Task cleanup failed workspace=%s task_id=%s", workspace, task_id)
+                failure = exc
+
+            finished_at = perf_counter()
+            elapsed_ms = int((finished_at - started_at) * 1000)
+            if cancellation.requested.is_set():
+                status, result, error = "cancelled", None, None
+            elif failure is not None:
+                status, result, error = "failed", None, _friendly_task_error(failure)
+            else:
+                status, error = "completed", None
+                result["duration_ms"] = elapsed_ms
+            store.finish_task(task_id, status, result=result, error=error, duration_ms=elapsed_ms)
+
+    logger.log(
+        logging.ERROR if status == "failed" else logging.INFO,
+        "Task %s workspace=%s task_id=%s duration_ms=%d total_ms=%.1f",
+        status,
         workspace,
         task_id,
-        (started_at - queued_at) * 1000,
+        elapsed_ms,
+        (finished_at - queued_at) * 1000,
+        exc_info=failure if status == "failed" else None,
     )
-    try:
-        task = store.task(workspace, task_id)
-        store.set_task(task_id, "running")
-        store.event(task_id, "status", {"status": "running"})
-        tools = DocumentTools(store, workspace, task_id)
-        prompt = task["request"]
-        context = tools.task_context(task["template_id"], task["conversation_id"])
-        context["confirmed_memories"] = [
-            {key: memory[key] for key in ("label", "value", "document_id")}
-            for memory in store.memories(workspace)
-        ]
-        # The SQLite context manages transactions; closing releases the file handle.
-        with (
-            closing(
-                sqlite3.connect(store.root / "checkpoints.sqlite", check_same_thread=False)
-            ) as conn,
-            conn,
-        ):
-            agent = build_agent(
-                settings,
-                tools,
-                SqliteSaver(conn),
-                model=model,
-                task_context=context,
-            )
-            config = {
-                "configurable": {"thread_id": task["conversation_id"] or task_id},
-                "recursion_limit": settings.max_steps,
-            }
-            for namespace, update in agent.stream(
-                {"messages": [{"role": "user", "content": prompt}]},
-                config,
-                stream_mode="updates",
-                subgraphs=True,
-            ):
-                for payload in update.values():
-                    if not isinstance(payload, dict):
-                        continue
-                    for message in payload.get("messages", []):
-                        if message.type == "ai":
-                            if message.content and not namespace:
-                                store.event(task_id, "assistant_message", {"text": message.content})
-                            for call in message.tool_calls:
-                                if call["name"] == "task":
-                                    store.event(task_id, "delegation", call["args"])
-            state = agent.get_state(config).values
-            elapsed_ms = int((perf_counter() - started_at) * 1000)
-            result = {
-                "message": state["messages"][-1].content,
-                "artifacts": store.artifacts(workspace, task_id),
-                "duration_ms": elapsed_ms,
-            }
-        store.finish_task(task_id, "completed", result=result, duration_ms=elapsed_ms)
-    except Exception as exc:
-        finished_at = perf_counter()
-        logger.exception(
-            "Task failed workspace=%s task_id=%s duration_ms=%.1f total_ms=%.1f",
-            workspace,
-            task_id,
-            (finished_at - started_at) * 1000,
-            (finished_at - queued_at) * 1000,
-        )
-        store.finish_task(
-            task_id,
-            "failed",
-            error=_friendly_task_error(exc),
-            duration_ms=int((finished_at - started_at) * 1000),
-        )
-    else:
-        finished_at = perf_counter()
-        logger.info(
-            "Task completed workspace=%s task_id=%s duration_ms=%.1f total_ms=%.1f",
-            workspace,
-            task_id,
-            (finished_at - started_at) * 1000,
-            (finished_at - queued_at) * 1000,
-        )

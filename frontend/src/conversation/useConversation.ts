@@ -41,6 +41,7 @@ export function useConversation({
   const [templateId, setTemplateId] = useState("");
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [stoppingIds, setStoppingIds] = useState<string[]>([]);
   const [removalTarget, setRemovalTarget] = useState<Conversation | null>(null);
   const [removing, setRemoving] = useState(false);
   const [removalError, setRemovalError] = useState("");
@@ -49,6 +50,7 @@ export function useConversation({
   const freshConversation = useRef("");
   const conversationKey = `folio.conversation.${scope.id}`;
   const active = tasks.find(running);
+  const stopping = !!active && stoppingIds.includes(active.id);
   const latestTask = tasks.at(-1);
   const outputs = tasks.flatMap((task) => task.artifacts || []);
   const currentTitle =
@@ -60,10 +62,7 @@ export function useConversation({
     latestTask,
     refreshResources,
     fail,
-    onTask: (updated) =>
-      setTasks((old) =>
-        old.map((task) => (task.id === updated.id ? updated : task)),
-      ),
+    onTask: updateTask,
     onRunning: (taskId) =>
       setTasks((old) =>
         old.map((task) =>
@@ -79,6 +78,23 @@ export function useConversation({
         ),
       ),
   });
+
+  function clearStopping(taskId: string) {
+    setStoppingIds((old) =>
+      old.includes(taskId) ? old.filter((id) => id !== taskId) : old,
+    );
+  }
+
+  function updateTask(updated: Task) {
+    if (!running(updated)) clearStopping(updated.id);
+    setTasks((old) =>
+      old.map((task) =>
+        task.id === updated.id && (running(task) || !running(updated))
+          ? updated
+          : task,
+      ),
+    );
+  }
 
   useEffect(() => {
     if (restored.current || loading || scope.signal.aborted) return;
@@ -231,10 +247,29 @@ export function useConversation({
     }
   }
 
+  async function stop() {
+    if (!active || stopping || scope.signal.aborted) return;
+    const { id } = active;
+    setStoppingIds((old) => [...old, id]);
+    clearError();
+    try {
+      const task = await workspaceRequest<Task>(scope, `/tasks/${id}/cancel`, {
+        method: "POST",
+      });
+      if (!scope.signal.aborted && !running(task)) updateTask(task);
+    } catch (error) {
+      if (!scope.signal.aborted) {
+        clearStopping(id);
+        fail(error);
+      }
+    }
+  }
+
   return {
     selected,
     tasks,
     active,
+    stopping,
     latestTask,
     outputs,
     sending,
@@ -255,5 +290,6 @@ export function useConversation({
     },
     forgetTemplate,
     send,
+    stop,
   };
 }

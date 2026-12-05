@@ -47,8 +47,10 @@ export function ConversationPage({
     setDraft,
     setTemplateId,
     active,
+    stopping,
     sending,
     send,
+    stop,
   } = conversation;
   const { templates, sources, memories } = resources;
   const {
@@ -74,6 +76,7 @@ export function ConversationPage({
             scope={scope}
             tasks={tasks}
             eventHistory={eventHistory}
+            stoppingTaskId={stopping && active ? active.id : undefined}
             openPreview={openPreview}
             continueArtifact={continueArtifact}
             setDraft={setDraft}
@@ -103,6 +106,7 @@ export function ConversationPage({
       <Composer
         hasTasks={hasTasks}
         active={!!active}
+        stopping={stopping}
         templates={templates}
         editableDoc={editableDoc}
         templateId={templateId}
@@ -117,6 +121,7 @@ export function ConversationPage({
         upload={upload}
         focusComposer={focusComposer}
         send={send}
+        stop={stop}
       />
     </>
   );

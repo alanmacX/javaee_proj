@@ -7,7 +7,7 @@ from typing import Literal
 
 from openpyxl.utils import get_column_letter
 
-from folio.documents import SUPPORTED, generate_summary_table
+from folio.documents import TEMPLATE_FORMATS, generate_summary_table
 from folio.documents.docx_edit import edit_docx
 from folio.documents.docx_write import write_docx
 from folio.documents.metadata import scalar_type
@@ -17,6 +17,8 @@ from folio.store import uid
 from folio.tools.evidence import verify_citations
 from folio.tools.models import Patch, RowBatch, SummaryRow
 from folio.tools.source_rows import read_source_rows
+
+_FILLABLE_FORMATS = TEMPLATE_FORMATS | {".md", ".txt"}
 
 
 def _display_name(title: str):
@@ -51,9 +53,9 @@ class WriteOperations:
             raise ValueError("请提供至少一个填写位置或行批次")
         document = self.store.document(self.workspace, template_id, with_blocks=False)
         original = Path(document["path"])
-        if document["role"] == "archived" or original.suffix not in SUPPORTED:
-            raise ValueError("表单须为工作区中的可用文件")
-        if batches and original.suffix not in {".xlsx", ".docx"}:
+        if document["role"] == "archived" or original.suffix not in _FILLABLE_FORMATS:
+            raise ValueError("表单须为工作区中可填写的文件")
+        if batches and original.suffix not in TEMPLATE_FORMATS:
             raise ValueError("行批次仅支持 Excel 或 Word 表格")
         if any((batch.sheet is not None) != (original.suffix == ".xlsx") for batch in batches):
             raise ValueError("行批次目标类型与表单格式不一致")
@@ -64,7 +66,7 @@ class WriteOperations:
             prior = json.loads(base["report"])
             source = Path(base["path"])
             if (
-                original.suffix not in {".xlsx", ".docx"}
+                original.suffix not in TEMPLATE_FORMATS
                 or source.suffix != original.suffix
                 or prior.get("kind") != "template_fill"
                 or prior.get("template_id") != template_id

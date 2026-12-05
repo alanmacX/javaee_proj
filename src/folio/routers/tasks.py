@@ -42,6 +42,12 @@ def get_task(workspace: str, task_id: str, runtime: RuntimeDep):
     return task_detail(runtime.store, workspace, task_id)
 
 
+@router.post("/tasks/{task_id}/cancel")
+def cancel_task(workspace: str, task_id: str, runtime: RuntimeDep):
+    runtime.request_task_cancel(workspace, task_id)
+    return task_detail(runtime.store, workspace, task_id)
+
+
 @router.get("/tasks/{task_id}/stream")
 async def stream_task(
     workspace: str, task_id: str, request: Request, runtime: RuntimeDep, after: int = 0

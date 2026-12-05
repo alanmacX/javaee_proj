@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Block } from "./api";
+import { addressLabel } from "./library/documentLabels";
 import type { CiteSelection } from "./preview/CiteBar";
 
 function columnIndex(label: string) {
@@ -248,7 +249,7 @@ export function DocumentContent({
             onClick={(e) => selectBlockAt(index, e.shiftKey)}
             className={`block-row ${isHighlighted(block.address) ? "highlighted" : ""} ${isSelected(block.address) ? "selected-cite" : ""} ${onSelect ? "citeable" : ""}`}
           >
-            <code>{block.address}</code>
+            <code title={block.address}>{addressLabel(block.address)}</code>
             <span>{block.text || <em className="empty-cell">—</em>}</span>
           </div>
         ))}

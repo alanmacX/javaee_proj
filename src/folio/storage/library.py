@@ -116,14 +116,17 @@ class DocumentRecords:
         return sorted(results, key=lambda hit: hit["score"], reverse=True)[:limit]
 
     def add_document(self, workspace: str, name: str, role: str, content: bytes):
-        from folio.documents import parse
+        from folio.documents import TEMPLATE_FORMATS, parse
         from folio.documents.metadata import structural_metadata
 
         self.workspace(workspace)
+        suffix = Path(name).suffix.lower()
+        if role == "template" and suffix not in TEMPLATE_FORMATS:
+            raise ValueError("待填模板仅支持 .docx、.xlsx 格式")
         document = uid()
         directory = self.root / workspace / "documents"
         directory.mkdir(parents=True, exist_ok=True)
-        path = directory / (document + Path(name).suffix.lower())
+        path = directory / (document + suffix)
         path.write_bytes(content)
         try:
             blocks = parse(path)

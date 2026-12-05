@@ -42,9 +42,9 @@ export function PreviewDialog({
   onUseTemplate,
   onCite,
 }: PreviewProps) {
-  const [previewTab, setPreviewTab] = useState<"content" | "evidence">(
-    target.kind === "artifact" ? "evidence" : "content",
-  );
+  const [previewTab, setPreviewTab] = useState<
+    "original" | "content" | "evidence" | null
+  >(null);
   const [pageOffset, setOffset] = useState<number | null>(null);
   const [citeSelection, setCiteSelection] = useState<CiteSelection | null>(
     null,
@@ -56,6 +56,19 @@ export function PreviewDialog({
     pageOffset,
   );
   const base = scope.base;
+  const source =
+    target.kind === "document"
+      ? docs.find((doc) => doc.id === target.id)
+      : undefined;
+  const name = preview?.name ?? source?.name;
+  const isPdf =
+    target.kind === "document" && !!name?.toLowerCase().endsWith(".pdf");
+  const documentTab = isPdf && !target.address ? "original" : "content";
+  const tab =
+    previewTab ?? (target.kind === "artifact" ? "evidence" : documentTab);
+  const showOriginal = isPdf && tab === "original";
+  const showContent = !showOriginal && (!preview?.report || tab === "content");
+  const pdfPage = target.address?.match(/^page:(\d+)\/block:\d+$/)?.[1];
   const scroll = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!preview || !target.address) return;
@@ -67,12 +80,12 @@ export function PreviewDialog({
         (node) => node.dataset.address === target.address,
       );
     match?.scrollIntoView({ block: "center" });
-  }, [preview, target.address, previewTab]);
+  }, [preview, target.address, tab]);
 
   return (
     <Sheet kind="preview" onDismiss={closePreview}>
       <section
-        className="preview-dialog"
+        className={`preview-dialog${isPdf ? " pdf-preview" : ""}`}
         role="dialog"
         aria-modal="true"
         aria-label="预览"
@@ -84,7 +97,7 @@ export function PreviewDialog({
             </button>
           )}
           <div>
-            <h2>{preview?.name || "加载中…"}</h2>
+            <h2>{name || "加载中…"}</h2>
           </div>
           <button
             className="icon-button"
@@ -94,24 +107,35 @@ export function PreviewDialog({
             <X size="var(--icon-md)" />
           </button>
         </div>
-        {preview?.report && (
+        {(isPdf || preview?.report) && (
           <div className="preview-tabs" role="group" aria-label="视图切换">
             <button
-              aria-pressed={previewTab === "evidence"}
-              onClick={() => setPreviewTab("evidence")}
+              aria-pressed={tab === (isPdf ? "original" : "evidence")}
+              onClick={() => setPreviewTab(isPdf ? "original" : "evidence")}
             >
-              {preview.report.operations?.length ? "修改记录" : "来源"}
+              {isPdf
+                ? "原件"
+                : preview?.report?.operations?.length
+                  ? "修改记录"
+                  : "来源"}
             </button>
             <button
-              aria-pressed={previewTab === "content"}
+              aria-pressed={tab === "content"}
               onClick={() => setPreviewTab("content")}
             >
-              正文
+              {isPdf ? "解析文本" : "正文"}
             </button>
           </div>
         )}
         <div className="preview-scroll" ref={scroll}>
-          {previewError ? (
+          {showOriginal ? (
+            <iframe
+              className="pdf-preview-frame"
+              title={`${name} · PDF 原件`}
+              src={`${base}/documents/${target.id}/download?inline=true${pdfPage ? `#page=${pdfPage}` : ""}`}
+              tabIndex={0}
+            />
+          ) : previewError ? (
             <p role="alert" className="inline-error">
               {previewError}
             </p>
@@ -122,7 +146,7 @@ export function PreviewDialog({
             </div>
           ) : (
             <>
-              {preview.report && previewTab === "evidence" && (
+              {preview.report && tab === "evidence" && (
                 <EvidenceReport
                   report={preview.report}
                   name={preview.name}
@@ -132,7 +156,7 @@ export function PreviewDialog({
                   continueArtifact={continueArtifact}
                 />
               )}
-              {(!preview.report || previewTab === "content") &&
+              {showContent &&
                 (preview.blocks.length ? (
                   <DocumentContent
                     blocks={preview.blocks}
@@ -141,35 +165,34 @@ export function PreviewDialog({
                     onSelect={onCite ? setCiteSelection : undefined}
                   />
                 ) : (
-                  <p className="panel-empty">无内容</p>
+                  <p className="panel-empty">
+                    {isPdf ? "无可提取文本" : "无内容"}
+                  </p>
                 ))}
             </>
           )}
         </div>
-        {onCite &&
-          preview &&
-          (!preview.report || previewTab === "content") &&
-          preview.blocks.length > 0 && (
-            <CiteBar
-              selection={citeSelection}
-              onClear={() => setCiteSelection(null)}
-              onSubmit={(comment) => {
-                if (!citeSelection) return;
-                const formatted = formatCiteText(
-                  preview.name,
-                  target.id,
-                  target.kind,
-                  citeSelection,
-                  comment,
-                );
-                setCiteSelection(null);
-                onCite(formatted);
-              }}
-            />
-          )}
+        {onCite && preview && showContent && preview.blocks.length > 0 && (
+          <CiteBar
+            selection={citeSelection}
+            onClear={() => setCiteSelection(null)}
+            onSubmit={(comment) => {
+              if (!citeSelection) return;
+              const formatted = formatCiteText(
+                preview.name,
+                target.id,
+                target.kind,
+                citeSelection,
+                comment,
+              );
+              setCiteSelection(null);
+              onCite(formatted);
+            }}
+          />
+        )}
         <div className="preview-footer">
           <div>
-            {preview && preview.total > 50 && (
+            {preview && !showOriginal && preview.total > 50 && (
               <>
                 <button
                   className="icon-button"
@@ -197,8 +220,7 @@ export function PreviewDialog({
               </>
             )}
           </div>
-          {target.kind === "document" &&
-          docs.find((d) => d.id === target.id)?.role === "template" ? (
+          {source?.role === "template" ? (
             <button
               className="primary"
               onClick={() => onUseTemplate(target.id)}

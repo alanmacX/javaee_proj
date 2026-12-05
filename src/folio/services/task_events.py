@@ -13,7 +13,9 @@ async def task_event_stream(
     store = runtime.store
     task = await run_in_threadpool(store.task, workspace, task_id)
     conversation_id = task["conversation_id"]
-    job = await run_in_threadpool(runtime.titles.schedule, workspace, conversation_id)
+    job = None
+    if task["status"] != "cancelled":
+        job = await run_in_threadpool(runtime.titles.schedule, workspace, conversation_id)
     cursor = max(after, int(resume) if resume.isdecimal() and len(resume) < 19 else 0)
 
     def message(kind, payload, sequence=None):
@@ -46,7 +48,7 @@ async def task_event_stream(
                         result["result"].pop("artifacts", None)
                     yield message("task", result)
                     status_sent = True
-                if job is None or job.done():
+                if current["status"] == "cancelled" or job is None or job.done():
                     if conversation_id:
                         session = await run_in_threadpool(
                             store.conversation, workspace, conversation_id

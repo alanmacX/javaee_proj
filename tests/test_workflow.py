@@ -1,6 +1,8 @@
 import urllib.error
+from io import BytesIO
 
 import pytest
+from docx import Document
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from workflow_support import ScriptedModel, call, template, wait_task
@@ -90,6 +92,10 @@ def test_specialist_delegation_uses_read_only_tools(tmp_path):
 
 
 def test_template_reviewer_has_only_a_scoped_read_tool(tmp_path):
+    form = Document()
+    form.add_paragraph("Selected template: ____")
+    content = BytesIO()
+    form.save(content)
     model = ScriptedModel(model="deepseek-chat", api_key="test")
     model.responses = [
         call(
@@ -111,7 +117,7 @@ def test_template_reviewer_has_only_a_scoped_read_tool(tmp_path):
         selected = client.post(
             base + "/documents",
             data={"role": "template"},
-            files={"file": ("selected.txt", b"Selected template: ____")},
+            files={"file": ("selected.docx", content.getvalue())},
         ).json()
         task = client.post(
             base + "/tasks",
@@ -283,7 +289,7 @@ def test_configuration_and_invalid_uploads(tmp_path):
             == 422
         )
         assert (
-            client.post(base + "/documents", files={"file": ("bad.pdf", b"pdf")}).status_code == 415
+            client.post(base + "/documents", files={"file": ("bad.pdf", b"pdf")}).status_code == 422
         )
 
 
