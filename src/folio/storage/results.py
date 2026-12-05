@@ -191,6 +191,38 @@ class ResultRecords:
         item["items"] = json.loads(item["items"] or "[]")
         return item
 
+    def complete_classification(self, workspace: str, job_id: str, items: list[dict]):
+        """Publish effective document labels and the matching job result atomically."""
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            job = conn.execute(
+                "SELECT 1 FROM classifications WHERE workspace=? AND id=?", (workspace, job_id)
+            ).fetchone()
+            if job is None:
+                raise NotFoundError("未找到该分类识别任务")
+            for item in items:
+                changed = conn.execute(
+                    "UPDATE documents SET doc_type=?,data_types=?,summary=? "
+                    "WHERE workspace=? AND id=? AND role!='archived'",
+                    (item["doc_type"], json.dumps(item["data_types"], ensure_ascii=False),
+                     item["summary"], workspace, item["document_id"]),
+                )
+                if not changed.rowcount:
+                    raise NotFoundError("未找到所选的可分类资料")
+            conn.execute(
+                "UPDATE classifications SET status='completed',items=?,error=NULL "
+                "WHERE workspace=? AND id=?",
+                (json.dumps(items, ensure_ascii=False), workspace, job_id),
+            )
+
+    def migration_review(self, workspace: str):
+        self.workspace(workspace)
+        with self.connect() as conn:
+            return [dict(row) for row in conn.execute(
+                "SELECT kind,target,action,created_at FROM migration_review WHERE workspace=? "
+                "ORDER BY created_at,kind,target", (workspace,),
+            )]
+
     def artifact_summaries(self, workspace: str, task_ids: list[str]):
         if not task_ids:
             return []

@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { useLayoutEffect, type RefObject } from "react";
 
-import type { Doc } from "../api";
+import type { Artifact, Doc } from "../api";
 import { GlassSelect } from "../GlassSelect";
 import { DocIcon } from "../library/documentLabels";
 
@@ -18,6 +18,10 @@ type ComposerProps = {
   stopping: boolean;
   templates: Doc[];
   templateId: string;
+  baseArtifact: Pick<Artifact, "id" | "name"> | null;
+  clearBaseArtifact: () => void;
+  allowMemory: boolean;
+  setAllowMemory: (value: boolean) => void;
   draft: string;
   sending: boolean;
   uploading: boolean;
@@ -38,6 +42,10 @@ export function Composer({
   stopping,
   templates,
   templateId,
+  baseArtifact,
+  clearBaseArtifact,
+  allowMemory,
+  setAllowMemory,
   draft,
   sending,
   uploading,
@@ -77,6 +85,29 @@ export function Composer({
 
   return (
     <div className="composer-wrap">
+      {baseArtifact && (
+        <div className="attached-template">
+          <span title={baseArtifact.name}>续填底稿：{baseArtifact.name}</span>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="移除续填底稿"
+            disabled={sending}
+            onClick={clearBaseArtifact}
+          >
+            <X size="var(--icon-sm)" />
+          </button>
+        </div>
+      )}
+      <label className="memory-consent">
+        <input
+          type="checkbox"
+          checked={allowMemory}
+          disabled={sending || active}
+          onChange={(event) => setAllowMemory(event.target.checked)}
+        />
+        允许将本次告知的信息保存为常用信息
+      </label>
       <div
         className="composer"
         onDragOver={(e) => e.preventDefault()}
@@ -90,9 +121,7 @@ export function Composer({
           {templateId && (
             <div className="attached-template">
               <DocIcon name={templateName || ""} size="var(--icon-md)" />
-              <span title={templateName}>
-                {templateName || "已选待填表格"}
-              </span>
+              <span title={templateName}>{templateName || "已选待填表格"}</span>
               <button
                 type="button"
                 className="icon-button"

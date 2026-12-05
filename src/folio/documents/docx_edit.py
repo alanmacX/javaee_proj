@@ -42,6 +42,8 @@ def edit_docx(
     operations = []
     count = 0
     book = Document(source)
+    # All indices and scopes refer to the input document, even after inserting paragraphs.
+    input_paragraphs = list(book.paragraphs)
     has_style = any(
         option is not None
         for option in (
@@ -96,30 +98,30 @@ def edit_docx(
     targets = []
     target_desc = ""
     if paragraph is not None:
-        targets = book.paragraphs[paragraph : end + 1]
+        targets = input_paragraphs[paragraph : end + 1]
         target_desc = (
             f"第 {paragraph + 1} 段" if paragraph == end else f"第 {paragraph + 1}–{end + 1} 段"
         )
     elif scope:
         if scope == "title":
-            targets = book.paragraphs[:1]
+            targets = input_paragraphs[:1]
             target_desc = "文档主标题"
         elif scope == "headings":
             targets = [
                 p
-                for i, p in enumerate(book.paragraphs)
+                for i, p in enumerate(input_paragraphs)
                 if p.text.strip() and p.style.name.lower().startswith("heading")
             ]
             target_desc = "各级标题段落"
         elif scope == "body":
             targets = [
                 p
-                for i, p in enumerate(book.paragraphs)
+                for i, p in enumerate(input_paragraphs)
                 if i > 0 and p.text.strip() and not p.style.name.lower().startswith("heading")
             ]
             target_desc = "正文段落"
         elif scope == "all":
-            targets = [p for p in book.paragraphs if p.text.strip()]
+            targets = [p for p in input_paragraphs if p.text.strip()]
             target_desc = "全文段落"
         else:
             raise ValueError("scope 支持 title、headings、body、all")

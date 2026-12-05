@@ -2,6 +2,8 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
+from folio.documents.metadata import typed_value
+
 _TEXT_SLOT = re.compile(r"\{\{[^{}\r\n]+\}\}|_{2,}|［\s*］|\[\s*\]")
 
 
@@ -37,9 +39,7 @@ def text_form_structure(path: Path, limit: int = 40):
     return result
 
 
-def write_text_form(source, target, patches):
-    text, encoding = read_text(source)
-    lines = text.splitlines(keepends=True)
+def _text_updates(lines, patches):
     updates = defaultdict(dict)
     for patch in patches:
         address = patch["address"]
@@ -54,17 +54,39 @@ def write_text_form(source, target, patches):
             raise ValueError(f"位置不是可填写的空字段：{address}")
         if slot in updates[row]:
             raise ValueError(f"重复写入位置：{address}")
-        value = str(patch["value"])
-        if len(value.splitlines()) != 1:
+        value = str(typed_value(patch["value"], patch.get("data_type"), address))
+        if "\r" in value or "\n" in value:
             raise ValueError(f"纯文本字段须为单行：{address}")
         start, end = locations[slot]
+        if line[start:end]:
+            patch["placeholder"] = line[start:end]
         updates[row][slot] = start, end, value
+    return updates
+
+
+def _render_text(lines, updates):
+    lines = list(lines)
     for row, slots in updates.items():
         line = lines[row]
         for start, end, value in sorted(slots.values(), reverse=True):
             line = line[:start] + value + line[end:]
         lines[row] = line
-    output = "".join(lines)
+    return "".join(lines)
+
+
+def write_text_form(source, target, patches, *, original=None, prior_patches=()):
+    text, encoding = read_text(source)
+    original_text = read_text(original)[0] if original is not None else text
+    lines = original_text.splitlines(keepends=True)
+    prior = _text_updates(lines, prior_patches)
+    if _render_text(lines, prior) != text:
+        raise ValueError("续填文件与原待填表格及填写记录不一致，禁止覆盖")
+    updates = _text_updates(lines, patches)
+    for row, slots in updates.items():
+        if prior[row].keys() & slots.keys():
+            raise ValueError(f"禁止覆盖已有产物中的已填写位置：line:{row}/offset:0")
+        prior[row].update(slots)
+    output = _render_text(lines, prior)
     target.write_bytes(output.encode(encoding))
     if target.read_bytes().decode(encoding) != output:
         raise ValueError("纯文本表单写入校验失败")

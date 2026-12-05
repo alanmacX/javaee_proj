@@ -7,7 +7,12 @@ export type Doc = {
   data_types?: string[];
   summary?: string;
 };
-export type Citation = { document_id: string; address: string; quote: string };
+export type Citation = {
+  document_id: string;
+  address: string;
+  quote: string;
+  source_task_id?: string;
+};
 export type ArtifactValue = string | number | boolean;
 export type Patch = {
   address: string;
@@ -45,6 +50,7 @@ export type ArtifactVersion = Pick<Artifact, "id" | "name" | "download_url"> & {
 };
 export type Task = {
   id: string;
+  conversation_id?: string | null;
   request: string;
   status: string;
   result: { message: string; duration_ms?: number } | null;
@@ -139,6 +145,7 @@ export type AgentEvent = {
 export type Block = { address: string; text: string };
 export type ArtifactGridCell = {
   address: string | null;
+  placeholder?: string;
   value: string;
   colSpan: number;
   rowSpan: number;
@@ -149,6 +156,13 @@ export type ArtifactGridCell = {
   edit_value?: ArtifactValue;
   edit_prefix?: string;
   edit_suffix?: string;
+  edit_slots?: {
+    placeholder: string;
+    edit_value: ArtifactValue;
+    edit_type: string;
+    edit_prefix?: string;
+    edit_suffix?: string;
+  }[];
 };
 export type ArtifactGridData = {
   id: string;

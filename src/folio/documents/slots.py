@@ -89,3 +89,47 @@ def edit_metadata(value, kind, prefix="", suffix=""):
     if suffix:
         metadata["edit_suffix"] = suffix
     return metadata
+
+
+def revision_entries(previous, address):
+    prior = previous.get(address)
+    return prior.get("slots", [prior]) if prior is not None else []
+
+
+def selected_revision(previous, address, placeholder=""):
+    entries = revision_entries(previous, address)
+    matches = [entry for entry in entries if entry.get("placeholder", "") == placeholder]
+    if not placeholder and len(entries) == 1:
+        return entries[0]
+    if len(matches) == 1:
+        return matches[0]
+    if entries:
+        raise ValueError("该位置含多个已填字段，请指定唯一的 placeholder")
+    if placeholder:
+        raise ValueError("指定的已填字段不存在")
+    return None
+
+
+def multi_revision_span(current, original, entries, selected, render_value=None):
+    """Reconstruct the complete value before locating one previously filled field."""
+    if original is None:
+        raise ValueError("无法确认原有填写值的位置，禁止覆盖")
+    replacements = sorted(
+        ((slot_span(original, entry.get("placeholder", "")), entry) for entry in entries),
+        key=lambda item: item[0],
+    )
+    parts, offset, length, selected_span = [], 0, 0, None
+    for (start, end), entry in replacements:
+        if start < offset:
+            raise ValueError("填写记录中的占位符重叠")
+        prefix = original[offset:start]
+        value = str(entry["value"]) if render_value is None else render_value(entry)
+        parts.extend((prefix, value))
+        length += len(prefix)
+        if entry is selected:
+            selected_span = length, length + len(value)
+        length += len(value)
+        offset = end
+    if "".join(parts) + original[offset:] != current or selected_span is None:
+        raise ValueError("位置与原待填表格及填写记录不一致，禁止覆盖")
+    return selected_span

@@ -11,6 +11,7 @@ export type Target = {
   address?: string;
   offset?: number;
   showMissing?: boolean;
+  conversation_id?: string | null;
 };
 export type OpenPreview = (target: Target, back?: Target | "inspector") => void;
 type PreviewPage = Preview & { offset?: number };

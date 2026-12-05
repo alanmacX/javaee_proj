@@ -17,6 +17,9 @@ class TaskRecords:
         template: str | None,
         conversation: str | None = None,
         clear_template: bool = False,
+        *,
+        base_artifact_id: str | None = None,
+        allow_memory: bool = False,
     ):
         self.workspace(workspace)
         task = uid()
@@ -38,6 +41,16 @@ class TaskRecords:
                     raise NotFoundError("未找到该文档")
                 if doc["role"] != "template":
                     raise ValueError("所选文件不是有效的待填表格")
+            if base_artifact_id:
+                base = conn.execute(
+                    "SELECT t.conversation_id FROM artifacts a JOIN tasks t "
+                    "ON t.workspace=a.workspace AND t.id=a.task WHERE a.workspace=? AND a.id=?",
+                    (workspace, base_artifact_id),
+                ).fetchone()
+                if base is None:
+                    raise NotFoundError("未找到所选生成文件")
+                if base["conversation_id"] != conversation:
+                    raise ValueError("请在生成文件所属对话中继续补全")
             if conversation:
                 active = conn.execute(
                     "SELECT id FROM tasks WHERE workspace=? AND conversation_id=? "
@@ -53,11 +66,21 @@ class TaskRecords:
                     (title_preview(request), template, workspace, conversation),
                 )
             conn.execute(
-                "INSERT INTO tasks (id,workspace,request,template_id,conversation_id) "
-                "VALUES (?,?,?,?,?)",
-                (task, workspace, request, template, conversation),
+                "INSERT INTO tasks "
+                "(id,workspace,request,template_id,conversation_id,base_artifact_id,allow_memory) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (task, workspace, request, template, conversation, base_artifact_id, allow_memory),
             )
         return self.task(workspace, task)
+
+    def active_tasks(self, workspace: str):
+        self.workspace(workspace)
+        with self.connect() as conn:
+            ids = [row[0] for row in conn.execute(
+                "SELECT id FROM tasks WHERE workspace=? AND status IN ('queued','running') "
+                "ORDER BY rowid", (workspace,),
+            )]
+        return [self.task(workspace, task) for task in ids]
 
     def task(self, workspace: str, task: str):
         with self.connect() as conn:

@@ -31,6 +31,7 @@ async def upload(
     runtime: RuntimeDep,
     file: UploadFile = File(...),
     role: Literal["source", "template"] = Form("source"),
+    operation_id: str | None = Form(None, min_length=1, max_length=200),
 ):
     store = runtime.store
     await run_in_threadpool(store.workspace, workspace)
@@ -41,7 +42,9 @@ async def upload(
     content = await file.read(runtime.max_upload_bytes + 1)
     if len(content) > runtime.max_upload_bytes:
         raise HTTPException(413, "文件体积超出限制")
-    return await run_in_threadpool(upload_document, store, workspace, name, role, content)
+    return await run_in_threadpool(
+        upload_document, store, workspace, name, role, content, operation_id
+    )
 
 
 @router.get("/documents/{document_id}")

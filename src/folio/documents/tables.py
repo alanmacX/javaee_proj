@@ -123,7 +123,9 @@ def generate_summary_table(
         sheet.freeze_panes = "A3"
         book.save(target)
         book.close()
-        with closing(load_workbook(target, read_only=True)) as verified:
+        # Eager loading closes the underlying ZIP stream before validation can fail.
+        # A suspended read-only row generator otherwise retains a Windows file handle.
+        with closing(load_workbook(target)) as verified:
             written = verified[safe_sheet].iter_rows(
                 min_row=3, max_row=2 + len(rows), max_col=col_count
             )
@@ -133,7 +135,9 @@ def generate_summary_table(
                     expected = "" if raw is None else raw
                     if not same_cell_value(cell, expected):
                         address = f"{safe_sheet}!{get_column_letter(column + 1)}{index}"
-                        raise ValueError(f"生成 Excel 汇总表后回读失败：{address}")
+                        raise ValueError(
+                            f"生成 Excel 汇总表后回读失败：{address}；长编号请使用文本类型"
+                        )
     elif suffix == ".docx":
         doc = Document()
         heading = doc.add_paragraph()

@@ -90,7 +90,9 @@ def register_tools(ops, actor: str):
         Batches name an Excel sheet (one-based rows) or Word table index (zero-based rows)
         and exact target header labels. Use explicit rows with citations or a source region
         with an Excel sheet, inclusive row bounds, and column letters in target order.
-        Null skips a value. Continue the same Excel or Word template with base_artifact_id
+        For a derived numeric cell, set rows[].derivations[column_index] with its arithmetic
+        operation, cited inputs and units. Column indexes are zero-based in headers/values order.
+        Null skips a value. Continue the same Excel, Word, TXT or Markdown with base_artifact_id
         from the latest successful fill. Read the current structure and use its header_row
         and next_row for the shown header. Excel fills may also report validation.append_start.
         Report unfilled data in missing, including its full target cell address when known.
@@ -122,6 +124,9 @@ def register_tools(ops, actor: str):
     ) -> dict:
         """Generate a new Excel or Word table without a template, using cited data.
 
+        Direct numeric cells must match their quotes. Derived numeric cells require
+        rows[].derivations[column_index], using zero-based columns/values order, with
+        the arithmetic operation, cited numeric inputs, input units and output unit.
         Include the full target cell address in each missing entry when known.
         """
         return _receipt(
@@ -144,6 +149,8 @@ def register_tools(ops, actor: str):
         """Persist extracted fields with verbatim citations, optional type and record group.
 
         Set each field's address to its label. Choose data_type from the evidence if meaningful.
+        Direct numbers must occur in the quote. For arithmetic, provide derivation with
+        cited numeric inputs, their units, operation and output_unit; otherwise report missing.
         """
         return _receipt(
             execute(

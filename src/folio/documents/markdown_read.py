@@ -12,9 +12,25 @@ def _split_table_row(line: str) -> list[str]:
     stripped = line.strip()
     if stripped.startswith("|"):
         stripped = stripped[1:]
-    if stripped.endswith("|"):
-        stripped = stripped[:-1]
-    return [cell.strip() for cell in stripped.split("|")]
+    cells, current = [], []
+    index = 0
+    while index < len(stripped):
+        char = stripped[index]
+        if char == "\\" and index + 1 < len(stripped):
+            following = stripped[index + 1]
+            if following in "\\|":
+                current.append(following)
+                index += 2
+                continue
+        if char == "|":
+            cells.append("".join(current).strip())
+            current = []
+        else:
+            current.append(char)
+        index += 1
+    if current or not stripped.endswith("|"):
+        cells.append("".join(current).strip())
+    return cells
 
 
 def _is_table_header(lines: list[str], index: int) -> bool:
@@ -24,7 +40,9 @@ def _is_table_header(lines: list[str], index: int) -> bool:
         return False
     if not _TABLE_SEP.match(lines[index + 1]):
         return False
-    return len(_split_table_row(lines[index])) >= 2
+    return len(_split_table_row(lines[index])) >= 2 and len(_split_table_row(lines[index])) == len(
+        _split_table_row(lines[index + 1])
+    )
 
 
 def read_markdown(path: Path, add) -> None:
@@ -67,6 +85,7 @@ def read_markdown(path: Path, add) -> None:
             r = 1
             while i < len(lines) and "|" in lines[i] and lines[i].strip():
                 row_cells = _split_table_row(lines[i])
+                row_cells = (row_cells + [""] * len(header_cells))[: len(header_cells)]
                 for c, cell in enumerate(row_cells):
                     add(f"table:{table_idx}/row:{r}/cell:{c}", cell)
                 r += 1

@@ -9,15 +9,18 @@ import type {
   Patch,
 } from "../api";
 import { addressLabel } from "../library/documentLabels";
+import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
+import { InstructionCitation } from "./InstructionCitation";
 import {
   ArtifactChanges,
   ArtifactMissing,
   ArtifactValueInput,
 } from "./ArtifactEditControls";
-import type { ArtifactEditing } from "./useArtifactEditing";
+import { artifactEditKey, type ArtifactEditing } from "./useArtifactEditing";
 import "./artifact-grid.css";
 
 type Props = {
+  scope: WorkspaceScope;
   grids: ArtifactGridData[];
   report?: Artifact["report"];
   docs: Doc[];
@@ -42,6 +45,7 @@ function findCell(viewport: HTMLElement | null, address: string) {
 }
 
 function CellReview({
+  scope,
   patches,
   docs,
   reviewed,
@@ -50,7 +54,10 @@ function CellReview({
   onMarkReviewed,
   onOpenSource,
   onEdit,
+  cell,
+  edit,
 }: {
+  scope: WorkspaceScope;
   patches: Patch[];
   docs: Doc[];
   reviewed: boolean;
@@ -59,7 +66,10 @@ function CellReview({
   onMarkReviewed: () => void;
   onOpenSource: (source: Citation) => void;
   onEdit?: () => void;
+  cell?: ArtifactGridCell;
+  edit?: ArtifactEditing;
 }) {
+  const [activeSlot, setActiveSlot] = useState<string>();
   return (
     <section
       className="grid-review"
@@ -79,38 +89,79 @@ function CellReview({
           <X size="var(--icon-sm)" />
         </button>
       </div>
-      {patches.map((patch, index) => (
-        <Fragment key={index}>
-          <dl className="grid-review-value">
-            <dt>{patch.placeholder || "填入值"}</dt>
-            <dd>{String(patch.value)}</dd>
-          </dl>
-          {patch.source && (
-            <span className="grid-review-provenance">{patch.source}</span>
-          )}
-          {!!patch.sources.length && (
-            <div className="grid-review-sources">
-              {patch.sources.map((source, i) => {
-                const taskInput = source.document_id === "task_input";
-                const name = taskInput
-                  ? "本次指令"
-                  : (docs.find((doc) => doc.id === source.document_id)?.name ??
-                    "资料");
-                const location = taskInput
-                  ? "用户消息"
-                  : addressLabel(source.address);
-                const sourceLabelId = `${reviewId}-source-${index}-${i}`;
-                return (
-                  <figure
-                    className="grid-review-citation"
-                    key={`${source.document_id}-${source.address}-${i}`}
-                  >
-                    <figcaption>
-                      <div className="grid-review-origin" id={sourceLabelId}>
-                        <strong title={name}>{name}</strong>
-                        <span title={source.address}>{location}</span>
-                      </div>
-                      {!taskInput && (
+      {patches.map((patch, index) => {
+        const slot = cell?.edit_slots?.find(
+          (item) => item.placeholder === patch.placeholder,
+        );
+        const slotCell =
+          slot && cell
+            ? { ...cell, ...slot, edit_slots: undefined }
+            : undefined;
+        const draft = slotCell
+          ? edit?.draft.edits.get(artifactEditKey(slotCell))
+          : undefined;
+        return (
+          <Fragment key={index}>
+            <dl className="grid-review-value">
+              <dt>{patch.placeholder || "填入值"}</dt>
+              <dd>
+                {String(draft ?? patch.value)}
+                {draft !== undefined && " · 未保存"}
+              </dd>
+            </dl>
+            {slotCell &&
+              edit &&
+              (activeSlot === slotCell.placeholder ? (
+                <ArtifactValueInput
+                  key={slotCell.placeholder}
+                  cell={slotCell}
+                  initialValue={draft ?? slotCell.edit_value ?? patch.value}
+                  onConfirm={(value) => {
+                    edit.stage(slotCell, value);
+                    setActiveSlot(undefined);
+                  }}
+                  onCancel={() => setActiveSlot(undefined)}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="grid-review-action"
+                  disabled={edit.saving}
+                  onClick={() => setActiveSlot(slotCell.placeholder)}
+                >
+                  修改 {patch.placeholder}
+                </button>
+              ))}
+            {patch.source && (
+              <span className="grid-review-provenance">{patch.source}</span>
+            )}
+            {!!patch.sources.length && (
+              <div className="grid-review-sources">
+                {patch.sources.map((source, i) => {
+                  const taskInput = source.document_id === "task_input";
+                  if (taskInput)
+                    return (
+                      <InstructionCitation
+                        key={`${source.source_task_id ?? "legacy"}-${i}`}
+                        scope={scope}
+                        source={source}
+                      />
+                    );
+                  const name =
+                    docs.find((doc) => doc.id === source.document_id)?.name ??
+                    "资料";
+                  const location = addressLabel(source.address);
+                  const sourceLabelId = `${reviewId}-source-${index}-${i}`;
+                  return (
+                    <figure
+                      className="grid-review-citation"
+                      key={`${source.document_id}-${source.address}-${i}`}
+                    >
+                      <figcaption>
+                        <div className="grid-review-origin" id={sourceLabelId}>
+                          <strong title={name}>{name}</strong>
+                          <span title={source.address}>{location}</span>
+                        </div>
                         <button
                           type="button"
                           className="grid-review-action"
@@ -119,16 +170,16 @@ function CellReview({
                         >
                           查看原文 <ArrowUpRight size="var(--icon-sm)" />
                         </button>
-                      )}
-                    </figcaption>
-                    <blockquote>{source.quote}</blockquote>
-                  </figure>
-                );
-              })}
-            </div>
-          )}
-        </Fragment>
-      ))}
+                      </figcaption>
+                      <blockquote>{source.quote}</blockquote>
+                    </figure>
+                  );
+                })}
+              </div>
+            )}
+          </Fragment>
+        );
+      })}
       <div className="grid-review-controls">
         {onEdit && (
           <button type="button" className="grid-review-action" onClick={onEdit}>
@@ -154,6 +205,7 @@ function CellReview({
 }
 
 export function ArtifactGrid({
+  scope,
   grids,
   report,
   docs,
@@ -316,7 +368,11 @@ export function ArtifactGrid({
                     {row.cells.map((cell, index) => {
                       const address = cell.address ?? undefined;
                       const hasPatch = !!address && patches.has(address);
-                      const editable = !!edit && !!cell.editable && !!address;
+                      const editable =
+                        !!edit &&
+                        !!cell.editable &&
+                        !!address &&
+                        !cell.edit_slots?.length;
                       const editing =
                         editable && !edit.saving && address === editingAddress;
                       const draft = address
@@ -343,7 +399,9 @@ export function ArtifactGrid({
                           colSpan={cell.colSpan}
                           rowSpan={cell.rowSpan}
                           data-address={address}
-                          data-interactive={hasPatch || editable ? "" : undefined}
+                          data-interactive={
+                            hasPatch || editable ? "" : undefined
+                          }
                           data-reviewable={hasPatch ? "" : undefined}
                           data-editable={editable ? "" : undefined}
                           data-pending={hasPatch && !checked ? "" : undefined}
@@ -433,7 +491,11 @@ export function ArtifactGrid({
         ))}
       {activePatches && activeAddress && editingAddress !== activeAddress && (
         <CellReview
+          scope={scope}
+          key={activeAddress}
           patches={activePatches}
+          cell={cells.get(activeAddress)}
+          edit={edit}
           docs={docs}
           reviewed={reviewed.has(activeAddress)}
           reviewId={reviewId}
@@ -444,15 +506,16 @@ export function ArtifactGrid({
           }}
           onOpenSource={(source) => onOpenSource(source, activeAddress)}
           onEdit={
-            edit && !edit.saving && cells.get(activeAddress)?.editable
+            edit &&
+            !edit.saving &&
+            cells.get(activeAddress)?.editable &&
+            !cells.get(activeAddress)?.edit_slots?.length
               ? () => {
                   setEditingAddress(activeAddress);
-                  findCell(scroll.current, activeAddress)?.scrollIntoView(
-                    {
-                      block: "nearest",
-                      inline: "nearest",
-                    },
-                  );
+                  findCell(scroll.current, activeAddress)?.scrollIntoView({
+                    block: "nearest",
+                    inline: "nearest",
+                  });
                 }
               : undefined
           }

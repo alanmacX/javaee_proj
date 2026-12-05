@@ -131,7 +131,8 @@ export function PreviewDialog({
           )}
           <div>
             <h2 id={titleId} title={name}>
-              {name ?? (target.kind === "artifact" ? "生成文件预览" : "文件预览")}
+              {name ??
+                (target.kind === "artifact" ? "生成文件预览" : "文件预览")}
             </h2>
           </div>
           <button
@@ -215,6 +216,7 @@ export function PreviewDialog({
               {hasGridView && (
                 <div hidden={tab !== "grid"}>
                   <ArtifactGrid
+                    scope={scope}
                     key={target.id}
                     grids={grids ?? []}
                     report={preview.report}
@@ -243,6 +245,7 @@ export function PreviewDialog({
               )}
               {preview.report && tab === "evidence" && (
                 <EvidenceReport
+                  scope={scope}
                   report={preview.report}
                   name={preview.name}
                   docs={docs}
@@ -279,25 +282,29 @@ export function PreviewDialog({
             </>
           )}
         </div>
-        {onCite && preview && !loading && showContent && preview.blocks.length > 0 && (
-          <CiteBar
-            key={target.id}
-            selection={citeSelection}
-            onClear={() => setCiteSelection(null)}
-            onSubmit={(comment) => {
-              if (!citeSelection) return;
-              const formatted = formatCiteText(
-                preview.name,
-                target.id,
-                target.kind,
-                citeSelection,
-                comment,
-              );
-              setCiteSelection(null);
-              onCite(formatted);
-            }}
-          />
-        )}
+        {onCite &&
+          preview &&
+          !loading &&
+          showContent &&
+          preview.blocks.length > 0 && (
+            <CiteBar
+              key={target.id}
+              selection={citeSelection}
+              onClear={() => setCiteSelection(null)}
+              onSubmit={(comment) => {
+                if (!citeSelection) return;
+                const formatted = formatCiteText(
+                  preview.name,
+                  target.id,
+                  target.kind,
+                  citeSelection,
+                  comment,
+                );
+                setCiteSelection(null);
+                onCite(formatted);
+              }}
+            />
+          )}
         <div className="preview-footer">
           <div>
             {preview && showContent && (

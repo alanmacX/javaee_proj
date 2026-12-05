@@ -1,0 +1,287 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+// Exercise hook lifetimes with a tiny deterministic React adapter, without a DOM or model calls.
+function mount(file, exportName, props, request, globals = {}) {
+  const values = [];
+  const effects = [];
+  let cursor = 0;
+  let pending = [];
+  const react = {
+    useState(initial) {
+      const index = cursor++;
+      if (!(index in values))
+        values[index] = typeof initial === "function" ? initial() : initial;
+      return [
+        values[index],
+        (value) => {
+          values[index] =
+            typeof value === "function" ? value(values[index]) : value;
+        },
+      ];
+    },
+    useRef(value) {
+      const index = cursor++;
+      if (!(index in values)) values[index] = { current: value };
+      return values[index];
+    },
+    useEffect(callback, dependencies) {
+      const index = cursor++;
+      const old = effects[index];
+      if (
+        !old ||
+        dependencies.some((value, offset) => value !== old.dependencies[offset])
+      ) {
+        pending.push(() => {
+          old?.cleanup?.();
+          effects[index] = { dependencies, cleanup: callback() };
+        });
+      }
+    },
+    useEffectEvent(callback) {
+      const ref = react.useRef(callback);
+      ref.current = callback;
+      return (...args) => ref.current(...args);
+    },
+  };
+  const module = { exports: {} };
+  const code = ts.transpileModule(
+    fs.readFileSync(path.join(root, "src", file), "utf8"),
+    {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+      },
+    },
+  ).outputText;
+  vm.runInNewContext(
+    code,
+    {
+      module,
+      exports: module.exports,
+      require(name) {
+        if (name === "react") return react;
+        if (name.endsWith("useWorkspaceDirectory"))
+          return { workspaceRequest: request };
+        if (name.endsWith("taskEvents"))
+          return {
+            running: (task) => ["queued", "running"].includes(task.status),
+          };
+        throw new Error(`Unexpected dependency ${name}`);
+      },
+      AbortController,
+      File,
+      FormData,
+      crypto,
+      setTimeout,
+      clearTimeout,
+      ...globals,
+    },
+    { filename: file },
+  );
+  return {
+    render(nextProps = props) {
+      props = nextProps;
+      cursor = 0;
+      pending = [];
+      const result = module.exports[exportName](...props);
+      pending.forEach((effect) => effect());
+      return result;
+    },
+    unmount() {
+      effects.forEach((effect) => effect?.cleanup?.());
+    },
+  };
+}
+
+const scope = () => ({
+  id: "workspace",
+  base: "/api/workspaces/workspace",
+  signal: new AbortController().signal,
+});
+const settle = async () => {
+  await Promise.resolve();
+  await Promise.resolve();
+};
+
+test("a background task remains subscribed after switching conversations and refreshes at completion", async () => {
+  const streams = [];
+  class EventSource {
+    listeners = new Map();
+    closed = false;
+    constructor(url) {
+      this.url = url;
+      streams.push(this);
+    }
+    addEventListener(type, callback) {
+      this.listeners.set(type, callback);
+    }
+    close() {
+      this.closed = true;
+    }
+    emit(type, data) {
+      this.listeners.get(type)?.({ data: JSON.stringify(data) });
+    }
+  }
+  let refreshes = 0;
+  let reads = 0;
+  const options = {
+    scope: scope(),
+    latestTask: { id: "A", status: "running" },
+    onTask() {},
+    onRunning() {},
+    refreshResources: async () => {
+      refreshes++;
+    },
+    fail(error) {
+      throw error;
+    },
+  };
+  const hook = mount(
+    "conversation/useTaskStream.ts",
+    "useTaskStream",
+    [options],
+    async (_, url) => {
+      assert.equal(url, "/tasks");
+      reads++;
+      return [];
+    },
+    { EventSource },
+  );
+  hook.render();
+  await settle();
+  hook.render([{ ...options, latestTask: undefined }]);
+  assert.equal(streams.length, 1);
+  assert.equal(streams[0].closed, false);
+  streams[0].emit("task", { id: "A", status: "completed" });
+  assert.equal(streams[0].closed, true);
+  assert.equal(refreshes, 1);
+  assert.equal(reads, 1);
+  hook.unmount();
+});
+
+test("workspace startup restores running tasks and closes subscriptions on unmount", async () => {
+  const streams = [];
+  class EventSource {
+    closed = false;
+    constructor(url) {
+      this.url = url;
+      streams.push(this);
+    }
+    addEventListener() {}
+    close() {
+      this.closed = true;
+    }
+  }
+  const options = {
+    scope: scope(),
+    onTask() {},
+    onRunning() {},
+    refreshResources: async () => {},
+    fail(error) {
+      throw error;
+    },
+  };
+  const hook = mount(
+    "conversation/useTaskStream.ts",
+    "useTaskStream",
+    [options],
+    async () => [
+      { id: "running", status: "running" },
+      { id: "done", status: "completed" },
+    ],
+    { EventSource },
+  );
+  hook.render();
+  await settle();
+  assert.equal(streams.length, 1);
+  assert.match(streams[0].url, /tasks\/running\/stream/);
+  hook.unmount();
+  assert.equal(streams[0].closed, true);
+});
+
+test("upload retry reuses the operation ID after the server saved a lost response", async () => {
+  const ids = [];
+  const options = {
+    scope: scope(),
+    refresh: async () => {},
+    fail(error) {
+      throw error;
+    },
+    setError() {},
+    setNotice() {},
+    onTemplateUpload() {},
+    onDefaultTemplate() {},
+    onDeleteDocument() {},
+  };
+  const hook = mount(
+    "library/useLibraryActions.ts",
+    "useLibraryActions",
+    [options],
+    async (_, url, request) => {
+      assert.equal(url, "/documents");
+      ids.push(request.body.get("operation_id"));
+      if (ids.length === 1) throw new Error("response lost");
+      return { id: "already-saved" };
+    },
+  );
+  let actions = hook.render();
+  await actions.upload([new File(["test content"], "sample.txt")], "source");
+  actions = hook.render();
+  assert.equal(actions.batch.items[0].status, "failed");
+  await actions.retryUpload();
+  actions = hook.render();
+  assert.ok(ids[0]);
+  assert.equal(ids[1], ids[0]);
+  assert.equal(actions.batch, null);
+  hook.unmount();
+});
+
+test("supplement carries selected artifact and conversation and preserves its upload operation on retry", async () => {
+  const ids = [];
+  let saved;
+  const artifact = {
+    id: "selected-version",
+    name: "same-name.txt",
+    conversation_id: "origin",
+    report: { missing: ["date"] },
+  };
+  const args = [
+    scope(),
+    [],
+    async () => {},
+    (...values) => {
+      saved = values;
+    },
+  ];
+  const hook = mount(
+    "preview/useSupplement.ts",
+    "useSupplement",
+    args,
+    async (_, url, request) => {
+      assert.equal(url, "/documents");
+      ids.push(request.body.get("operation_id"));
+      if (ids.length === 1) throw new Error("response lost");
+      return { id: "supplement" };
+    },
+  );
+  let supplement = hook.render();
+  supplement.continueArtifact(artifact);
+  supplement = hook.render();
+  supplement.setSupplementText("date: 2027-01-02");
+  supplement = hook.render();
+  await supplement.saveSupplement({ preventDefault() {} });
+  supplement = hook.render();
+  await supplement.saveSupplement({ preventDefault() {} });
+  assert.equal(ids[0], ids[1]);
+  assert.equal(saved[1].id, "selected-version");
+  assert.equal(saved[1].conversation_id, "origin");
+  hook.unmount();
+});

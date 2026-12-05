@@ -3,6 +3,7 @@ from typing import Literal
 from pydantic import (
     BaseModel,
     Field,
+    PrivateAttr,
     StrictBool,
     StrictFloat,
     StrictInt,
@@ -18,6 +19,20 @@ class Citation(BaseModel):
     document_id: str
     address: str
     quote: str = Field(min_length=1, max_length=2000)
+    source_task_id: str | None = None
+    _verified_text: str | None = PrivateAttr(default=None)
+
+
+class NumericInput(BaseModel):
+    value: StrictInt | StrictFloat
+    unit: str = Field(min_length=1)
+    sources: list[Citation] = Field(min_length=1)
+
+
+class Derivation(BaseModel):
+    operation: Literal["sum", "difference", "product", "quotient"]
+    inputs: list[NumericInput] = Field(min_length=2, max_length=100)
+    output_unit: str = Field(min_length=1)
 
 
 class Patch(BaseModel):
@@ -28,11 +43,23 @@ class Patch(BaseModel):
     placeholder: str = ""
     record_group: str = ""
     data_type: DataType = ""
+    derivation: Derivation | None = None
 
 
 class SummaryRow(BaseModel):
     values: list[CellValue] = Field(min_length=1)
     sources: list[Citation] = Field(min_length=1)
+    derivations: dict[int, Derivation] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_derivations(self):
+        for column in self.derivations:
+            if not 0 <= column < len(self.values):
+                raise ValueError("推导列索引须从 0 开始且位于当前行范围内")
+            value = self.values[column]
+            if value is None or isinstance(value, str) and not value.strip():
+                raise ValueError("推导列必须提供待核验的数值，不能指向空值")
+        return self
 
 
 class ReplacementPair(BaseModel):
@@ -40,9 +67,8 @@ class ReplacementPair(BaseModel):
     new: str
 
 
-class TableRow(BaseModel):
+class TableRow(SummaryRow):
     values: list[CellValue | None] = Field(min_length=1)
-    sources: list[Citation] = Field(min_length=1)
 
 
 class SourceRange(BaseModel):

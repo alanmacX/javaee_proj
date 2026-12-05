@@ -10,13 +10,15 @@ from openpyxl.utils import get_column_letter
 from folio.documents import TEMPLATE_FORMATS, generate_summary_table
 from folio.documents.docx_edit import edit_docx
 from folio.documents.docx_write import write_docx
-from folio.documents.metadata import scalar_type, typed_value
+from folio.documents.metadata import scalar_type
+from folio.documents.missing import missing_targets
 from folio.documents.text import edit_text, write_text_form
 from folio.documents.xlsx_write import write_xlsx
 from folio.store import uid
 from folio.tools.evidence import verify_citations
 from folio.tools.models import Patch, RowBatch, SummaryRow
 from folio.tools.source_rows import read_source_rows
+from folio.tools.values import verify_patch
 
 _FILLABLE_FORMATS = TEMPLATE_FORMATS | {".md", ".txt"}
 
@@ -39,6 +41,15 @@ class WriteOperations:
         artifact = uid()
         return artifact, directory / f"{artifact}{suffix}"
 
+    def selected_base(self, document_id):
+        task = self.store.task(self.workspace, self.task)
+        if base_id := task.get("base_artifact_id"):
+            artifact = self.store.artifact(self.workspace, base_id)
+            report = json.loads(artifact["report"])
+            if (report.get("template_id") or report.get("document_id")) == document_id:
+                return base_id
+        return None
+
     def fill(
         self,
         template_id: str,
@@ -60,18 +71,18 @@ class WriteOperations:
         if any((batch.sheet is not None) != (original.suffix == ".xlsx") for batch in batches):
             raise ValueError("行批次目标类型与表单格式不一致")
 
+        base_artifact_id = base_artifact_id or self.selected_base(template_id)
         source, prior = original, {}
         if base_artifact_id:
             base = self.store.artifact(self.workspace, base_artifact_id)
             prior = json.loads(base["report"])
             source = Path(base["path"])
             if (
-                original.suffix not in TEMPLATE_FORMATS
-                or source.suffix != original.suffix
+                source.suffix != original.suffix
                 or prior.get("kind") != "template_fill"
                 or prior.get("template_id") != template_id
             ):
-                raise ValueError("续填须使用同一模板的已有填写产物，支持 Excel 和 Word")
+                raise ValueError("续填须使用同一待填表格的已有填写产物")
 
         row_batches = [
             batch.model_copy(
@@ -96,6 +107,23 @@ class WriteOperations:
             ),
             target_id=template_id,
         )
+        for patch in patches:
+            verify_patch(patch, lambda citations: self.cite(citations, target_id=template_id))
+        for batch in row_batches:
+            for row in batch.rows:
+                for index, (header, value) in enumerate(
+                    zip(batch.headers, row.values, strict=True)
+                ):
+                    if value is None:
+                        continue
+                    kind = batch.column_types.get(header) or scalar_type(value)
+                    verify_patch(
+                        Patch(
+                            address=f"column:{index}", value=value, data_type=kind,
+                            sources=row.sources, derivation=row.derivations.get(index),
+                        ),
+                        lambda citations: self.cite(citations, target_id=template_id),
+                    )
         entries = [patch.model_dump() for patch in patches]
         plans = [batch.model_dump(exclude={"source"}) for batch in row_batches]
         artifact, output = self.output_path(original.suffix)
@@ -107,7 +135,7 @@ class WriteOperations:
                     source, output, entries, plans, original=original, prior_patches=previous,
                 )
             else:
-                write_text_form(source, output, entries)
+                write_text_form(source, output, entries, original=original, prior_patches=previous)
                 written, validation = entries, None
 
             for patch in written:
@@ -127,6 +155,7 @@ class WriteOperations:
             if validation:
                 count = len({p["address"] for p in report["patches"]})
                 report["validation"] = {**validation, "total_written_cells": count}
+            report["missing_targets"] = missing_targets(output, report["missing"])
             if base_artifact_id:
                 report["base_artifact_id"] = base_artifact_id
             display = f"{Path(document['name']).stem} · 已填写{original.suffix}"
@@ -148,9 +177,18 @@ class WriteOperations:
         clean_title = title.strip() or "数据汇总表"
         if not columns or not rows:
             raise ValueError("请提供表头列名与至少一行数据")
-        self.cite(citation for row in rows for citation in row.sources)
         if any(len(row.values) != len(columns) for row in rows):
             raise ValueError("每行数据必须与列数一致")
+        self.cite(citation for row in rows for citation in row.sources)
+        for row in rows:
+            for index, value in enumerate(row.values):
+                verify_patch(
+                    Patch(
+                        address=f"column:{index}", value=value, sources=row.sources,
+                        derivation=row.derivations.get(index),
+                    ),
+                    self.cite,
+                )
         suffix = f".{format.lower().lstrip('.')}"
         if suffix not in {".xlsx", ".docx"}:
             raise ValueError("format 仅支持 xlsx 或 docx")
@@ -176,6 +214,8 @@ class WriteOperations:
                         "sources": sources_dump,
                         "explanation": f"列「{col_name}」",
                         "data_type": scalar_type(val),
+                        **({"derivation": row.derivations[c_idx].model_dump()}
+                           if c_idx in row.derivations else {}),
                     }
                 )
 
@@ -206,7 +246,7 @@ class WriteOperations:
         doc_names = {d["id"]: d["name"] for d in self.store.documents(self.workspace)}
         for field in fields:
             dtype = field.data_type or scalar_type(field.value)
-            typed_value(field.value, dtype, field.address)
+            verify_patch(field, self.cite)
             dumped = field.model_dump()
             dumped["data_type"] = dtype
             enriched_fields.append(dumped)
@@ -259,6 +299,7 @@ class WriteOperations:
         if doc["role"] == "archived" or source.suffix not in {".docx", ".txt", ".md"}:
             raise ValueError("仅支持修改可用的 .docx、.txt、.md 文档")
         earlier_edits = {}
+        base_artifact_id = base_artifact_id or self.selected_base(document_id)
         if base_artifact_id:
             base = self.store.artifact(self.workspace, base_artifact_id)
             prior = json.loads(base["report"])
@@ -320,7 +361,8 @@ class WriteOperations:
             raise
 
     def remember(self, label: str, value: str):
-        request = self.store.task(self.workspace, self.task)["request"]
+        task = self.store.task(self.workspace, self.task)
+        request = task["request"]
         # The composer appends quoted document text after this marker.
         instruction = request.partition("[批注引用 · ")[0].strip()
         instruction = re.sub(
@@ -336,8 +378,10 @@ class WriteOperations:
             rf"[,，。.!！;；\n]\s*{command}\s*"
             r"[^,，。.!！;；?？\n]*[。.!！\s]*$"
         )
-        if not (re.match(command, instruction, re.I) or re.search(trailing, instruction, re.I)):
-            raise ValueError("仅在用户明确要求保存时，才可写入常用信息")
+        if not task.get("allow_memory") and not (
+            re.match(command, instruction, re.I) or re.search(trailing, instruction, re.I)
+        ):
+            raise ValueError("请在发送指令时勾选「允许保存常用信息」，确认后可保存本轮告知的信息")
         label, value = label.strip(), value.strip()
         if not label or not value or len(label) > 80 or len(value) > 4000:
             raise ValueError("标题或内容长度超出限制")

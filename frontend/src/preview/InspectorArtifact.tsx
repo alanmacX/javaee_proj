@@ -153,6 +153,7 @@ export function InspectorArtifact({
               {hasGridView && (
                 <div hidden={showBlocks}>
                   <ArtifactGrid
+                    scope={scope}
                     key={target.id}
                     grids={grids ?? []}
                     report={preview.report}

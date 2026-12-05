@@ -112,7 +112,8 @@ def test_failed_extraction_retries_once_and_deletion_removes_only_its_outputs(tm
                 "SELECT value FROM writes WHERE thread_id=? AND channel='__error__'",
                 (conversation,),
             ).fetchall()
-            assert errors and all(secret.encode() not in value for (value,) in errors)
+            # Failed turns now restore the complete pre-turn checkpoint and writes snapshot.
+            assert errors == []
         retried = client.post(base + "/tasks", json=request).json()["id"]
         done = wait_task(client, base, retried)
         assert done["status"] == "completed"

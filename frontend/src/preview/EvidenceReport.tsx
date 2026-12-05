@@ -1,10 +1,13 @@
-import { Check, ChevronRight, FileText, MessageSquare } from "lucide-react";
+import { Check, ChevronRight, FileText } from "lucide-react";
 import type { Artifact, Doc } from "../api";
 import { addressLabel, dataTypeNames } from "../library/documentLabels";
+import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
+import { InstructionCitation } from "./InstructionCitation";
 import type { Supplement } from "./useSupplement";
 import type { OpenPreview, Target } from "./usePreview";
 
 export function EvidenceReport({
+  scope,
   report,
   name,
   target,
@@ -13,6 +16,7 @@ export function EvidenceReport({
   continueArtifact,
   onFillMissing,
 }: {
+  scope: WorkspaceScope;
   report: Artifact["report"];
   name: string;
   target: Target;
@@ -62,12 +66,11 @@ export function EvidenceReport({
           {patch.explanation && <small>{patch.explanation}</small>}
           {patch.sources.map((source, si) =>
             source.document_id === "task_input" ? (
-              <div className="citation" key={si}>
-                <MessageSquare size="var(--icon-sm)" />
-                <span>
-                  本次指令<q>{source.quote}</q>
-                </span>
-              </div>
+              <InstructionCitation
+                key={`${si}-${source.source_task_id ?? "legacy"}`}
+                source={source}
+                scope={scope}
+              />
             ) : (
               <button
                 key={si}
@@ -103,7 +106,16 @@ export function EvidenceReport({
               <button onClick={onFillMissing}>补填</button>
             ) : (
               continueArtifact && (
-                <button onClick={() => continueArtifact({ name, report })}>
+                <button
+                  onClick={() =>
+                    continueArtifact({
+                      id: target.id,
+                      name,
+                      report,
+                      conversation_id: target.conversation_id,
+                    })
+                  }
+                >
                   补全信息
                 </button>
               )

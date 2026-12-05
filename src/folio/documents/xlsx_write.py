@@ -16,11 +16,15 @@ from folio.documents.metadata import scalar_type, typed_value
 from folio.documents.slots import (
     check_remaining_slot,
     edit_metadata,
+    multi_revision_span,
     ordered_slots,
+    revision_entries,
     revision_span,
+    selected_revision,
     slot_span,
     writable,
 )
+from folio.documents.xlsx_cache import preserve_formula_caches
 from folio.documents.xlsx_read import (
     EXCEL_ADDR_RE,
     EXCEL_COLUMNS,
@@ -68,7 +72,9 @@ def _batch_patches(book, batches, layouts):
         for row, record in enumerate(batch["rows"], batch["start_row"]):
             expected_rows.add((title, row))
             expected_cells.update(f"{title}!{get_column_letter(col)}{row}" for col in required)
-            for label, col, value in zip(batch["headers"], columns, record["values"], strict=True):
+            for index, (label, col, value) in enumerate(
+                zip(batch["headers"], columns, record["values"], strict=True)
+            ):
                 if value is not None:
                     patches.append(
                         {
@@ -76,6 +82,15 @@ def _batch_patches(book, batches, layouts):
                             "value": value,
                             "sources": record["sources"],
                             "data_type": batch["column_types"].get(label, ""),
+                            **(
+                                {"derivation": derivation}
+                                if (
+                                    derivation := record.get("derivations", {}).get(
+                                        index, record.get("derivations", {}).get(str(index))
+                                    )
+                                )
+                                else {}
+                            ),
                         }
                     )
     return patches, expected_cells, expected_rows
@@ -146,8 +161,22 @@ def _cell_text(cell):
     return "" if cell is None or cell.value is None else str(cell.value)
 
 
-def _locked(sheet, cell):
-    return sheet.protection.sheet and (cell is None or cell.protection.locked)
+def _effective_style(sheet, cell, row, col):
+    if cell is not None and cell._style is not None:
+        return cell._style
+    dimension = sheet.row_dimensions.get(row)
+    if dimension is not None and dimension._style is not None:
+        return dimension._style
+    for dimension in sheet.column_dimensions.values():
+        if dimension.min <= col <= dimension.max and dimension._style is not None:
+            return dimension._style
+    return None
+
+
+def _locked(sheet, cell, row, col):
+    style = _effective_style(sheet, cell, row, col)
+    protection = sheet.parent._protections[style.protectionId if style is not None else 0]
+    return sheet.protection.sheet and protection.locked
 
 
 class _XlsxRevisions:
@@ -183,7 +212,7 @@ class _XlsxRevisions:
             return self.template[sheet.title]._cells.get((row, col))
         return None
 
-    def slot(self, sheet, row, col, address):
+    def slot(self, sheet, row, col, address, placeholder=""):
         cell = sheet._cells.get((row, col))
         first, last, width = self.bounds[sheet.title]
         if cell is None and (not first <= row <= last or col > width):
@@ -191,7 +220,7 @@ class _XlsxRevisions:
         if (
             (self.generated and row <= 2)
             or _contains(self.headers[sheet.title], row, col)
-            or _locked(sheet, cell)
+            or _locked(sheet, cell, row, col)
         ):
             raise ValueError("位置属于受保护的表头或单元格，禁止覆盖")
         if (
@@ -203,14 +232,23 @@ class _XlsxRevisions:
         text = _cell_text(cell)
         original_cell = self.original_cell(sheet, row, col)
         original = _cell_text(original_cell) if original_cell is not None else None
-        if prior := self.previous.get(address):
-            if prior.get("multiple_slots"):
-                raise ValueError("该位置含多个已填占位符，无法确定人工修订目标")
+        if prior := selected_revision(self.previous, address, placeholder):
             value = prior["value"]
             kind = prior.get("data_type") or scalar_type(value)
             written = typed_value(value, kind, address)
             expected = text if cell is not None and same_cell_value(cell, written) else str(written)
-            span = revision_span(text, expected, original, prior.get("placeholder", ""))
+            entries = revision_entries(self.previous, address)
+            span = (
+                multi_revision_span(
+                    text,
+                    original,
+                    entries,
+                    prior,
+                    lambda entry: str(typed_value(entry["value"], entry.get("data_type"), address)),
+                )
+                if len(entries) > 1
+                else revision_span(text, expected, original, prior.get("placeholder", ""))
+            )
             return span, value, kind
         if original is not None and original != text:
             raise ValueError("位置与原待填表格不一致，禁止覆盖")
@@ -232,43 +270,66 @@ def xlsx_editable_cells(source, original, previous, generated, addresses):
         book = resources.enter_context(closing(load_workbook(source, rich_text=True)))
         revisions = _XlsxRevisions(book, _load_template(resources, original), previous, generated)
         for address in addresses:
-            try:
-                sheet, row, col = _coordinates(address, book)
-                (start, end), value, kind = revisions.slot(sheet, row, col, address)
-            except ValueError:
-                continue
-            text = _cell_text(sheet._cells.get((row, col)))
-            editable[address] = edit_metadata(value, kind, text[:start], text[end:])
+            entries = revision_entries(previous, address)
+            choices = entries if len(entries) > 1 else [None]
+            slots = []
+            for entry in choices:
+                placeholder = entry.get("placeholder", "") if entry else ""
+                try:
+                    sheet, row, col = _coordinates(address, book)
+                    (start, end), value, kind = revisions.slot(
+                        sheet, row, col, address, placeholder
+                    )
+                except ValueError:
+                    continue
+                text = _cell_text(sheet._cells.get((row, col)))
+                slots.append(
+                    {
+                        **edit_metadata(value, kind, text[:start], text[end:]),
+                        "placeholder": placeholder,
+                    }
+                )
+            if len(entries) > 1 and slots:
+                editable[address] = {"editable": True, "edit_slots": slots}
+            elif slots:
+                editable[address] = slots[0]
     return editable
 
 
 def _revise_cells(book, original, patches, previous, generated):
-    expected = {}
+    expected, planned = {}, defaultdict(list)
     with ExitStack() as resources:
         revisions = _XlsxRevisions(book, _load_template(resources, original), previous, generated)
         for patch in patches:
             sheet, row, col = _coordinates(patch["address"], book)
             address = f"{sheet.title}!{get_column_letter(col)}{row}"
             key = sheet.title, row, col
-            if key in expected:
-                raise ValueError(f"重复写入位置：{address}")
             try:
-                span, _, kind = revisions.slot(sheet, row, col, address)
+                span, _, kind = revisions.slot(
+                    sheet, row, col, address, patch.get("placeholder", "")
+                )
             except ValueError as exc:
                 raise ValueError(f"{exc}：{address}") from exc
             patch.update(address=address, data_type=kind or scalar_type(patch["value"]))
-            prior = previous.get(address, {})
+            prior = selected_revision(previous, address, patch.get("placeholder", "")) or {}
             if placeholder := prior.get("placeholder"):
                 patch["placeholder"] = placeholder
             original_cell = revisions.original_cell(sheet, row, col)
             rich_template = (
                 original_cell.value
                 if prior.get("value") == ""
+                and len(revision_entries(previous, address)) == 1
                 and original_cell is not None
                 and isinstance(original_cell.value, CellRichText)
                 else None
             )
-            expected[key] = _set_value(sheet.cell(row, col), patch, span, rich_template)
+            planned[key].append((span, (patch, rich_template)))
+        for (sheet, row, col), entries in planned.items():
+            cell = book[sheet].cell(row, col)
+            for span, (patch, rich_template) in ordered_slots(
+                entries, f"{sheet}!{get_column_letter(col)}{row}"
+            ):
+                expected[sheet, row, col] = _set_value(cell, patch, span, rich_template)
     return expected
 
 
@@ -324,8 +385,10 @@ def _write_cells(book, patches, layouts, template, prior_patches):
         ):
             raise ValueError(f"不存在的位置：{address}")
         cell = sheet.cell(row, col)
-        if _locked(sheet, cell):
+        if _locked(sheet, cell, row, col):
             raise ValueError(f"位置属于受保护的单元格，禁止覆盖：{address}")
+        if cell._style is None:
+            cell._style = copy(_effective_style(sheet, cell, row, col))
         if isinstance(cell, MergedCell) or cell.data_type == "f":
             raise ValueError(f"位置包含公式或为合并从属单元格，禁止覆盖：{address}")
         if layout and row > last and row > layout[0] + 1 and not cell.has_style:
@@ -407,7 +470,11 @@ def write_xlsx(
         else:
             expected = _revise_cells(book, original, patches, revisions, generated)
             next_rows = {}
+        book.calculation.fullCalcOnLoad = True
+        book.calculation.forceFullCalc = True
         book.save(target)
+
+    preserve_formula_caches(source, target, expected)
 
     verified = load_workbook(target, rich_text=True)
     try:

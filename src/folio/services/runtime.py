@@ -10,6 +10,7 @@ from folio.config import Settings
 from folio.logging_config import business_logging
 from folio.services.provider import ProviderSettings
 from folio.services.titles import ConversationTitles
+from folio.storage.checkpoints import recover_turns
 from folio.storage.cleanup import drain_cleanup
 from folio.store import Store
 
@@ -65,6 +66,7 @@ class Runtime:
             )
             settings = self.provider.snapshot()
             resources.enter_context(business_logging(settings))
+            recover_turns(self.store)
             self.store.interrupt_pending_jobs()
             for workspace in self.store.workspaces():
                 drain_cleanup(self.store, workspace["id"])

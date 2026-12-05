@@ -61,7 +61,11 @@ export function useWorkspaceSearchResults({
         });
         break;
       case "artifact":
-        preview.openPreview({ kind, id: item.id });
+        preview.openPreview({
+          kind,
+          id: item.id,
+          conversation_id: item.conversation_id,
+        });
         break;
       case "memory":
         preview.closePreview();
@@ -72,7 +76,9 @@ export function useWorkspaceSearchResults({
         }
         break;
       case "conversation": {
-        const session = resources.conversations.find(({ id }) => id === item.id);
+        const session = resources.conversations.find(
+          ({ id }) => id === item.id,
+        );
         if (!session) {
           resources.setConversations((current) =>
             current.some(({ id }) => id === item.id)

@@ -54,6 +54,11 @@ export function useConversation({
   const [titleRequestId, setTitleRequestId] = useState("");
   const [templateId, setTemplateId] = useState("");
   const [draft, setDraft] = useState("");
+  const [baseArtifact, setBaseArtifact] = useState<Pick<
+    Artifact,
+    "id" | "name"
+  > | null>(null);
+  const [allowMemory, setAllowMemory] = useState(false);
   const [sending, setSending] = useState(false);
   const [stoppingIds, setStoppingIds] = useState<string[]>([]);
   const [removalTarget, setRemovalTarget] = useState<Conversation | null>(null);
@@ -79,9 +84,8 @@ export function useConversation({
     [setConversations],
   );
 
-  const { eventHistory, resetEvents } = useTaskStream({
+  const { eventHistory } = useTaskStream({
     scope,
-    conversationId: selected,
     latestTask,
     refreshResources,
     fail,
@@ -257,7 +261,8 @@ export function useConversation({
     setLoadingTasks(!!id);
     setTitleRequestId("");
     setTasks([]);
-    resetEvents();
+    setBaseArtifact(null);
+    setAllowMemory(false);
     setTemplateId(conversation?.template_id || "");
     setDraft("");
     clearError();
@@ -345,6 +350,8 @@ export function useConversation({
           template_id: templateId || null,
           clear_template: !templateId,
           conversation_id: id,
+          base_artifact_id: baseArtifact?.id ?? null,
+          allow_memory: allowMemory,
         }),
       );
       if (scope.signal.aborted) return;
@@ -365,6 +372,8 @@ export function useConversation({
       );
       if (!tasks.length) setTitleRequestId(id);
       setDraft("");
+      setBaseArtifact(null);
+      setAllowMemory(false);
     } catch (error) {
       fail(error);
     } finally {
@@ -405,6 +414,10 @@ export function useConversation({
     currentTitle,
     draft,
     templateId,
+    baseArtifact,
+    setBaseArtifact,
+    allowMemory,
+    setAllowMemory,
     eventHistory,
     setDraft,
     setTemplateId,

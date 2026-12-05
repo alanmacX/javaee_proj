@@ -160,27 +160,36 @@ class ConversationRecords:
             )
             return [dict(row) for row in rows]
 
-    def remember(self, workspace: str, label: str, value: str):
-        with self._document_transaction(
-            workspace, f"{label}.md", "source", f"{label}：{value}".encode("utf-8")
-        ) as (conn, doc):
+    def remember(self, workspace: str, label: str, value: str, *, only_if_absent: bool = False):
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             old = conn.execute(
-                "SELECT id,document_id FROM memories WHERE workspace=? AND label=?",
+                "SELECT id,label,value,document_id FROM memories WHERE workspace=? AND label=?",
                 (workspace, label),
             ).fetchone()
-            memory = old["id"] if old else uid()
-            if old:
+            if old and only_if_absent:
+                return {**dict(old), "created": False}
+            with self._document_transaction(
+                workspace, f"{label}.md", "source", f"{label}：{value}".encode("utf-8"),
+                connection=conn,
+            ) as (_, doc):
+                memory = old["id"] if old else uid()
+                if old:
+                    conn.execute(
+                        "UPDATE documents SET role='archived' WHERE workspace=? AND id=?",
+                        (workspace, old["document_id"]),
+                    )
                 conn.execute(
-                    "UPDATE documents SET role='archived' WHERE workspace=? AND id=?",
-                    (workspace, old["document_id"]),
+                    "INSERT INTO memories (id,workspace,label,value,document_id) "
+                    "VALUES (?,?,?,?,?) "
+                    "ON CONFLICT(workspace,label) DO UPDATE SET value=excluded.value, "
+                    "document_id=excluded.document_id,updated_at=CURRENT_TIMESTAMP",
+                    (memory, workspace, label, value, doc["id"]),
                 )
-            conn.execute(
-                "INSERT INTO memories (id,workspace,label,value,document_id) VALUES (?,?,?,?,?) "
-                "ON CONFLICT(workspace,label) DO UPDATE SET value=excluded.value, "
-                "document_id=excluded.document_id,updated_at=CURRENT_TIMESTAMP",
-                (memory, workspace, label, value, doc["id"]),
-            )
-        return {"id": memory, "label": label, "value": value, "document_id": doc["id"]}
+        result = {"id": memory, "label": label, "value": value, "document_id": doc["id"]}
+        if only_if_absent:
+            result["created"] = True
+        return result
 
     def delete_memory(self, workspace: str, memory_id: str):
         self.workspace(workspace)

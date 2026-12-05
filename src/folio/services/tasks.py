@@ -5,11 +5,11 @@ from time import perf_counter
 
 from langgraph.checkpoint.serde.types import ERROR
 from langgraph.checkpoint.sqlite import SqliteSaver
-from langgraph.graph import END
 
 from folio.agent import build_agent
 from folio.config import Settings
 from folio.services.runtime import Runtime, TaskCancellation
+from folio.storage.checkpoints import begin_turn, finalize_turn
 from folio.store import Store
 from folio.tools import DocumentTools
 
@@ -37,13 +37,17 @@ def submit_task(
     template_id: str | None,
     conversation_id: str | None,
     clear_template: bool,
+    *,
+    base_artifact_id: str | None = None,
+    allow_memory: bool = False,
 ):
     store = runtime.store
     cancellation = TaskCancellation()
 
     def create_task():
         task = store.create_task(
-            workspace, instruction, template_id, conversation_id, clear_template
+            workspace, instruction, template_id, conversation_id, clear_template,
+            base_artifact_id=base_artifact_id, allow_memory=allow_memory,
         )
         logger.info(
             "Task queued workspace=%s task_id=%s conversation_id=%s",
@@ -89,21 +93,14 @@ def _friendly_task_error(exc: Exception) -> str:
     return "模型请求失败，请检查接口配置或查看终端日志"
 
 
-def _restore_checkpoint(rollback_needed, agent, checkpointer, config, previous):
-    if not rollback_needed():
-        return
-    # An interrupted turn may leave tool calls without matching responses.
-    if previous is None:
-        checkpointer.delete_thread(config["configurable"]["thread_id"])
-    else:
-        agent.update_state(previous.config, None, as_node=END)
-
-
-def _execute_task(store, task, settings, model, cancellation, resources, rollback_needed):
+def _execute_task(store, task, settings, model, cancellation, resources):
     cancellation.check()
     workspace, task_id = task["workspace"], task["id"]
     tools = DocumentTools(store, workspace, task_id)
     context = tools.task_context(task["template_id"], task["conversation_id"])
+    context["allow_memory"] = bool(task.get("allow_memory"))
+    if task.get("base_artifact_id"):
+        context["selected_base_artifact_id"] = task["base_artifact_id"]
     context["confirmed_memories"] = [
         {key: memory[key] for key in ("label", "value", "document_id")}
         for memory in store.memories(workspace)
@@ -124,14 +121,7 @@ def _execute_task(store, task, settings, model, cancellation, resources, rollbac
         "configurable": {"thread_id": task["conversation_id"] or task_id},
         "recursion_limit": settings.max_steps,
     }
-    resources.callback(
-        _restore_checkpoint,
-        rollback_needed,
-        agent,
-        checkpointer,
-        config,
-        checkpointer.get_tuple(config),
-    )
+    begin_turn(connection, store, workspace, task_id, config["configurable"]["thread_id"])
     cancellation.check()
     with closing(
         agent.stream(
@@ -188,7 +178,6 @@ def run_task(
                 model,
                 cancellation,
                 resources,
-                lambda: failure is not None or cancellation.requested.is_set(),
             )
         except Exception as exc:
             failure = exc
@@ -214,9 +203,14 @@ def run_task(
             else:
                 status, error = "completed", None
                 result["duration_ms"] = elapsed_ms
+            if status != "completed":
+                # Restore before exposing a terminal state that permits another turn/deletion.
+                finalize_turn(store, workspace, task_id, completed=False, release=False)
             store.finish_task(
                 workspace, task_id, status, result=result, error=error, duration_ms=elapsed_ms
             )
+            # A failed turn is already restored; only drop its recovery receipt now.
+            finalize_turn(store, workspace, task_id, completed=True)
 
     logger.log(
         logging.ERROR if status == "failed" else logging.INFO,

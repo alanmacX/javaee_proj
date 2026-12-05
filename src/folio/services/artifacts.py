@@ -5,24 +5,20 @@ import tempfile
 from pathlib import Path
 from shutil import copyfile
 
+from docx import Document
+
 from folio.documents import TEMPLATE_FORMATS, generate_summary_table
 from folio.documents.artifact_read import artifact_blocks
+from folio.documents.docx_read import target_text, word_targets
 from folio.documents.docx_write import docx_editable_cells, write_docx
 from folio.documents.metadata import typed_value
+from folio.documents.missing import missing_targets
 from folio.documents.preview_grid import table_grids
 from folio.documents.slots import INLINE_MUSTACHE_RE, INLINE_UNDERLINE_RE, writable
 from folio.documents.xlsx_write import write_xlsx, xlsx_editable_cells
 from folio.errors import ArtifactSuperseded, NotFoundError
 from folio.store import Store, uid
 
-_WORD_CELL = re.compile(
-    r"(?<![A-Za-z0-9_:/])table:\d+/row:\d+/cell:\d+"
-    r"(?:/subtable:\d+/row:\d+/cell:\d+)*(?![A-Za-z0-9_/])"
-)
-_SINGLE_SHEET_CELL = re.compile(
-    r"(?<![\w$])\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})"
-    r"(?![\w]|:\$?[A-Za-z]{1,3}\$?\d)"
-)
 _INVALID_CELL_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 
 
@@ -54,38 +50,17 @@ def _patches(report):
     for patch in report.get("patches") or ():
         if isinstance(patch, dict) and isinstance(patch.get("address"), str) and "value" in patch:
             address = patch["address"]
-            previous[address] = {"multiple_slots": True} if address in previous else patch
+            if address in previous:
+                entries = previous[address].get("slots", [previous[address]])
+                previous[address] = {"slots": [*entries, patch]}
+            else:
+                previous[address] = patch
     return previous
 
 
 def _missing_cells(path, grids, missing):
-    if not missing:
-        return {}
-    if path.suffix.lower() == ".xlsx":
-        sheets = "|".join(re.escape(grid["id"]) for grid in grids)
-        reference = re.compile(
-            rf"(?<![A-Za-z0-9_!$])(?P<sheet>{sheets})!\$?(?P<col>[A-Za-z]{{1,3}})"
-            r"\$?(?P<row>[1-9][0-9]{0,6})(?![A-Za-z0-9_]|:\$?[A-Za-z]{1,3}\$?\d)"
-        )
-        result = {}
-        for item in missing:
-            candidates = {
-                f"{match['sheet']}!{match['col'].upper()}{match['row']}"
-                for match in reference.finditer(item)
-            }
-            if not candidates and len(grids) == 1 and "!" not in item:
-                candidates.update(
-                    f"{grids[0]['id']}!{col.upper()}{row}"
-                    for col, row in _SINGLE_SHEET_CELL.findall(item)
-                )
-            if len(candidates) == 1:
-                result[item] = candidates.pop()
-        return result
-    return {
-        item: candidates.pop()
-        for item in missing
-        if len(candidates := set(_WORD_CELL.findall(item))) == 1
-    }
+    targets = missing_targets(path, missing, grids=grids)
+    return {item: addresses[0] for item, addresses in targets.items() if len(addresses) == 1}
 
 
 def _grid_cells(grids):
@@ -102,16 +77,22 @@ def _validate_resolved(path, resolved, report):
     if not resolved:
         return
     grids = table_grids(path)
-    targets = _missing_cells(path, grids, resolved)
+    targets = missing_targets(path, resolved, grids=grids)
+    stored = report.get("missing_targets") or {}
+    for item in resolved:
+        if item in stored:
+            targets[item] = sorted(set(targets.get(item, [])) | set(stored[item]))
     if not targets:
         return
     cells = _grid_cells(grids)
+    if path.suffix.lower() == ".docx":
+        cells.update({a: {"value": target_text(t)} for a, t in word_targets(Document(path))})
     empty_slots = {
         patch.get("address")
         for patch in report.get("patches") or ()
         if isinstance(patch, dict) and writable(str(patch.get("value", "")))
     }
-    for address in targets.values():
+    for address in {address for addresses in targets.values() for address in addresses}:
         text = cells.get(address, {}).get("value", "")
         if (
             writable(text)
@@ -181,7 +162,14 @@ def read_artifact(store: Store, workspace: str, artifact_id: str, offset: int, l
     }
     previous = _patches(report)
     generated = report.get("kind") == "generated_table"
-    grids = table_grids(path, generated=generated, written_addresses=previous)
+    targets = missing_targets(path, report.get("missing") or ())
+    requested = previous.keys() | {
+        address for addresses in targets.values() for address in addresses
+    }
+    grids = table_grids(path, generated=generated, written_addresses=requested)
+    missing = _missing_cells(path, grids, report.get("missing") or ())
+    if missing:
+        preview["missing_addresses"] = missing
     if grids:
         grids, missing = _preview_edits(store, workspace, path, report, grids, previous, generated)
         preview["grids"] = grids
@@ -229,21 +217,29 @@ def edit_artifact(store: Store, workspace: str, artifact_id: str, edits, resolve
                 generated=report.get("kind") == "generated_table",
             )
             revised = {
-                patch["address"]: {**patch, "source": "人工修订", "sources": []}
+                (patch["address"], patch.get("placeholder", "")): {
+                    **patch,
+                    "source": "人工修订",
+                    "sources": [],
+                }
                 for patch in written
             }
             report["patches"] = [
-                revised.get(patch["address"], patch) for patch in report.get("patches", [])
+                revised.get((patch["address"], patch.get("placeholder", "")), patch)
+                for patch in report.get("patches", [])
             ]
             report["patches"].extend(
-                patch for address, patch in revised.items() if address not in previous
+                patch for (address, _), patch in revised.items() if address not in previous
             )
             if "total_written_cells" in (report.get("validation") or {}):
-                report["validation"]["total_written_cells"] = len(previous.keys() | revised.keys())
+                report["validation"]["total_written_cells"] = len(
+                    previous.keys() | {address for address, _ in revised}
+                )
         else:
             copyfile(path, output)
         _validate_resolved(output, resolved, report)
         report["missing"] = [item for item in missing if item not in resolved]
+        report["missing_targets"] = missing_targets(output, report["missing"])
         report.pop("base_artifact_id", None)
         report["parent_artifact_id"] = artifact_id
         store.save_artifact(workspace, task, version_id, output, report, artifact["name"])

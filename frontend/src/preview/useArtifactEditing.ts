@@ -18,6 +18,14 @@ type Draft = {
 };
 const emptyDraft: Draft = { edits: new Map(), resolved: new Set() };
 
+export function artifactEditKey(
+  cell: Pick<ArtifactGridCell, "address" | "placeholder">,
+) {
+  return cell.placeholder
+    ? `${cell.address}\u0000${cell.placeholder}`
+    : (cell.address ?? "");
+}
+
 export function supportsArtifactEditing(name: string) {
   return /\.(xlsx|docx)$/i.test(name);
 }
@@ -78,7 +86,7 @@ export function useArtifactEditing(
     if (id === target.id) return;
     setError("");
     setSelection({
-      target: { kind: "artifact", id },
+      target: { ...target, kind: "artifact", id },
       versions: nextVersions,
     });
   }
@@ -90,12 +98,13 @@ export function useArtifactEditing(
   ) {
     if (!canEdit || saving || !cell.address || !cell.editable) return;
     const address = cell.address;
+    const key = artifactEditKey(cell);
     setError("");
     store.update(target.id, (previous) => {
       const edits = new Map(previous.edits);
       const resolved = new Set(previous.resolved);
-      if (value === (cell.edit_value ?? cell.value)) edits.delete(address);
-      else edits.set(address, value);
+      if (value === (cell.edit_value ?? cell.value)) edits.delete(key);
+      else edits.set(key, value);
       if (missing) resolved.add(missing);
       if (typeof value === "string" && !value.trim()) {
         for (const [item, targetAddress] of Object.entries(
@@ -144,10 +153,14 @@ export function useArtifactEditing(
         `/artifacts/${target.id}/edit`,
         {
           ...json("POST", {
-            edits: [...draft.edits].map(([address, value]) => ({
-              address,
-              value,
-            })),
+            edits: [...draft.edits].map(([key, value]) => {
+              const [address, placeholder] = key.split("\u0000");
+              return {
+                address,
+                value,
+                ...(placeholder ? { placeholder } : {}),
+              };
+            }),
             resolved_missing: [...draft.resolved],
           }),
           signal: controller.signal,

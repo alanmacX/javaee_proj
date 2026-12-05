@@ -596,6 +596,19 @@ small {
   max-width: var(--layout-composer);
   margin: auto;
 }
+.memory-consent {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: var(--layout-composer);
+  margin: var(--space-2) auto;
+  color: var(--color-label-secondary);
+  font-size: var(--font-caption);
+}
+.memory-consent input {
+  width: auto;
+  flex-shrink: 0;
+}
 .compose-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -3873,7 +3886,10 @@ body {
   display: grid;
   grid-template-columns:
     minmax(var(--space-32), 1fr) minmax(var(--space-40), 1.4fr)
-    var(--layout-extraction-type) minmax(var(--space-32), var(--layout-extraction-source))
+    var(--layout-extraction-type) minmax(
+      var(--space-32),
+      var(--layout-extraction-source)
+    )
     var(--control-sm);
   gap: var(--space-3);
   align-items: center;
@@ -3994,7 +4010,10 @@ body {
     display: none;
   }
   .extraction-row {
-    grid-template-columns: minmax(0, 1fr) minmax(0, var(--layout-extraction-type));
+    grid-template-columns: minmax(0, 1fr) minmax(
+        0,
+        var(--layout-extraction-type)
+      );
     gap: var(--space-2);
   }
   .extraction-field {

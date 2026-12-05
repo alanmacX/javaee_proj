@@ -227,7 +227,7 @@ def test_append_rejects_gaps_wrong_template_and_structure_changes(tmp_path):
     assert "连续" in tool.invoke({**base, "batches": [{**batch, "start_row": 4}]})["error"]
     assert "禁止覆盖" in tool.invoke({**base, "batches": [batch]})["error"]
     assert (
-        "同一模板"
+        "同一待填表格"
         in tool.invoke({**base, "template_id": second["id"], "batches": [batch]})["error"]
     )
     assert (

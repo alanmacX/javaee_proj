@@ -19,11 +19,14 @@ class TaskInput(BaseModel):
     template_id: str | None = None
     conversation_id: str | None = None
     clear_template: bool = False
+    base_artifact_id: str | None = None
+    allow_memory: bool = False
 
 
 class ArtifactCellEdit(BaseModel):
     address: str = Field(min_length=1, max_length=256)
     value: StrictStr | StrictInt | StrictFloat | StrictBool
+    placeholder: str = ""
 
 
 class ArtifactEditInput(BaseModel):
@@ -41,11 +44,18 @@ def submit_task(workspace: str, body: TaskInput, runtime: RuntimeDep):
             body.template_id,
             body.conversation_id,
             body.clear_template,
+            base_artifact_id=body.base_artifact_id,
+            allow_memory=body.allow_memory,
         )
     except ModelNotConfigured as exc:
         raise HTTPException(503, str(exc)) from exc
     except JobQueueFull as exc:
         raise HTTPException(429, str(exc)) from exc
+
+
+@router.get("/tasks")
+def active_tasks(workspace: str, runtime: RuntimeDep):
+    return runtime.store.active_tasks(workspace)
 
 
 @router.get("/tasks/{task_id}")

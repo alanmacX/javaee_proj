@@ -107,6 +107,17 @@ class Database:
                     workspace TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL,
                     PRIMARY KEY (workspace,kind,target)
                 );
+                CREATE TABLE IF NOT EXISTS document_operations (
+                    workspace TEXT NOT NULL, operation_id TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL, document_id TEXT NOT NULL,
+                    response TEXT NOT NULL,
+                    PRIMARY KEY (workspace,operation_id)
+                );
+                CREATE TABLE IF NOT EXISTS migration_review (
+                    workspace TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL,
+                    action TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (workspace,kind,target)
+                );
                 CREATE TABLE IF NOT EXISTS classifications (
                     id TEXT PRIMARY KEY,
                     workspace TEXT NOT NULL,
@@ -123,6 +134,10 @@ class Database:
                 conn.execute("ALTER TABLE tasks ADD COLUMN conversation_id TEXT")
             if "duration_ms" not in task_cols:
                 conn.execute("ALTER TABLE tasks ADD COLUMN duration_ms INTEGER")
+            if "base_artifact_id" not in task_cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN base_artifact_id TEXT")
+            if "allow_memory" not in task_cols:
+                conn.execute("ALTER TABLE tasks ADD COLUMN allow_memory INTEGER NOT NULL DEFAULT 0")
 
             conv_cols = {r[1] for r in conn.execute("PRAGMA table_info(conversations)")}
             if "title_generated" not in conv_cols:
@@ -191,6 +206,10 @@ class Database:
                 ):
                     index_source(conn, row["workspace"], row["id"], json.loads(row["blocks"]))
                 conn.execute("INSERT INTO search_migrations VALUES (1)")
+
+        from folio.storage.migrations import reconcile_legacy_data
+
+        reconcile_legacy_data(self)
 
     @contextmanager
     def connect(self):

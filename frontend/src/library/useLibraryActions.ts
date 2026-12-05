@@ -24,6 +24,7 @@ export type LibraryRemoval = {
 
 export type UploadItem = {
   file: File;
+  operationId: string;
   status: "queued" | "uploading" | "done" | "failed";
   error?: string;
 };
@@ -83,7 +84,9 @@ export function useLibraryActions({
     setUploading(true);
     setError("");
     const progress = items.map((item): UploadItem =>
-      item.status === "done" ? item : { file: item.file, status: "queued" },
+      item.status === "done"
+        ? item
+        : { ...item, status: "queued", error: undefined },
     );
     const publish = () => setBatch({ role, items: [...progress] });
     try {
@@ -97,23 +100,26 @@ export function useLibraryActions({
         }
         if (scope.signal.aborted) return;
         if (progress[index].status === "done") continue;
-        progress[index] = { file: item.file, status: "uploading" };
+        const operationId = progress[index].operationId;
+        progress[index] = { file: item.file, operationId, status: "uploading" };
         publish();
         const body = new FormData();
         body.append("file", item.file);
         body.append("role", role);
+        body.append("operation_id", operationId);
         try {
           const doc = await workspaceRequest<Doc>(scope, "/documents", {
             method: "POST",
             body,
           });
           if (scope.signal.aborted) return;
-          progress[index] = { file: item.file, status: "done" };
+          progress[index] = { file: item.file, operationId, status: "done" };
           if (role === "template") onTemplateUpload(doc.id);
         } catch (error) {
           if (scope.signal.aborted) return;
           progress[index] = {
             file: item.file,
+            operationId,
             status: "failed",
             error: error instanceof Error ? error.message : "上传失败",
           };
@@ -147,11 +153,10 @@ export function useLibraryActions({
           status === "failed" &&
           selected.some((candidate) => candidate.name === file.name),
       );
-    const imported = retrying
-      ? batch.items.filter((item) => item.status === "done")
-      : [];
+    const imported = retrying ? [...batch.items] : [];
     const items = selected.map((file): UploadItem => ({
       file,
+      operationId: crypto.randomUUID(),
       status: "queued",
     }));
     return runBatch({ role, items }, imported);

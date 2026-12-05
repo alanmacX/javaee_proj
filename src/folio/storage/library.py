@@ -1,5 +1,6 @@
 import json
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from hashlib import sha256
 from pathlib import Path
 
 from folio.errors import ConversationBusy, NotFoundError
@@ -129,12 +130,72 @@ class DocumentRecords:
             results.append({**item, "score": sum(term in text for term in terms)})
         return sorted(results, key=lambda hit: hit["score"], reverse=True)[:limit]
 
-    def add_document(self, workspace: str, name: str, role: str, content: bytes):
+    def add_document(
+        self, workspace: str, name: str, role: str, content: bytes,
+        *, operation_id: str | None = None,
+    ):
+        if operation_id is not None:
+            if not operation_id.strip() or len(operation_id) > 200:
+                raise ValueError("上传操作标识须为 1 至 200 个字符")
+            return self.add_document_once(workspace, name, role, content, operation_id)[0]
         with self._document_transaction(workspace, name, role, content) as (_, document):
             return document
 
+    def add_document_once(
+        self, workspace: str, name: str, role: str, content: bytes, operation_id: str,
+        *, reuse_existing_name: bool = False,
+    ):
+        """Commit an import and its replay receipt together, scoped to one workspace."""
+        fingerprint = sha256(
+            json.dumps([name, role], ensure_ascii=False).encode("utf-8") + b"\0" + content
+        ).hexdigest()
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            old = conn.execute(
+                "SELECT fingerprint,response FROM document_operations "
+                "WHERE workspace=? AND operation_id=?", (workspace, operation_id),
+            ).fetchone()
+            if old:
+                if old["fingerprint"] != fingerprint and not reuse_existing_name:
+                    raise ValueError("该上传操作标识已经用于其他文件，请重新选择文件")
+                return json.loads(old["response"]), False
+            self.workspace(workspace)
+            if reuse_existing_name:
+                existing = conn.execute(
+                    "SELECT id,blocks,doc_type,data_types,summary FROM documents "
+                    "WHERE workspace=? AND name=? AND role=? ORDER BY rowid LIMIT 1",
+                    (workspace, name, role),
+                ).fetchone()
+                if existing:
+                    document = {
+                        "id": existing["id"], "name": name, "role": role,
+                        "block_count": len(json.loads(existing["blocks"])),
+                        "doc_type": existing["doc_type"],
+                        "data_types": json.loads(existing["data_types"]),
+                        "summary": existing["summary"],
+                    }
+                    self._save_document_operation(
+                        conn, workspace, operation_id, fingerprint, document
+                    )
+                    return document, False
+            with self._document_transaction(workspace, name, role, content, connection=conn) as (
+                _, document,
+            ):
+                self._save_document_operation(conn, workspace, operation_id, fingerprint, document)
+            return document, True
+
+    @staticmethod
+    def _save_document_operation(conn, workspace, operation_id, fingerprint, document):
+        conn.execute(
+            "INSERT INTO document_operations VALUES (?,?,?,?,?)",
+            (workspace, operation_id, fingerprint, document["id"],
+             json.dumps(document, ensure_ascii=False)),
+        )
+
     @contextmanager
-    def _document_transaction(self, workspace: str, name: str, role: str, content: bytes):
+    def _document_transaction(
+        self, workspace: str, name: str, role: str, content: bytes, *, connection=None
+    ):
         from folio.documents import TEMPLATE_FORMATS, parse
         from folio.documents.metadata import structural_metadata
 
@@ -150,7 +211,7 @@ class DocumentRecords:
             path.write_bytes(content)
             blocks = parse(path)
             meta = structural_metadata(name, role, blocks)
-            with self.connect() as conn:
+            with self.connect() if connection is None else nullcontext(connection) as conn:
                 conn.execute(
                     "INSERT INTO documents "
                     "(id,workspace,name,role,path,blocks,doc_type,data_types,summary) "

@@ -127,6 +127,10 @@ export function ConversationPage({
         stopping={stopping}
         templates={templates}
         templateId={templateId}
+        baseArtifact={conversation.baseArtifact}
+        clearBaseArtifact={() => conversation.setBaseArtifact(null)}
+        allowMemory={conversation.allowMemory}
+        setAllowMemory={conversation.setAllowMemory}
         draft={draft}
         sending={sending}
         uploading={uploading}

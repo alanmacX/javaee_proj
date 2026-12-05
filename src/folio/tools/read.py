@@ -4,6 +4,7 @@ from typing import Literal
 
 from folio.documents import form_structure
 from folio.documents.artifact_read import artifact_blocks
+from folio.documents.text import text_form_structure
 from folio.errors import NotFoundError
 from folio.tools.search import search_sources
 
@@ -30,13 +31,21 @@ def _artifact_structure(store, workspace, path, report):
                     if template_path.is_file():
                         original = template_path
                         allow_append = True
-    return form_structure(
+    structure = form_structure(
         path,
         append_starts=(report.get("validation") or {}).get("append_start"),
         original=original,
         written_addresses=written,
         allow_append=allow_append,
     )
+    if path.suffix in {".txt", ".md"} and report.get("kind") == "template_fill":
+        template = store.document(workspace, report["template_id"], with_blocks=False)
+        # Slot indexes belong to the original line, even after preceding slots disappear.
+        structure["text_slots"] = [
+            slot for slot in text_form_structure(Path(template["path"]), limit=1000)
+            if slot["address"] not in written
+        ][:40]
+    return structure
 
 
 class ReadOperations:

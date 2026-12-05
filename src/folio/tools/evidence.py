@@ -111,11 +111,23 @@ def verify_citations(
             document_id = citation.document_id
             if document_id == target_id:
                 raise ValueError("填写依据须来自目标表单之外的资料")
-            if document_id not in documents:
-                documents[document_id] = _load_evidence(
-                    store, workspace, task_id, document_id, files
+            source_task = task_id
+            if document_id == "task_input" and citation.source_task_id:
+                source_task = citation.source_task_id
+                source = store.task(workspace, source_task)
+                current = store.task(workspace, task_id)
+                if source_task != task_id and (
+                    not current["conversation_id"]
+                    or source["conversation_id"] != current["conversation_id"]
+                    or source["status"] != "completed"
+                ):
+                    raise ValueError("指令引用须来自本次任务或同一对话中已完成的任务")
+            key = (document_id, source_task)
+            if key not in documents:
+                documents[key] = _load_evidence(
+                    store, workspace, source_task, document_id, files
                 )
-            document = documents[document_id]
+            document = documents[key]
             resolved = document.resolve(citation.address)
             if resolved is None:
                 raise ValueError(
@@ -129,7 +141,12 @@ def verify_citations(
                     "原文片段不在该地址中。"
                     f"该位置的内容开头：{text[:120]!r}"
                 )
+            citation._verified_text = text
             if address != citation.address:
                 normalized.append((citation, address))
+            if document_id == "task_input":
+                citation.source_task_id = source_task
+            elif citation.source_task_id is not None:
+                raise ValueError("只有指令引用可以指定来源任务")
     for citation, address in normalized:
         citation.address = address

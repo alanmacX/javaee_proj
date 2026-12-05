@@ -55,7 +55,7 @@ def test_word_batches_continue_same_table_and_next_table(tmp_path, styled_protot
         "base_artifact_id": first_id,
         "batches": [batch(0, 2, "Code", "B"), batch(1, 1, "Label", "C")],
     }
-    assert "同一模板" in fill.invoke({"template_id": other["id"], **continuation})["error"]
+    assert "同一待填表格" in fill.invoke({"template_id": other["id"], **continuation})["error"]
     assert [item["id"] for item in store.artifacts(workspace, task)] == [first_id]
 
     final = fill.invoke({"template_id": template["id"], **continuation})

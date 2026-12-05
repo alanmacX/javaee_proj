@@ -18,8 +18,11 @@ from folio.documents.metadata import scalar_type, typed_value
 from folio.documents.slots import (
     check_remaining_slot,
     edit_metadata,
+    multi_revision_span,
     ordered_slots,
+    revision_entries,
     revision_span,
+    selected_revision,
     slot_span,
 )
 from folio.documents.word_text import replace_span, span_runs
@@ -44,7 +47,9 @@ def batch_patches(doc, batches):
         if batch["start_row"] <= header_row:
             raise ValueError("填写行必须在表头下方")
         for row_index, record in enumerate(batch["rows"], batch["start_row"]):
-            for column, value in zip(columns, record["values"], strict=True):
+            for index_in_row, (column, value) in enumerate(
+                zip(columns, record["values"], strict=True)
+            ):
                 if value is not None:
                     patches.append(
                         {
@@ -52,6 +57,16 @@ def batch_patches(doc, batches):
                             "value": value,
                             "data_type": batch["column_types"].get(labels[column], ""),
                             "sources": record["sources"],
+                            **(
+                                {"derivation": derivation}
+                                if (
+                                    derivation := record.get("derivations", {}).get(
+                                        index_in_row,
+                                        record.get("derivations", {}).get(str(index_in_row)),
+                                    )
+                                )
+                                else {}
+                            ),
                         }
                     )
     return patches
@@ -124,13 +139,13 @@ class _DocxRevisions:
         self.previous = previous
         self.generated = generated
 
-    def slot(self, address):
+    def slot(self, address, placeholder=""):
         item = self.targets.get(address)
         if item is None:
             raise ValueError("不存在或不可写的位置")
-        prior = self.previous.get(address)
+        prior = selected_revision(self.previous, address, placeholder)
         if isinstance(item, Paragraph):
-            if prior is None:
+            if prior is None and address not in self.originals:
                 raise ValueError("位置属于未填写的正文、页眉或页脚，禁止覆盖")
         elif is_table_header(item._tc.getparent()) or (
             self.generated and address.startswith("table:0/row:0/")
@@ -141,8 +156,6 @@ class _DocxRevisions:
 
         original = self.originals.get(address)
         if prior is not None:
-            if prior.get("multiple_slots"):
-                raise ValueError("该位置含多个已填占位符，无法确定人工修订目标")
             value = prior["value"]
             kind = prior.get("data_type") or scalar_type(value)
             written = str(value)
@@ -158,7 +171,18 @@ class _DocxRevisions:
                 if original_index >= len(paragraphs):
                     raise ValueError("无法确认原有填写值的位置，禁止覆盖")
                 paragraph = paragraphs[original_index]
-                span = revision_span(paragraph.text, written, original_paragraph.text, placeholder)
+                entries = []
+                for entry in revision_entries(self.previous, address):
+                    candidate, _ = _paragraph_slot(original, entry.get("placeholder", ""))
+                    if candidate._p is original_paragraph._p:
+                        entries.append(entry)
+                span = (
+                    multi_revision_span(paragraph.text, original_paragraph.text, entries, prior)
+                    if len(entries) > 1
+                    else revision_span(
+                        paragraph.text, written, original_paragraph.text, placeholder
+                    )
+                )
             else:
                 candidates = [p for p in _paragraphs(item) if p.text == written]
                 if len(candidates) != 1:
@@ -183,15 +207,26 @@ def docx_editable_cells(source, original, previous, generated, addresses):
     )
     editable = {}
     for address in addresses:
-        try:
-            paragraph, (start, end), value, kind = revisions.slot(address)
-        except ValueError:
-            continue
-        paragraphs = _paragraphs(revisions.targets[address])
-        index = next(i for i, candidate in enumerate(paragraphs) if candidate._p is paragraph._p)
-        prefix = "\n".join([*(p.text for p in paragraphs[:index]), paragraph.text[:start]])
-        suffix = "\n".join([paragraph.text[end:], *(p.text for p in paragraphs[index + 1 :])])
-        editable[address] = edit_metadata(value, kind, prefix, suffix)
+        entries = revision_entries(previous, address)
+        choices = entries if len(entries) > 1 else [None]
+        slots = []
+        for entry in choices:
+            placeholder = entry.get("placeholder", "") if entry else ""
+            try:
+                paragraph, (start, end), value, kind = revisions.slot(address, placeholder)
+            except ValueError:
+                continue
+            paragraphs = _paragraphs(revisions.targets[address])
+            index = next(
+                i for i, candidate in enumerate(paragraphs) if candidate._p is paragraph._p
+            )
+            prefix = "\n".join([*(p.text for p in paragraphs[:index]), paragraph.text[:start]])
+            suffix = "\n".join([paragraph.text[end:], *(p.text for p in paragraphs[index + 1 :])])
+            slots.append({**edit_metadata(value, kind, prefix, suffix), "placeholder": placeholder})
+        if len(entries) > 1 and slots:
+            editable[address] = {"editable": True, "edit_slots": slots}
+        elif slots:
+            editable[address] = slots[0]
     return editable
 
 
@@ -221,8 +256,6 @@ def write_docx(
     changed = set()
     for patch in patches:
         address = patch["address"]
-        if revisions is not None and address in changed:
-            raise ValueError(f"重复写入位置：{address}")
         if address not in targets:
             raise ValueError(f"不存在或不可写的位置：{address}")
         item = targets[address]
@@ -247,9 +280,12 @@ def write_docx(
                         [(p.get("placeholder", ""), str(p["value"])) for p in prior],
                     )
             else:
-                paragraph, (start, end), _, kind = revisions.slot(address)
+                paragraph, (start, end), _, kind = revisions.slot(
+                    address, patch.get("placeholder", "")
+                )
                 patch["data_type"] = kind or scalar_type(patch["value"])
-                if placeholder := previous.get(address, {}).get("placeholder"):
+                prior = selected_revision(previous, address, patch.get("placeholder", "")) or {}
+                if placeholder := prior.get("placeholder"):
                     patch["placeholder"] = placeholder
             typed_value(patch["value"], patch.get("data_type"), address)
             planned[address, paragraph._p].append(((start, end), (paragraph, str(patch["value"]))))

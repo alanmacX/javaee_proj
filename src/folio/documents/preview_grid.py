@@ -7,11 +7,17 @@ from operator import attrgetter
 from pathlib import Path
 
 from docx import Document
+from docx.text.paragraph import Paragraph
 from openpyxl import load_workbook
 from openpyxl.utils import column_index_from_string, get_column_letter
 from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
-from folio.documents.docx_read import is_table_header, table_cell_address, target_text
+from folio.documents.docx_read import (
+    is_table_header,
+    table_cell_address,
+    target_text,
+    word_targets,
+)
 from folio.documents.xlsx_read import EXCEL_ADDR_RE, EXCEL_COLUMNS, EXCEL_ROWS, read_xlsx_rows
 
 _DENSE_SHEET_CELLS = 50_000
@@ -38,8 +44,17 @@ def table_grids(
         return _xlsx_grids(path, generated, written_addresses)
     if path.suffix.lower() == ".docx":
         grids = []
-        for index, table in enumerate(Document(path).tables):
+        document = Document(path)
+        for index, table in enumerate(document.tables):
             grids.extend(_docx_grids(table, f"table:{index}", f"表格 {index + 1}", generated))
+        requested = set(written_addresses)
+        rows = [
+            {"label": address, "cells": [_cell(address, item.text)], "isHeader": False}
+            for address, item in word_targets(document)
+            if address in requested and isinstance(item, Paragraph)
+        ]
+        if rows:
+            grids.append({"id": "paragraphs", "label": "段落", "columns": ["内容"], "rows": rows})
         return grids
     return []
 

@@ -1,0 +1,186 @@
+"""Retain cached values only for formulas whose dependencies are demonstrably unchanged."""
+
+import posixpath
+import re
+from bisect import bisect_left, bisect_right
+from collections import defaultdict, deque
+from html import escape
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
+
+from openpyxl.formula import Tokenizer
+from openpyxl.formula.tokenizer import TokenizerError
+from openpyxl.utils.cell import range_boundaries
+
+_NS = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_SAFE_FUNCTIONS = {
+    "SUM",
+    "AVERAGE",
+    "COUNT",
+    "COUNTA",
+    "COUNTBLANK",
+    "MIN",
+    "MAX",
+    "ABS",
+    "ROUND",
+    "ROUNDUP",
+    "ROUNDDOWN",
+    "INT",
+    "MOD",
+    "IF",
+    "IFERROR",
+    "AND",
+    "OR",
+    "NOT",
+    "TRUE",
+    "FALSE",
+    "SUMIF",
+    "SUMIFS",
+    "COUNTIF",
+    "COUNTIFS",
+    "AVERAGEIF",
+    "AVERAGEIFS",
+    "LEN",
+    "LEFT",
+    "RIGHT",
+    "MID",
+    "CONCATENATE",
+    "TRIM",
+    "UPPER",
+    "LOWER",
+}
+_CELL_XML = re.compile(rb'<c\b[^>]*\br="([^"]+)"[^>]*>.*?</c>', re.DOTALL)
+_REFERENCE = re.compile(r"(?:'((?:[^']|'')+)'|([^!]+))!(.+)|(.+)")
+
+
+def _sheets(archive):
+    relations = ET.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+    targets = {
+        item.attrib["Id"]: posixpath.normpath(
+            item.attrib["Target"].lstrip("/")
+            if item.attrib["Target"].startswith("/")
+            else "xl/" + item.attrib["Target"]
+        )
+        for item in relations
+    }
+    book = ET.fromstring(archive.read("xl/workbook.xml"))
+    return {
+        sheet.attrib["name"]: targets[sheet.attrib[f"{{{_REL}}}id"]]
+        for sheet in book.findall("s:sheets/s:sheet", _NS)
+    }
+
+
+def _dependencies(formula, sheet, names):
+    references = []
+    try:
+        for token in Tokenizer("=" + formula).items:
+            if token.type == "FUNC" and token.subtype == "OPEN":
+                if token.value[:-1].upper() not in _SAFE_FUNCTIONS:
+                    return None
+            if token.type != "OPERAND" or token.subtype != "RANGE":
+                continue
+            match = _REFERENCE.fullmatch(token.value)
+            name = (match[1] or match[2] or sheet).replace("''", "'")
+            reference = match[3] or match[4]
+            if name not in names or "[" in reference or "]" in reference:
+                return None
+            bounds = range_boundaries(reference)
+            if any(value is None for value in bounds):
+                return None
+            references.append((name, bounds))
+    except (ValueError, TypeError, AttributeError, TokenizerError):
+        return None
+    return references
+
+
+def preserve_formula_caches(source, target, changed):
+    """Unknown functions, named/external references and cyclic dependencies invalidate caches."""
+    with ZipFile(source) as archive:
+        source_sheets = _sheets(archive)
+        formulas = {}
+        for sheet, member in source_sheets.items():
+            root = ET.fromstring(archive.read(member))
+            for cell in root.findall(".//s:sheetData/s:row/s:c", _NS):
+                formula = cell.find("s:f", _NS)
+                if formula is None:
+                    continue
+                value = cell.find("s:v", _NS)
+                formulas[sheet, cell.attrib["r"]] = (
+                    formula.text or "",
+                    dict(formula.attrib),
+                    None if value is None else value.text,
+                    cell.attrib.get("t", "n"),
+                )
+    formula_positions, changed_positions = defaultdict(list), defaultdict(list)
+    for key in formulas:
+        col, row, _, _ = range_boundaries(key[1])
+        formula_positions[key[0]].append((row, col, key))
+    for sheet, row, col in changed:
+        changed_positions[sheet].append((row, col, None))
+    for positions in (formula_positions, changed_positions):
+        for entries in positions.values():
+            entries.sort(key=lambda item: item[:2])
+
+    def in_range(positions, name, bounds):
+        left, top, right, bottom = bounds
+        entries = positions.get(name, [])
+        first = bisect_left(entries, top, key=lambda item: item[0])
+        last = bisect_right(entries, bottom, key=lambda item: item[0])
+        return (key for _, col, key in entries[first:last] if left <= col <= right)
+
+    dependencies, dependents = {}, defaultdict(set)
+    for key, (formula, attributes, value, kind) in formulas.items():
+        # A cacheless or opaque formula can never contribute a trusted cached value.
+        if value is None or attributes or kind not in {"n", "b", "e", "str"}:
+            continue
+        references = _dependencies(formula, key[0], source_sheets)
+        if references is None or any(
+            any(True for _ in in_range(changed_positions, name, bounds))
+            for name, bounds in references
+        ):
+            continue
+        inputs = set()
+        for name, bounds in references:
+            inputs.update(in_range(formula_positions, name, bounds))
+        dependencies[key] = inputs
+        for dependency in inputs:
+            dependents[dependency].add(key)
+    # Iterative topological traversal also excludes cycles and dependencies with no trusted cache.
+    ready = deque(key for key, inputs in dependencies.items() if not inputs)
+    caches = {}
+    while ready:
+        key = ready.popleft()
+        caches[key] = formulas[key]
+        for dependent in dependents[key]:
+            dependencies[dependent].discard(key)
+            if not dependencies[dependent]:
+                ready.append(dependent)
+    if not caches:
+        return
+    with ZipFile(target) as archive:
+        target_sheets = {member: name for name, member in _sheets(archive).items()}
+        members = [(info, archive.read(info.filename)) for info in archive.infolist()]
+    with ZipFile(target, "w") as archive:
+        for info, data in members:
+            if info.filename in target_sheets:
+                sheet = target_sheets[info.filename]
+
+                def restore(match):
+                    key = sheet, match[1].decode("utf-8")
+                    if key not in caches:
+                        return match[0]
+                    cell = ET.fromstring(match[0])
+                    formula = cell.find("f")
+                    old_formula, _, value, kind = caches[key]
+                    if formula is None or formula.attrib or formula.text != old_formula:
+                        return match[0]
+                    xml = re.sub(rb"<v(?:\s[^>]*)?>.*?</v>|<v\s*/>", b"", match[0], flags=re.S)
+                    if kind != "n":
+                        start, rest = xml.split(b">", 1)
+                        start = re.sub(rb'\s+t="[^"]*"', b"", start)
+                        xml = start + f' t="{kind}">'.encode() + rest
+                    return xml[:-4] + f"<v>{escape(value)}</v></c>".encode("utf-8")
+
+                data = _CELL_XML.sub(restore, data)
+            archive.writestr(info, data)

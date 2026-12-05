@@ -107,7 +107,8 @@ export function WorkspaceView({
     refreshResources: resources.refresh,
   });
   const { removal } = conversation;
-  const resourceView = page === "agent" ? `agent/${conversation.selected}` : page;
+  const resourceView =
+    page === "agent" ? `agent/${conversation.selected}` : page;
   const previousView = useRef(resourceView);
   const refreshResources = resources.refresh;
   useEffect(() => {
@@ -161,9 +162,23 @@ export function WorkspaceView({
     scope,
     resources.docs,
     resources.refresh,
-    (draft, templateId) => {
+    (draft, artifact, templateId) => {
+      if (
+        artifact.conversation_id &&
+        artifact.conversation_id !== conversation.selected
+      ) {
+        const source = resources.conversations.find(
+          ({ id }) => id === artifact.conversation_id,
+        );
+        if (source) conversation.selectConversation(source);
+        else {
+          fail(new Error("来源对话已不可用，请重新打开生成文件"));
+          return;
+        }
+      }
       conversation.setDraft(draft);
       conversation.setTemplateId(templateId ?? "");
+      conversation.setBaseArtifact({ id: artifact.id, name: artifact.name });
       returnToComposer();
     },
   );
@@ -264,7 +279,10 @@ export function WorkspaceView({
 
   function continueArtifact(artifact: Supplement) {
     setInspector(false);
-    supplement.continueArtifact(artifact);
+    supplement.continueArtifact({
+      ...artifact,
+      conversation_id: artifact.conversation_id ?? conversation.selected,
+    });
   }
 
   const hasTasks = conversation.tasks.length > 0;

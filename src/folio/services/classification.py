@@ -25,11 +25,13 @@ class SemanticLabels(BaseModel):
 def submit_classification(runtime: Runtime, workspace: str, doc_ids: list[str] | None):
     store = runtime.store
     store.workspace(workspace)
+    if doc_ids == []:
+        raise ValueError("请至少选择一份需要分类的资料")
     with runtime.provider.task_snapshot() as settings:
         candidates = {
             doc["id"] for doc in store.documents(workspace, include_memory_documents=False)
         }
-        selected = set(doc_ids) if doc_ids else candidates
+        selected = set(doc_ids) if doc_ids is not None else candidates
         if selected - candidates:
             raise NotFoundError("未找到所选的可分类资料")
         batch = sorted(selected)
@@ -105,7 +107,6 @@ def run_classification(
                         doc["id"],
                     )
                 else:
-                    store.update_document_classification(workspace, doc["id"], **metadata)
                     recognition_source = "语义识别"
             results.append(
                 {
@@ -116,7 +117,7 @@ def run_classification(
                     **metadata,
                 }
             )
-        store.set_classification(workspace, job_id, "completed", items=results)
+        store.complete_classification(workspace, job_id, results)
     except Exception as exc:
         logger.error("Classification job %s failed (%s)", job_id, type(exc).__name__)
         store.set_classification(workspace, job_id, "failed", error="文档分类识别失败，请稍后重试")
