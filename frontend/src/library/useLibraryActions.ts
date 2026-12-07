@@ -11,10 +11,45 @@ type Options = {
   fail: (error: unknown) => void;
   setError: (error: string) => void;
   setNotice: (notice: string) => void;
-  onTemplateUpload: (id: string) => void;
+  onTemplateUpload: (doc: Doc) => void;
   onDefaultTemplate: (id: string) => void;
   onDeleteDocument: (id: string) => void;
 };
+
+export type LibraryRemoval = {
+  kind: "document" | "extraction";
+  id: string;
+  name: string;
+};
+
+export type UploadItem = {
+  file: File;
+  operationId: string;
+  status: "queued" | "uploading" | "done" | "failed";
+  error?: string;
+};
+
+type UploadBatch = { role: Doc["role"]; items: UploadItem[] };
+
+async function sameFile(first: File, second: File) {
+  if (first === second) return true;
+  if (
+    first.name !== second.name ||
+    first.size !== second.size ||
+    first.lastModified !== second.lastModified
+  )
+    return false;
+  try {
+    const [left, right] = await Promise.all([
+      first.arrayBuffer(),
+      second.arrayBuffer(),
+    ]);
+    const other = new Uint8Array(right);
+    return new Uint8Array(left).every((value, index) => value === other[index]);
+  } catch {
+    return false;
+  }
+}
 
 export function useLibraryActions({
   scope,
@@ -27,44 +62,104 @@ export function useLibraryActions({
   onDeleteDocument,
 }: Options) {
   const [uploading, setUploading] = useState(false);
+  const [batch, setBatch] = useState<UploadBatch | null>(null);
+  const uploadBusy = useRef(false);
   const [seeding, setSeeding] = useState(false);
-  const [deleting, setDeleting] = useState("");
+  const [removalTarget, setRemovalTarget] = useState<LibraryRemoval | null>(
+    null,
+  );
+  const [removing, setRemoving] = useState(false);
+  const [removalError, setRemovalError] = useState("");
   const sourceInput = useRef<HTMLInputElement>(null);
   const templateInput = useRef<HTMLInputElement>(null);
   const pickSource = () => sourceInput.current?.click();
   const pickTemplate = () => templateInput.current?.click();
 
-  async function upload(files: FileList, role: "source" | "template") {
-    if (scope.signal.aborted || uploading || !files.length) return;
+  async function runBatch(
+    { role, items }: UploadBatch,
+    imported: UploadItem[] = [],
+  ) {
+    if (scope.signal.aborted || uploadBusy.current) return;
+    uploadBusy.current = true;
     setUploading(true);
     setError("");
-    let completed = 0;
+    const progress = items.map((item): UploadItem =>
+      item.status === "done"
+        ? item
+        : { ...item, status: "queued", error: undefined },
+    );
+    const publish = () => setBatch({ role, items: [...progress] });
     try {
-      for (const file of Array.from(files)) {
-        const body = new FormData();
-        body.append("file", file);
-        body.append("role", role);
-        const doc = await workspaceRequest<Doc>(scope, "/documents", {
-          method: "POST",
-          body,
-        });
+      for (const [index, item] of progress.entries()) {
+        if (item.status === "done") continue;
+        for (const [match, previous] of imported.entries()) {
+          if (await sameFile(previous.file, item.file)) {
+            [progress[index]] = imported.splice(match, 1);
+            break;
+          }
+        }
         if (scope.signal.aborted) return;
-        if (role === "template") onTemplateUpload(doc.id);
-        completed++;
+        if (progress[index].status === "done") continue;
+        const operationId = progress[index].operationId;
+        progress[index] = { file: item.file, operationId, status: "uploading" };
+        publish();
+        const body = new FormData();
+        body.append("file", item.file);
+        body.append("role", role);
+        body.append("operation_id", operationId);
+        try {
+          const doc = await workspaceRequest<Doc>(scope, "/documents", {
+            method: "POST",
+            body,
+          });
+          if (scope.signal.aborted) return;
+          progress[index] = { file: item.file, operationId, status: "done" };
+          if (role === "template") onTemplateUpload(doc);
+        } catch (error) {
+          if (scope.signal.aborted) return;
+          progress[index] = {
+            file: item.file,
+            operationId,
+            status: "failed",
+            error: error instanceof Error ? error.message : "上传失败",
+          };
+        }
+        publish();
       }
-      setNotice(
-        `已添加 ${completed} 份${role === "template" ? "表格" : "资料"}`,
-      );
-    } catch (error) {
-      fail(error);
+      if (progress.every((item) => item.status === "done")) {
+        setNotice(
+          `已添加 ${progress.length} 份${role === "template" ? "待填表格" : "资料"}`,
+        );
+        setBatch(null);
+      } else publish();
     } finally {
       if (!scope.signal.aborted) await refresh().catch(fail);
+      uploadBusy.current = false;
       if (!scope.signal.aborted) {
         setUploading(false);
         if (sourceInput.current) sourceInput.current.value = "";
         if (templateInput.current) templateInput.current.value = "";
       }
     }
+  }
+
+  function upload(files: FileList, role: Doc["role"]) {
+    if (!files.length || uploadBusy.current) return;
+    const selected = Array.from(files);
+    const retrying =
+      batch?.role === role &&
+      batch.items.some(
+        ({ file, status }) =>
+          status === "failed" &&
+          selected.some((candidate) => candidate.name === file.name),
+      );
+    const imported = retrying ? [...batch.items] : [];
+    const items = selected.map((file): UploadItem => ({
+      file,
+      operationId: crypto.randomUUID(),
+      status: "queued",
+    }));
+    return runBatch({ role, items }, imported);
   }
 
   async function seedCampusSamples() {
@@ -88,37 +183,38 @@ export function useLibraryActions({
     }
   }
 
-  async function deleteDocument(doc: Doc) {
-    if (
-      deleting ||
-      scope.signal.aborted ||
-      !window.confirm(`从资料库删除《${doc.name}》？`)
-    )
-      return;
-    setDeleting(doc.id);
+  function requestRemoval(target: LibraryRemoval) {
+    setRemovalTarget(target);
+    setRemovalError("");
+  }
+
+  function cancelRemoval() {
+    if (!removing) setRemovalTarget(null);
+  }
+
+  async function confirmRemoval() {
+    if (!removalTarget || removing || scope.signal.aborted) return;
+    const { id, kind } = removalTarget;
+    setRemoving(true);
+    setRemovalError("");
     setError("");
     try {
-      await workspaceRequest(scope, `/documents/${doc.id}`, {
+      const path = kind === "document" ? "/documents" : "/extractions";
+      await workspaceRequest(scope, `${path}/${id}`, {
         method: "DELETE",
       });
       if (scope.signal.aborted) return;
-      onDeleteDocument(doc.id);
-      setNotice("已从资料库删除");
-      await refresh();
+      if (kind === "document") onDeleteDocument(id);
+      await refresh().catch(fail);
+      if (scope.signal.aborted) return;
+      setRemovalTarget(null);
+      setNotice(kind === "document" ? "已从资料库删除" : "已删除提取记录");
     } catch (error) {
-      fail(error);
+      if (!scope.signal.aborted) {
+        setRemovalError(error instanceof Error ? error.message : "删除失败");
+      }
     } finally {
-      if (!scope.signal.aborted) setDeleting("");
-    }
-  }
-
-  async function removeExtraction(id: string) {
-    if (scope.signal.aborted) return;
-    try {
-      await workspaceRequest(scope, `/extractions/${id}`, { method: "DELETE" });
-      await refresh();
-    } catch (error) {
-      fail(error);
+      if (!scope.signal.aborted) setRemoving(false);
     }
   }
 
@@ -129,10 +225,18 @@ export function useLibraryActions({
     pickTemplate,
     upload,
     uploading,
+    batch,
+    retryUpload: () => batch && runBatch(batch),
+    dismissUpload: () => setBatch(null),
     seeding,
     seedCampusSamples,
-    deleting,
-    deleteDocument,
-    removeExtraction,
+    removal: {
+      target: removalTarget,
+      busy: removing,
+      error: removalError,
+      requestRemoval,
+      cancelRemoval,
+      confirmRemoval,
+    },
   };
 }

@@ -1,11 +1,22 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+
+const openLayers: HTMLDivElement[] = [];
+const focusableSelector =
+  'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]';
+
+function focusableWithin(element?: HTMLElement | null) {
+  return Array.from(
+    element?.querySelectorAll<HTMLElement>(focusableSelector) ?? [],
+  ).filter((item) => item.getClientRects().length > 0);
+}
 
 type Props = {
   children: ReactNode;
   onDismiss: () => void;
   busy?: boolean;
   kind?: "form" | "preview" | "inspector" | "navigation";
+  fallbackFocus?: string;
 };
 
 export function Sheet({
@@ -13,36 +24,48 @@ export function Sheet({
   onDismiss,
   busy = false,
   kind = "form",
+  fallbackFocus,
 }: Props) {
   const layer = useRef<HTMLDivElement>(null);
   const beganOutside = useRef(false);
-  const origin = useRef(document.activeElement as HTMLElement | null);
   const dismiss = useRef(onDismiss);
   const pending = useRef(busy);
   dismiss.current = onDismiss;
   pending.current = busy;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const surface = layer.current;
+    if (!surface) return;
+    const origin = document.activeElement as HTMLElement | null;
     const root = document.querySelector<HTMLElement>(".app");
+    const underlying = openLayers.at(-1);
+    if (underlying) underlying.inert = true;
+    openLayers.push(surface);
     if (root) root.inert = true;
-    const dialog = layer.current?.querySelector<HTMLElement>('[role="dialog"]');
-    const focusable = () =>
-      Array.from(
-        dialog?.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]',
-        ) || [],
-      ).filter((el) => el.getClientRects().length > 0);
+    const dialog = surface.querySelector<HTMLElement>('[role="dialog"]');
     const preferred = dialog?.querySelector<HTMLElement>("[data-autofocus]");
-    (preferred || focusable()[0] || dialog)?.focus();
+    (preferred || focusableWithin(dialog)[0] || dialog)?.focus();
     const keyboard = (event: KeyboardEvent) => {
-      if ((event.target as Element)?.closest("[data-folio-menu]")) return;
+      if (
+        openLayers.at(-1) !== surface ||
+        (event.target instanceof Element &&
+          event.target.closest("[data-folio-menu], dialog[open]"))
+      )
+        return;
       if (event.key === "Escape") {
+        if (
+          event.isComposing ||
+          event.keyCode === 229 ||
+          (event.target instanceof Element &&
+            event.target.closest("[data-sheet-inline-editor]"))
+        )
+          return;
         event.preventDefault();
         event.stopPropagation();
         if (!pending.current) dismiss.current();
       }
       if (event.key !== "Tab") return;
-      const items = focusable();
+      const items = focusableWithin(dialog);
       const first = items[0],
         last = items.at(-1);
       if (!first) {
@@ -69,17 +92,34 @@ export function Sheet({
     document.addEventListener("keydown", keyboard, true);
     return () => {
       document.removeEventListener("keydown", keyboard, true);
-      if (root) root.inert = false;
-      if (origin.current?.isConnected) origin.current.focus();
-      else {
-        const selector =
-          kind === "inspector"
-            ? '[aria-label="展开参考资料与结果"]'
-            : kind === "navigation"
-              ? '[aria-label="展开对话列表"]'
-              : null;
-        if (selector) document.querySelector<HTMLElement>(selector)?.focus();
-      }
+      const wasTop = openLayers.at(-1) === surface;
+      openLayers.splice(openLayers.indexOf(surface), 1);
+      if (!wasTop) return;
+
+      const previous = openLayers.at(-1);
+      if (previous) previous.inert = false;
+      if (root) root.inert = Boolean(previous);
+      queueMicrotask(() => {
+        // Wait for the dismissed Sheet and any deleted trigger to leave the DOM.
+        if (openLayers.at(-1) !== previous) return;
+        if (origin?.isConnected && !origin.closest("[inert]")) {
+          origin.focus();
+        } else if (previous) {
+          const previousDialog =
+            previous.querySelector<HTMLElement>('[role="dialog"]');
+          (focusableWithin(previousDialog)[0] || previousDialog)?.focus();
+        } else {
+          const selector =
+            fallbackFocus ??
+            {
+              inspector: '[aria-label="展开参考资料与结果"]',
+              navigation: '[aria-label="展开对话列表"]',
+              form: "",
+              preview: "",
+            }[kind];
+          if (selector) document.querySelector<HTMLElement>(selector)?.focus();
+        }
+      });
     };
   }, []);
 

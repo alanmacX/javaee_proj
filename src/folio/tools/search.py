@@ -1,6 +1,7 @@
 import re
 
-from folio.documents.xlsx_read import EXCEL_ADDR_RE
+from folio.documents.xlsx_display import searchable_block_text
+from folio.documents.xlsx_read import EXCEL_ADDR_RE, EXCEL_COMPACT_ROW_RE
 from folio.store import Store
 
 
@@ -38,43 +39,44 @@ def _row_context_map(blocks: list[dict]) -> dict[str, str]:
     }
 
 
-def search_sources(store: Store, workspace: str, queries: list[str], limit: int):
-    limit = max(1, min(50, limit))
-    terms = list(dict.fromkeys(q.casefold().strip() for q in queries if q.strip()))
-    if len(terms) > 30 or any(len(term) > 200 or "\0" in term for term in terms):
-        raise ValueError("检索词最多 30 个，每个最多 200 字")
-    if not terms:
-        raise ValueError("提供至少一个有效关键词")
-    indexed = store.search_sources(workspace, terms, limit)
-    if indexed:
-        context_by_doc = {}
-        for hit in indexed:
-            address = hit["address"]
-            if not (EXCEL_ADDR_RE.fullmatch(address) or address.startswith("table:")):
-                continue
-            document_id = hit["document_id"]
-            if document_id not in context_by_doc:
-                doc = store.document(workspace, document_id)
-                context_by_doc[document_id] = _row_context_map(doc["blocks"])
-            row_context = context_by_doc[document_id].get(address)
-            if row_context:
-                hit["row_context"] = row_context
-        return indexed
+def _add_row_context(store: Store, workspace: str, hits: list[dict]):
+    context_by_doc = {}
+    for hit in hits:
+        address = hit["address"]
+        if not (EXCEL_ADDR_RE.fullmatch(address) or address.startswith("table:")):
+            continue
+        document_id = hit["document_id"]
+        if document_id not in context_by_doc:
+            doc = store.document(workspace, document_id)
+            context_by_doc[document_id] = _row_context_map(doc["blocks"])
+        row_context = context_by_doc[document_id].get(address)
+        if row_context:
+            hit["row_context"] = row_context
 
+
+def _fallback_search(
+    store: Store,
+    workspace: str,
+    terms: list[str],
+    limit: int,
+    *,
+    include_memory_documents: bool,
+    include_row_context: bool,
+):
     query_subterms = {t: _subterms(t) for t in terms}
 
     hits = []
-    for summary in store.documents(workspace):
+    for summary in store.documents(workspace, include_memory_documents=include_memory_documents):
         if summary["role"] != "source":
             continue
         doc = store.document(workspace, summary["id"])
         row_ctx = _row_context_map(doc["blocks"])
         doc_name_low = doc["name"].casefold()
-        for block in doc["blocks"]:
+        for offset, block in enumerate(doc["blocks"]):
             raw_text = block["text"]
             if not raw_text.strip():
                 continue
-            low = raw_text.casefold()
+            low = searchable_block_text(block).casefold()
             ctx_low = row_ctx.get(block["address"], "").casefold()
             score = 0.0
             for term in terms:
@@ -98,9 +100,77 @@ def search_sources(store: Store, workspace: str, queries: list[str], limit: int)
                     "document_id": doc["id"],
                     "name": doc["name"],
                     **block,
+                    "offset": offset,
                     "score": round(score, 2),
                 }
-                if block["address"] in row_ctx:
+                if include_row_context and block["address"] in row_ctx:
                     entry["row_context"] = row_ctx[block["address"]]
                 hits.append(entry)
     return sorted(hits, key=lambda hit: hit["score"], reverse=True)[:limit]
+
+
+def find_source_hits(
+    store: Store,
+    workspace: str,
+    terms: list[str],
+    limit: int,
+    *,
+    include_memory_documents: bool = True,
+    include_row_context: bool = False,
+):
+    if include_memory_documents:
+        hits = store.search_sources(workspace, terms, limit)
+    else:
+        hits = store.search_sources(workspace, terms, limit, include_memory_documents=False)
+    name_hits = []
+    for summary in store.documents(workspace, include_memory_documents=include_memory_documents):
+        if summary["role"] != "source":
+            continue
+        name = summary["name"].casefold()
+        exact = any(term == name for term in terms)
+        if not exact and not any(term in name for term in terms):
+            continue
+        doc = store.document(workspace, summary["id"])
+        offset, block = next(
+            ((index, block) for index, block in enumerate(doc["blocks"]) if block["text"].strip()),
+            (None, None),
+        )
+        if block is not None:
+            name_hits.append({
+                "document_id": doc["id"], "name": doc["name"], **block,
+                "offset": offset, "score": 1000 if exact else 100,
+            })
+    if not hits and not name_hits:
+        hits = _fallback_search(
+            store, workspace, terms, limit,
+            include_memory_documents=include_memory_documents,
+            include_row_context=include_row_context,
+        )
+    merged = {}
+    for hit in [*hits, *name_hits]:
+        key = hit["document_id"], hit["address"]
+        if key not in merged or hit["score"] > merged[key]["score"]:
+            merged[key] = hit
+    result = sorted(merged.values(), key=lambda hit: hit["score"], reverse=True)[:limit]
+    if include_row_context:
+        _add_row_context(store, workspace, result)
+    return result
+
+
+def search_sources(store: Store, workspace: str, queries: list[str], limit: int):
+    limit = max(1, min(50, limit))
+    terms = list(dict.fromkeys(q.casefold().strip() for q in queries if q.strip()))
+    if len(terms) > 30 or any(len(term) > 200 or "\0" in term for term in terms):
+        raise ValueError("检索词最多 30 个，每个最多 200 字")
+    if not terms:
+        raise ValueError("提供至少一个有效关键词")
+    hits = find_source_hits(store, workspace, terms, limit, include_row_context=True)
+    for hit in hits:
+        address = hit["address"]
+        if cell := EXCEL_ADDR_RE.fullmatch(address):
+            hit.update(sheet=cell["sheet"], row=int(cell["row"]))
+            continue
+        sheet, separator, coordinates = address.rpartition("!")
+        if separator and (row := EXCEL_COMPACT_ROW_RE.fullmatch(coordinates)):
+            hit.update(sheet=sheet, row=int(row[1]))
+    return hits

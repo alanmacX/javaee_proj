@@ -115,7 +115,10 @@ def test_fill_template_appends_more_than_100_rows_to_an_immutable_copy(tmp_path)
     read = tools["read_document"]
     fill = tools["fill_template"]
     structure = read.invoke({"document_id": template_doc["id"], "include_structure": True})
-    assert structure["structure"]["sheets"][0]["append_start"] == 2
+    entry_sheet, protected_sheet = structure["structure"]["sheets"]
+    assert entry_sheet["header_row"] == entry_sheet["row_index_base"] == 1
+    assert entry_sheet["append_start"] == entry_sheet["next_row"] == 2
+    assert protected_sheet["next_row"] is None
 
     def batch(start, end):
         return {
@@ -136,7 +139,7 @@ def test_fill_template_appends_more_than_100_rows_to_an_immutable_copy(tmp_path)
     first_object = store.artifact(workspace, first["artifact_id"])
     first_path = Path(first_object["path"])
     first_bytes = first_path.read_bytes()
-    store.finish_task(task["id"], "completed")
+    store.finish_task(workspace, task["id"], "completed")
 
     next_task = store.create_task(workspace, "Continue entries.", None, conversation)
     operations = DocumentTools(store, workspace, next_task["id"])
@@ -158,7 +161,8 @@ def test_fill_template_appends_more_than_100_rows_to_an_immutable_copy(tmp_path)
         first["artifact_id"]
     ]
     assert any(
-        event["payload"].get("summary") == "工作表「Entries」 第 2–46 行"
+        event["kind"] == "tool_start"
+        and event["payload"].get("summary") == "计划：工作表「Entries」 第 2–46 行"
         for event in store.events(task["id"])
     )
     assert first_path.read_bytes() == first_bytes
@@ -185,7 +189,9 @@ def test_fill_template_appends_more_than_100_rows_to_an_immutable_copy(tmp_path)
             "limit": 2,
         }
     )
-    assert page["structure"]["sheets"][0]["append_start"] == 137
+    final_sheet = page["structure"]["sheets"][0]
+    assert final_sheet["header_row"] == final_sheet["row_index_base"] == 1
+    assert final_sheet["append_start"] == final_sheet["next_row"] == 137
     assert page["report"]["base_artifact_id"] == first["artifact_id"]
     assert page["report_totals"]["patches"] == 675
     assert len(page["blocks"]) == len(page["report"]["patches"]) == 2
@@ -222,7 +228,7 @@ def test_append_rejects_gaps_wrong_template_and_structure_changes(tmp_path):
     assert "连续" in tool.invoke({**base, "batches": [{**batch, "start_row": 4}]})["error"]
     assert "禁止覆盖" in tool.invoke({**base, "batches": [batch]})["error"]
     assert (
-        "同一模板"
+        "同一待填表格"
         in tool.invoke({**base, "template_id": second["id"], "batches": [batch]})["error"]
     )
     assert (
@@ -259,7 +265,7 @@ def test_append_rejects_gaps_wrong_template_and_structure_changes(tmp_path):
 
 def test_same_task_batch_chain_keeps_only_the_latest_download(tmp_path):
     app = create_app(Settings(data_dir=tmp_path))
-    store = app.state.store
+    store = Store(tmp_path)
     workspace = store.create_workspace("Work")["id"]
     base_url = f"/api/workspaces/{workspace}"
     form = Workbook()
@@ -327,11 +333,13 @@ def test_same_task_batch_chain_keeps_only_the_latest_download(tmp_path):
             ids[-1]
         ]
         # A task completed before visibility filtering may still contain the old snapshot.
-        store.finish_task(task_id, "completed", result={"artifacts": before_replacement})
+        store.finish_task(workspace, task_id, "completed", result={"artifacts": before_replacement})
         detail = client.get(f"{base_url}/tasks/{task_id}").json()
         assert [item["id"] for item in detail["artifacts"]] == [ids[-1]]
         assert [item["id"] for item in detail["result"]["artifacts"]] == [ids[-1]]
-        assert client.get(f"{base_url}/artifacts/{ids[0]}/download").status_code == 200
+        for obsolete in ids[:-1]:
+            assert client.get(f"{base_url}/artifacts/{obsolete}/download").status_code == 404
+            assert not (store.root / workspace / "outputs" / f"{obsolete}.xlsx").exists()
         workbook = load_workbook(
             io.BytesIO(client.get(detail["artifacts"][0]["download_url"]).content)
         )

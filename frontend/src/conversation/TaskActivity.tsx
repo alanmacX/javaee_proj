@@ -1,104 +1,375 @@
-import { BrainCircuit, Check, Circle, X } from "lucide-react";
-import type { AgentEvent, Task } from "../api";
+import {
+  BrainCircuit,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  LoaderCircle,
+  X,
+} from "lucide-react";
+import type { ActivityReference, Task } from "../api";
+import { addressLabel } from "../library/documentLabels";
+import { InstructionCitation } from "../preview/InstructionCitation";
+import type { OpenPreview } from "../preview/usePreview";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
-import { running, type TaskEventHistory } from "./taskEvents";
+import {
+  activitySteps,
+  running,
+  type ActivityStep,
+  type TaskEventHistory,
+} from "./taskEvents";
 import { useTaskActivity } from "./useTaskActivity";
 
 const toolNames: Record<string, string> = {
   list_documents: "查看资料列表",
   read_document: "读取文档",
   search_sources: "检索资料",
-  fill_template: "填写并核对表单",
-  fill_word_from_workbook: "将 Excel 数据填入 Word",
-  fill_table_rows: "批量填写 Excel",
-  fill_table_from_source: "按来源批量填写 Excel",
-  inspect_form: "查看表单结构",
-  inspect_data_merge: "核对数据类型、口径与覆盖范围",
+  fill_template: "填写并核对待填表格",
   generate_table: "生成表格",
   save_extraction: "保存提取结果",
   edit_document: "修改文档",
-  list_memories: "读取常用信息",
   remember_user_fact: "保存常用信息",
-  read_output: "读取上次结果",
 };
-
 const agentNames: Record<string, string> = {
   folio: "Folio",
   "evidence-reader": "资料查证",
   "template-reviewer": "表格检查",
 };
 
-type Step = { event: AgentEvent; outcome?: AgentEvent };
-
-function activitySteps(rows: AgentEvent[]) {
-  const steps: Step[] = [];
-  const calls = new Map<string, Step>();
-  const legacyCalls = new Map<string, Step>();
-  for (const event of rows) {
-    const { call_id, actor, name } = event.payload;
-    const legacyKey = JSON.stringify([actor, name]);
-    if (event.kind === "tool_start" || event.kind === "delegation") {
-      const step = { event };
-      steps.push(step);
-      if (event.kind === "tool_start") {
-        if (call_id) calls.set(call_id, step);
-        else legacyCalls.set(legacyKey, step);
-      }
-    } else if (event.kind === "tool_end" || event.kind === "tool_error") {
-      const start = call_id
-        ? calls.get(call_id)
-        : event.kind === "tool_end"
-          ? legacyCalls.get(legacyKey)
-          : undefined;
-      if (start) start.outcome = event;
-      else steps.push({ event, outcome: event });
-    }
-  }
-  return steps;
+function actionName(step: ActivityStep) {
+  return step.event.kind === "delegation"
+    ? `委派${agentNames[step.event.payload.subagent_type || ""] || "子任务"}`
+    : toolNames[step.event.payload.name || ""] ||
+        step.event.payload.name ||
+        "工具操作";
+}
+function failedStep(step: ActivityStep) {
+  return (
+    step.outcome?.kind === "tool_error" ||
+    step.outcome?.payload.status === "error"
+  );
+}
+function duration(value?: number) {
+  return value !== undefined && Number.isFinite(value)
+    ? `${(value / 1000).toFixed(1)}s`
+    : "";
 }
 
-function eventLabel({ event, outcome }: Step) {
-  const { subagent_type, name, summary, description, detail, error } =
-    event.payload;
-  if (event.kind === "delegation") {
-    return [
-      agentNames[subagent_type || ""] || subagent_type,
-      summary,
-      description,
-      detail,
-    ]
-      .filter(Boolean)
-      .join(" · ");
-  }
-  return Array.from(
-    new Set(
-      [
-        toolNames[name || ""] || name,
-        outcome?.payload.summary || summary,
-        detail,
-        outcome?.payload.detail,
-        outcome?.payload.error ?? error,
-      ].filter(Boolean),
-    ),
-  ).join(" · ");
+function Reference({
+  reference,
+  scope,
+  openPreview,
+  ready,
+}: {
+  reference: ActivityReference;
+  scope: WorkspaceScope;
+  openPreview: OpenPreview;
+  ready: boolean;
+}) {
+  const name =
+    reference.label ||
+    (reference.kind === "artifact"
+      ? "生成文件"
+      : reference.kind === "task_input"
+        ? "来源指令"
+        : "资料原文");
+  if (!ready)
+    return <span className="activity-unavailable">{name} · 正在核对位置</span>;
+  if (reference.available === false)
+    return (
+      <span className="activity-unavailable">
+        {name}{reference.address && ` · ${addressLabel(reference.address)}`} ·{" "}
+        {reference.kind === "artifact"
+          ? "中间版本已清理或不可用"
+          : "当前不可用"}
+      </span>
+    );
+  if (reference.kind === "task_input")
+    return (
+      <InstructionCitation
+        scope={scope}
+        source={{
+          document_id: "task_input",
+          address: "request",
+          quote: "",
+          source_task_id: reference.source_task_id ?? reference.id,
+        }}
+      />
+    );
+  if (!reference.id) return null;
+  return (
+    <button
+      type="button"
+      className="activity-reference"
+      onClick={() =>
+        openPreview({
+          kind: reference.kind as "document" | "artifact",
+          id: reference.id!,
+          address: reference.address,
+          slot_index: reference.slot_index,
+        })
+      }
+    >
+      {name}
+      {reference.address && ` · ${addressLabel(reference.address)}`}
+      <ChevronRight size="var(--icon-sm)" />
+    </button>
+  );
+}
+
+function StepDetails({
+  step,
+  scope,
+  active,
+  stepNumber,
+  retryNumber,
+  openPreview,
+  linksReady,
+  taskStatus,
+}: {
+  step: ActivityStep;
+  scope: WorkspaceScope;
+  active: boolean;
+  stepNumber: number;
+  retryNumber?: number;
+  openPreview: OpenPreview;
+  linksReady: boolean;
+  taskStatus: Task["status"];
+}) {
+  const payload = { ...step.event.payload, ...step.outcome?.payload };
+  const failed = failedStep(step);
+  const status = failed
+    ? "失败"
+    : step.outcome
+      ? "成功"
+      : step.event.kind === "delegation"
+        ? "已委派"
+        : active
+          ? "进行中"
+          : "未完成";
+  const references = [
+    ...new Map(
+      (payload.refs ?? []).map((reference) => [
+        JSON.stringify([
+          reference.kind,
+          reference.id,
+          reference.address,
+          reference.slot_index,
+          reference.source_task_id,
+        ]),
+        reference,
+      ]),
+    ).values(),
+  ];
+  const receipt = payload.receipt;
+  const error = payload.error_info;
+  const retryOf = payload.retry_of;
+  const resolved = receipt?.resolved_this_run ?? [];
+  return (
+    <details className={`activity-step${failed ? " activity-error" : ""}`}>
+      <summary>
+        {failed ? (
+          <X size="var(--icon-sm)" />
+        ) : step.outcome ? (
+          <Check size="var(--icon-sm)" />
+        ) : step.event.kind === "delegation" ? (
+          <BrainCircuit size="var(--icon-sm)" />
+        ) : active ? (
+          <LoaderCircle size="var(--icon-sm)" className="spin" />
+        ) : (
+          <Circle size="var(--icon-sm)" />
+        )}
+        <span className="activity-step-name">
+          {stepNumber}. {actionName(step)}
+        </span>
+        <span className="activity-step-state">{status}</span>
+        {retryOf && (
+          <span className="type-pill">
+            重试{payload.attempt ? ` ${payload.attempt}` : ""}
+          </span>
+        )}
+        <small>{duration(payload.duration_ms)}</small>
+      </summary>
+      <div className="activity-step-content">
+        {typeof payload.written_count === "number" && (
+          <p>实际写入 {payload.written_count} 处。</p>
+        )}
+        {payload.actor && payload.actor !== "folio" && (
+          <p>执行者：{agentNames[payload.actor] || payload.actor}</p>
+        )}
+        {retryOf && (
+          <p>
+            这是{retryNumber ? `第 ${retryNumber} 步` : "此前失败操作"}
+            的后续重试。
+          </p>
+        )}
+        {(error || payload.error) && (
+          <section className="activity-error-detail" aria-label="校验错误">
+            <p>{error?.message || payload.error}</p>
+            {!!error?.path?.length && (
+              <p>
+                参数位置：
+                <code>
+                  {Array.isArray(error.path)
+                    ? error.path.join(".")
+                    : error.path}
+                </code>
+              </p>
+            )}
+            {!!error?.received_keys?.length && (
+              <p>收到的事项：{error.received_keys.join("、")}</p>
+            )}
+            {!!error?.allowed?.length && (
+              <p>可用事项：{error.allowed.join("、")}</p>
+            )}
+            {!!error?.slots?.length && (
+              <div>
+                <p>该位置的可用空位：</p>
+                {error.slots.map((slot, index) => (
+                  <p key={index}>
+                    {slot.address ? addressLabel(slot.address) : "当前位置"}
+                    {slot.slot_index !== undefined &&
+                      ` · 第 ${slot.slot_index + 1} 空`}
+                    {slot.placeholder && ` · ${slot.placeholder}`}
+                  </p>
+                ))}
+              </div>
+            )}
+            {!!error?.issues?.length && (
+              <ul>
+                {error.issues.map((issue, index) => (
+                  <li key={index}>
+                    <code>{issue.path.join(".")}</code> · {issue.message}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+        {!!references.length && (
+          <div className="activity-references" aria-label="本步文件与位置">
+            {references.map((reference, index) => (
+              <Reference
+                key={`${reference.kind}-${reference.id}-${reference.address}-${index}`}
+                reference={reference}
+                scope={scope}
+                openPreview={openPreview}
+                ready={linksReady}
+              />
+            ))}
+          </div>
+        )}
+        {!!payload.validation?.length && (
+          <ul className="activity-validations" aria-label="核验结果">
+            {payload.validation.map((validation, index) => (
+              <li key={`${validation.code}-${index}`}>
+                <span>
+                  {validation.status === "passed"
+                    ? "通过"
+                    : validation.status === "failed"
+                      ? "未通过"
+                      : "未执行"}
+                </span>
+                {validation.label || "核验"}
+              </li>
+            ))}
+          </ul>
+        )}
+        {receipt && (
+          <section className="activity-receipt" aria-label="本步处理结果">
+            {receipt.commit_state === "pending_task_commit" && (
+              <p>
+                {taskStatus === "completed"
+                  ? `提取记录已随任务完成入账${receipt.saved_records === undefined ? "" : `（${receipt.saved_records} 条）`}。`
+                  : active
+                    ? `已暂存 ${receipt.saved_records ?? 0} 条提取记录，任务完成后入账。`
+                    : taskStatus === "recovery_failed"
+                      ? "提取记录尚未发布，待任务恢复后确认。"
+                      : "本轮暂存的提取记录未发布。"}
+              </p>
+            )}
+            <p>
+              本轮已解决 {receipt.resolved_count ?? resolved.length} 项 ·
+              当前待补 {receipt.missing_count ?? receipt.missing?.length ?? 0}{" "}
+              项
+              {!!receipt.remaining_placeholder_count &&
+                ` · 文件仍有 ${receipt.remaining_placeholder_count} 处占位符`}
+            </p>
+            {!!resolved.length && (
+              <ul>
+                {resolved.map((item, index) => (
+                  <li key={`${item.description}-${index}`}>
+                    已解决：{item.description}
+                    {item.targets?.map((target, offset) => linksReady && receipt.artifact_id && references.some((reference) => reference.kind === "artifact" && reference.id === receipt.artifact_id && reference.available !== false)
+                      ? <button type="button" className="activity-reference" key={`${target.address}-${offset}`}
+                          onClick={() => openPreview({kind:"artifact",id:receipt.artifact_id!,address:target.address,slot_index:target.slot_index})}>查看结果 · {addressLabel(target.address)}</button>
+                      : <span key={`${target.address}-${offset}`}> · {addressLabel(target.address)}</span>)}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {!!receipt.missing?.length && (
+              <ul>
+                {receipt.missing.map((item, index) => (
+                  <li key={`${item}-${index}`}>待补：{item}</li>
+                ))}
+              </ul>
+            )}
+            {!!receipt.notices?.length && (
+              <ul>
+                {receipt.notices.map((notice, index) => (
+                  <li key={`${notice}-${index}`}>当前仍需留意：{notice}</li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+        {!references.length &&
+          !payload.validation?.length &&
+          !receipt &&
+          !error &&
+          !payload.error && (
+            <p className="form-note">此步骤未记录额外的位置或核验明细。</p>
+          )}
+      </div>
+    </details>
+  );
 }
 
 export function TaskActivity({
   task,
   scope,
   live,
+  openPreview,
 }: {
   task: Task;
   scope: WorkspaceScope;
   live?: TaskEventHistory;
+  openPreview: OpenPreview;
 }) {
-  const { rows, loaded, error, open, setOpen } = useTaskActivity(
+  const active = running(task);
+  const { rows, loaded, error, open, setOpen, retry } = useTaskActivity(
     scope,
     task.id,
-    running(task),
+    active,
     live,
+    task.status,
   );
   const steps = activitySteps(rows);
+  const pending = steps.filter(
+    (step) => step.event.kind === "tool_start" && !step.outcome,
+  );
+  const current = pending.at(-1);
+  const positions = new Map(
+    steps.map((step, index) => [step.event.payload.call_id, index + 1]),
+  );
+  const summaries = rows.filter(
+    (event) =>
+      event.kind === "model_summary" &&
+      event.payload.public_summary?.source === "provider_public_summary" &&
+      event.payload.public_summary.provider &&
+      event.payload.public_summary.text,
+  );
   return (
     <details
       className="activity"
@@ -106,40 +377,77 @@ export function TaskActivity({
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary>
-        {running(task) ? "处理中…" : "执行记录"}
-        {rows.length > 0 && (
-          <span>{steps.filter((step) => step.outcome).length} 步</span>
+        {open ? (
+          <ChevronDown size="var(--icon-sm)" />
+        ) : (
+          <ChevronRight size="var(--icon-sm)" />
+        )}
+        处理过程与依据
+        {active ? (
+          <span className="activity-current" role="status">
+            {current
+              ? actionName(current)
+              : task.status === "queued"
+                ? "等待执行"
+                : "处理中"}
+          </span>
+        ) : (
+          steps.length > 0 && (
+            <span>
+              {steps.length} 步
+              {steps.some(failedStep)
+                ? ` · ${steps.filter(failedStep).length} 次失败`
+                : ""}
+            </span>
+          )
         )}
       </summary>
       <div>
-        {steps.map((step) => {
-          const { event, outcome } = step;
-          const failed = outcome?.kind === "tool_error";
-          return (
-            <div
-              key={event.seq}
-              className={`activity-row ${failed ? "activity-error" : ""}`}
-            >
-              {event.kind === "delegation" ? (
-                <BrainCircuit size="var(--icon-sm)" />
-              ) : failed ? (
-                <X size="var(--icon-sm)" />
-              ) : outcome ? (
-                <Check size="var(--icon-sm)" />
-              ) : (
-                <Circle size="var(--icon-sm)" />
-              )}
-              <span>{eventLabel(step)}</span>
-              {event.payload.actor && event.payload.actor !== "folio" && (
-                <small>
-                  {agentNames[event.payload.actor] || event.payload.actor}
-                </small>
-              )}
-            </div>
-          );
-        })}
-        {loaded && steps.length === 0 && <p>未调用工具</p>}
-        {error && <p className="inline-error">{error}</p>}
+        {steps.map((step, index) => (
+          <StepDetails
+            key={step.event.seq}
+            step={step}
+            stepNumber={index + 1}
+            retryNumber={positions.get(
+              step.event.payload.retry_of || step.outcome?.payload.retry_of,
+            )}
+            scope={scope}
+            active={active}
+            openPreview={openPreview}
+            linksReady={active || loaded}
+            taskStatus={task.status}
+          />
+        ))}
+        {summaries.map((event) => (
+          <section
+            className="activity-model-summary"
+            key={event.seq}
+            aria-label="模型摘要"
+          >
+            <h4>模型摘要</h4>
+            <small>
+              来源：{event.payload.public_summary!.provider} · 接口公开摘要
+            </small>
+            <p>{event.payload.public_summary!.text}</p>
+          </section>
+        ))}
+        {open && !active && !loaded && !error && (
+          <div className="activity-row" role="status">
+            <LoaderCircle size="var(--icon-sm)" className="spin" />
+            正在加载处理记录…
+          </div>
+        )}
+        {loaded && steps.length === 0 && <p>本轮未调用工具</p>}
+        {error && (
+          <div>
+            <p className="inline-error" role="alert">
+              {error}
+            </p>
+            <button type="button" className="text-button" onClick={retry}>
+              重新加载记录
+            </button>
+          </div>
+        )}
       </div>
     </details>
   );

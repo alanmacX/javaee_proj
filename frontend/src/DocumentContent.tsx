@@ -1,6 +1,63 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import type { Block } from "./api";
-import type { CiteSelection } from "./preview/CiteBar";
+import { addressLabel } from "./library/documentLabels";
+import type { CiteSelection, SheetRange } from "./preview/CiteBar";
+
+function SourceValue({ block }: { block?: Block }) {
+  if (!block) return <span className="empty-cell">—</span>;
+  const values = (block.cells ?? [block]).filter(
+    (item) =>
+      item.format_notice ||
+      item.formula_notice ||
+      item.cached_value_status ||
+      (item.raw_value !== undefined &&
+        item.display_text !== undefined &&
+        String(item.raw_value ?? "") !== item.display_text),
+  );
+  const notices = [
+    ...new Set(
+      values.flatMap((item) =>
+        [item.format_notice, item.formula_notice].filter(
+          (notice): notice is string => !!notice,
+        ),
+      ),
+    ),
+  ];
+  return (
+    <div className="source-value">
+      {block.text || <span className="empty-cell">—</span>}
+      {notices.map((notice) => (
+        <small className="source-format-notice" key={notice}>
+          {notice}
+        </small>
+      ))}
+      {values
+        .filter((item) => item.cached_value_status === "available_unverified")
+        .map((item) => (
+          <small className="source-format-notice" key={`cache-${item.address}`}>
+            文件缓存（未重算核验）：
+            {item.cached_display_text ?? String(item.cached_raw_value ?? "")}
+          </small>
+        ))}
+      {!!values.length && (
+        <details
+          onClick={(event) => event.stopPropagation()}
+          onMouseDown={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <summary>原始值与格式</summary>
+          {values.map((value) => (
+            <span key={value.address}>
+              {block.cells && `${addressLabel(value.address)}：`}
+              原始值 {String(value.raw_value ?? "")} · 格式{" "}
+              {value.number_format || "常规"}
+            </span>
+          ))}
+        </details>
+      )}
+    </div>
+  );
+}
 
 function columnIndex(label: string) {
   return (
@@ -21,17 +78,38 @@ const STRUCTURAL_ADDR_RE =
   /^(?:paragraph:\d+|line:\d+\/offset:\d+|heading:\d+\/level:\d+|code:\d+\/offset:\d+|header:\d+\/paragraph:\d+|footer:\d+\/paragraph:\d+|table:\d+\/.*|.+!\$?[A-Za-z]+\$?\d+)$/;
 
 type CellCoord = { sheet: string; row: number; col: number };
+type SheetCell = { block: Block; row: number; column: number };
+
+function inRange(range: SheetRange, row: number, column: number) {
+  return (
+    row >= range.firstRow &&
+    row <= range.lastRow &&
+    column >= range.firstCol &&
+    column <= range.lastCol
+  );
+}
+
+function selectWithKeyboard(
+  event: KeyboardEvent<HTMLElement>,
+  select: (extend: boolean) => void,
+) {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  event.preventDefault();
+  select(event.shiftKey);
+}
 
 export function DocumentContent({
   blocks,
   highlighted,
   selection,
   onSelect,
+  asBlocks = false,
 }: {
   blocks: Block[];
   highlighted?: string;
   selection?: CiteSelection | null;
   onSelect?: (selection: CiteSelection | null) => void;
+  asBlocks?: boolean;
 }) {
   const [sheetAnchor, setSheetAnchor] = useState<CellCoord | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -50,10 +128,7 @@ export function DocumentContent({
   const isSelected = (address?: string) =>
     Boolean(address && selectedSet.has(address));
 
-  const sheets = new Map<
-    string,
-    { block: Block; row: number; column: number }[]
-  >();
+  const sheets = new Map<string, SheetCell[]>();
   for (const block of blocks) {
     const match = block.address.match(/^(.*)!\$?([A-Za-z]+)\$?(\d+)$/);
     if (match) {
@@ -69,7 +144,7 @@ export function DocumentContent({
 
   function emitSheetRange(
     sheet: string,
-    lookup: Map<string, Block>,
+    cells: SheetCell[],
     a: CellCoord,
     b: CellCoord,
   ) {
@@ -78,23 +153,25 @@ export function DocumentContent({
     const r1 = Math.max(a.row, b.row);
     const c0 = Math.min(a.col, b.col);
     const c1 = Math.max(a.col, b.col);
-    const addresses: string[] = [];
-    const texts: string[] = [];
-    for (let r = r0; r <= r1; r++) {
-      for (let c = c0; c <= c1; c++) {
-        const addr = `${sheet}!${columnLabel(c)}${r}`;
-        addresses.push(addr);
-        const text = lookup.get(`${r}:${c}`)?.text?.trim();
-        if (text) texts.push(text);
-      }
-    }
+    const range = {
+      sheet,
+      firstRow: r0,
+      lastRow: r1,
+      firstCol: c0,
+      lastCol: c1,
+    };
+    const texts = cells
+      .filter(({ row, column }) => inRange(range, row, column))
+      .sort((x, y) => x.row - y.row || x.column - y.column)
+      .map(({ block }) => block.text.trim())
+      .filter(Boolean);
     const startRef = `${columnLabel(c0)}${r0}`;
     const endRef = `${columnLabel(c1)}${r1}`;
     const label =
       startRef === endRef
         ? `${sheet}!${startRef}`
         : `${sheet}!${startRef}:${endRef}`;
-    onSelect({ label, addresses, preview: texts.slice(0, 6).join(" | ") });
+    onSelect({ label, range, preview: texts.slice(0, 6).join(" | ") });
   }
 
   function selectBlockAt(index: number, shift: boolean) {
@@ -117,8 +194,7 @@ export function DocumentContent({
       return;
     }
     if (
-      selection &&
-      selection.addresses.length === 1 &&
+      selection?.addresses?.length === 1 &&
       selection.addresses[0] === block.address
     ) {
       setBlockAnchor(null);
@@ -133,7 +209,11 @@ export function DocumentContent({
     });
   }
 
-  if (sheets.size && [...sheets.values()].flat().length === blocks.length) {
+  if (
+    !asBlocks &&
+    sheets.size &&
+    [...sheets.values()].flat().length === blocks.length
+  ) {
     return (
       <div className="workbook-preview">
         {[...sheets].map(([name, cells]) => {
@@ -146,6 +226,15 @@ export function DocumentContent({
           const lookup = new Map(
             cells.map((cell) => [`${cell.row}:${cell.column}`, cell.block]),
           );
+          function selectCell(row: number, col: number, extend: boolean) {
+            const coord = { sheet: name, row, col };
+            if (extend && sheetAnchor?.sheet === name) {
+              emitSheetRange(name, cells, sheetAnchor, coord);
+            } else {
+              setSheetAnchor(coord);
+              emitSheetRange(name, cells, coord, coord);
+            }
+          }
           return (
             <section
               key={name}
@@ -153,7 +242,12 @@ export function DocumentContent({
               data-columns={columns.length}
             >
               <h3>{name}</h3>
-              <div className="worksheet-scroll">
+              <div
+                className="worksheet-scroll"
+                tabIndex={0}
+                role="region"
+                aria-label={name}
+              >
                 <table aria-label={`${name} · 表格内容`}>
                   <thead>
                     <tr>
@@ -176,7 +270,10 @@ export function DocumentContent({
                             `${name}!${columnLabel(column)}${row}`;
                           const cls = [
                             isHighlighted(addr) ? "highlighted" : "",
-                            isSelected(addr) ? "selected-cite" : "",
+                            selection?.range?.sheet === name &&
+                            inRange(selection.range, row, column)
+                              ? "selected-cite"
+                              : "",
                             onSelect ? "citeable" : "",
                           ]
                             .filter(Boolean)
@@ -187,21 +284,20 @@ export function DocumentContent({
                               className={cls}
                               data-address={addr}
                               title={addr}
+                              tabIndex={onSelect && block ? 0 : undefined}
+                              onKeyDown={
+                                onSelect && block
+                                  ? (event) =>
+                                      selectWithKeyboard(event, (extend) => {
+                                        selectCell(row, column, extend);
+                                      })
+                                  : undefined
+                              }
                               onMouseDown={(e) => {
-                                if (!onSelect) return;
-                                const coord = { sheet: name, row, col: column };
-                                if (e.shiftKey && sheetAnchor?.sheet === name) {
-                                  emitSheetRange(
-                                    name,
-                                    lookup,
-                                    sheetAnchor,
-                                    coord,
-                                  );
-                                } else {
-                                  setSheetAnchor(coord);
+                                if (!onSelect || e.button !== 0) return;
+                                if (!e.shiftKey || sheetAnchor?.sheet !== name)
                                   setDragging(true);
-                                  emitSheetRange(name, lookup, coord, coord);
-                                }
+                                selectCell(row, column, e.shiftKey);
                               }}
                               onMouseEnter={() => {
                                 if (
@@ -209,7 +305,7 @@ export function DocumentContent({
                                   sheetAnchor &&
                                   sheetAnchor.sheet === name
                                 ) {
-                                  emitSheetRange(name, lookup, sheetAnchor, {
+                                  emitSheetRange(name, cells, sheetAnchor, {
                                     sheet: name,
                                     row,
                                     col: column,
@@ -217,9 +313,7 @@ export function DocumentContent({
                                 }
                               }}
                             >
-                              {block?.text || (
-                                <span className="empty-cell">—</span>
-                              )}
+                              <SourceValue block={block} />
                             </td>
                           );
                         })}
@@ -236,8 +330,9 @@ export function DocumentContent({
   }
 
   if (
-    blocks.length > 0 &&
-    blocks.every((b) => !STRUCTURAL_ADDR_RE.test(b.address))
+    asBlocks ||
+    (blocks.length > 0 &&
+      blocks.every((b) => !STRUCTURAL_ADDR_RE.test(b.address)))
   ) {
     return (
       <div className="block-table">
@@ -245,11 +340,22 @@ export function DocumentContent({
           <div
             key={`${block.address}-${index}`}
             data-address={block.address}
+            role={onSelect ? "button" : undefined}
+            aria-pressed={onSelect ? isSelected(block.address) : undefined}
+            tabIndex={onSelect ? 0 : undefined}
+            onKeyDown={
+              onSelect
+                ? (event) =>
+                    selectWithKeyboard(event, (extend) => {
+                      selectBlockAt(index, extend);
+                    })
+                : undefined
+            }
             onClick={(e) => selectBlockAt(index, e.shiftKey)}
             className={`block-row ${isHighlighted(block.address) ? "highlighted" : ""} ${isSelected(block.address) ? "selected-cite" : ""} ${onSelect ? "citeable" : ""}`}
           >
-            <code>{block.address}</code>
-            <span>{block.text || <em className="empty-cell">—</em>}</span>
+            <code title={block.address}>{addressLabel(block.address)}</code>
+            <SourceValue block={block} />
           </div>
         ))}
       </div>
@@ -295,7 +401,13 @@ export function DocumentContent({
             cells.map((cell) => [`${cell.row}:${cell.column}`, cell]),
           );
           return (
-            <div className="word-table-scroll" key={`table-${topTable}`}>
+            <div
+              className="word-table-scroll"
+              key={`table-${topTable}`}
+              tabIndex={0}
+              role="region"
+              aria-label={`文档表格 ${Number(topTable) + 1}`}
+            >
               <table aria-label={`文档表格 ${Number(topTable) + 1}`}>
                 <tbody>
                   {rows.map((row) => (
@@ -307,6 +419,15 @@ export function DocumentContent({
                           <td
                             key={column}
                             data-address={addr}
+                            tabIndex={onSelect && entry ? 0 : undefined}
+                            onKeyDown={
+                              onSelect && entry
+                                ? (event) =>
+                                    selectWithKeyboard(event, (extend) => {
+                                      selectBlockAt(entry.index, extend);
+                                    })
+                                : undefined
+                            }
                             onClick={(e) => {
                               if (entry) selectBlockAt(entry.index, e.shiftKey);
                             }}
@@ -318,9 +439,7 @@ export function DocumentContent({
                               .filter(Boolean)
                               .join(" ")}
                           >
-                            {entry?.block.text || (
-                              <span className="empty-cell">—</span>
-                            )}
+                            <SourceValue block={entry?.block} />
                           </td>
                         );
                       })}
@@ -335,10 +454,21 @@ export function DocumentContent({
           <div
             key={`${block.address}-${index}`}
             data-address={block.address}
+            role={onSelect ? "button" : undefined}
+            aria-pressed={onSelect ? isSelected(block.address) : undefined}
+            tabIndex={onSelect ? 0 : undefined}
+            onKeyDown={
+              onSelect
+                ? (event) =>
+                    selectWithKeyboard(event, (extend) => {
+                      selectBlockAt(index, extend);
+                    })
+                : undefined
+            }
             onClick={(e) => selectBlockAt(index, e.shiftKey)}
             className={`reading-block ${isHighlighted(block.address) ? "highlighted" : ""} ${isSelected(block.address) ? "selected-cite" : ""} ${onSelect ? "citeable" : ""}`}
           >
-            {block.text || <span className="empty-cell">—</span>}
+            <SourceValue block={block} />
           </div>
         );
       })}

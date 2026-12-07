@@ -1,26 +1,74 @@
 import json
 
-from folio.errors import NotFoundError
+from folio.errors import ArtifactSuperseded, NotFoundError
 from folio.storage.common import uid
 
 _SUPERSEDED = """EXISTS (
     SELECT 1 FROM artifacts AS successor
     WHERE successor.task=a.task AND successor.workspace=a.workspace
-    AND json_extract(successor.report,'$.base_artifact_id')=a.id
+    AND (
+        json_extract(successor.report,'$.base_artifact_id')=a.id
+        OR json_extract(successor.report,'$.parent_artifact_id')=a.id
+    )
 )"""
+
+
+def partial_artifact_metadata(status):
+    if status in {"failed", "cancelled", "interrupted"}:
+        return {
+            "partial": True,
+            "partial_reason": "任务未完成，已生成文件保留；继续处理前请核对内容",
+        }
+    return {}
+
+
+def _artifact_report(report, status):
+    parsed = json.loads(report)
+    parsed.pop("partial", None)
+    parsed.pop("partial_reason", None)
+    return {**parsed, **partial_artifact_metadata(status)}
+
+
+def _artifact_metadata(row):
+    item = dict(row)
+    status = item.pop("task_status")
+    return {**item, **partial_artifact_metadata(status)}
+
+
+def _searchable_report_summary(report_json: str) -> str:
+    report = json.loads(report_json)
+    parts = []
+    for key in ("summary", "title", "notices", "missing", "operations"):
+        value = report.get(key)
+        parts.extend(value if isinstance(value, list) else [value])
+    texts = (part.strip() for part in parts if isinstance(part, str) and part.strip())
+    return " · ".join(dict.fromkeys(texts))
 
 
 class ResultRecords:
     def save_artifact(self, workspace, task, artifact, path, report, name, records=()):
         with self.connect() as conn:
-            if base_id := report.get("base_artifact_id"):
+            conn.execute("BEGIN IMMEDIATE")
+            owner = conn.execute(
+                "SELECT status FROM tasks WHERE workspace=? AND id=?", (workspace, task)
+            ).fetchone()
+            if owner is None:
+                raise NotFoundError("未找到该任务")
+            if records and owner["status"] not in {"queued", "running"}:
+                raise ValueError("已结束的任务无法继续提取记录")
+            parent_id = report.get("parent_artifact_id")
+            if base_id := parent_id or report.get("base_artifact_id"):
                 # Serialize competing continuations before publishing a new artifact.
-                conn.execute("BEGIN IMMEDIATE")
-                if conn.execute(
-                    "SELECT 1 FROM artifacts AS a WHERE a.id=? AND a.workspace=? AND a.task=? "
-                    f"AND {_SUPERSEDED}",
-                    (base_id, workspace, task),
-                ).fetchone():
+                base = conn.execute(
+                    f"SELECT task,{_SUPERSEDED} AS superseded FROM artifacts AS a "
+                    "WHERE a.id=? AND a.workspace=?",
+                    (base_id, workspace),
+                ).fetchone()
+                if base is None or (parent_id and base["task"] != task):
+                    raise NotFoundError("未找到生成的文件")
+                if base["task"] == task and base["superseded"]:
+                    if parent_id:
+                        raise ArtifactSuperseded("该生成文件已有新版本，请在最新版本上修改")
                     raise ValueError("该基础产物在本任务中已有更新，请使用最新产物继续填写")
             conn.execute(
                 "INSERT INTO artifacts (id,workspace,task,name,path,report) VALUES (?,?,?,?,?,?)",
@@ -38,14 +86,35 @@ class ResultRecords:
     def recent_artifacts(self, workspace: str, conversation_id: str):
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT a.id,a.name,json_extract(a.report,'$.kind') AS kind,"
-                "json_extract(a.report,'$.template_id') AS template_id "
+                "SELECT a.id,a.name,t.status AS task_status,"
+                "json_extract(a.report,'$.kind') AS kind,"
+                "json_extract(a.report,'$.template_id') AS template_id,"
+                "json_extract(a.report,'$.document_id') AS document_id "
                 "FROM artifacts a JOIN tasks t ON t.id=a.task AND t.workspace=a.workspace "
-                "WHERE a.workspace=? AND t.conversation_id=? "
-                f"AND NOT {_SUPERSEDED} ORDER BY a.rowid DESC LIMIT 20",
-                (workspace, conversation_id),
+                "WHERE a.workspace=? AND (t.conversation_id=? OR t.id=(SELECT origin_task_id "
+                "FROM conversations WHERE workspace=? AND id=?)) "
+                f"AND t.status!='recovery_failed' AND NOT {_SUPERSEDED} "
+                "ORDER BY a.rowid DESC LIMIT 20",
+                (workspace, conversation_id, workspace, conversation_id),
             ).fetchall()
-        return [dict(row) for row in rows]
+        return [_artifact_metadata(row) for row in rows]
+
+    def search_artifacts(self, workspace: str, query: str, limit: int):
+        with self.connect() as conn:
+            conn.create_function(
+                "report_summary", 1, _searchable_report_summary, deterministic=True
+            )
+            rows = conn.execute(
+                "SELECT a.id,a.name,a.task AS task_id,t.conversation_id,t.status AS task_status,"
+                "report_summary(a.report) AS summary "
+                "FROM artifacts a JOIN tasks t ON t.id=a.task AND t.workspace=a.workspace "
+                "WHERE a.workspace=? AND (instr(casefold(a.name),?)>0 "
+                "OR instr(casefold(report_summary(a.report)),?)>0) "
+                f"AND t.status!='recovery_failed' AND NOT {_SUPERSEDED} "
+                "ORDER BY a.rowid DESC LIMIT ?",
+                (workspace, query, query, limit),
+            )
+            return [_artifact_metadata(row) for row in rows]
 
     @staticmethod
     def _save_extractions(conn, workspace, task_id, artifact_id, records):
@@ -64,13 +133,22 @@ class ResultRecords:
                 "document_name": item["document_name"],
                 "address": item["address"],
                 "quote": item["quote"],
+                "source_task_id": item.get("source_task_id"),
             }
+            if row["source_task_id"] is not None:
+                if row["document_id"] != "task_input":
+                    raise ValueError("只有指令引用可以指定来源任务")
+                if not conn.execute(
+                    "SELECT 1 FROM tasks WHERE workspace=? AND id=?",
+                    (workspace, row["source_task_id"]),
+                ).fetchone():
+                    raise NotFoundError("未找到引用的来源任务")
             conn.execute(
                 "INSERT INTO extractions "
                 "(id,workspace,task_id,artifact_id,record_group,field_name,field_value,"
-                "data_type,document_id,document_name,address,quote) "
+                "data_type,document_id,document_name,address,quote,source_task_id,pending) "
                 "VALUES (:id,:workspace,:task_id,:artifact_id,:record_group,:field_name,"
-                ":field_value,:data_type,:document_id,:document_name,:address,:quote)",
+                ":field_value,:data_type,:document_id,:document_name,:address,:quote,:source_task_id,1)",
                 row,
             )
 
@@ -78,7 +156,10 @@ class ResultRecords:
         self.workspace(workspace)
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM extractions WHERE workspace=? ORDER BY rowid DESC",
+                "SELECT id,workspace,task_id,artifact_id,record_group,field_name,field_value,"
+                "data_type,document_id,document_name,address,quote,source_task_id,created_at "
+                "FROM extractions "
+                "WHERE workspace=? AND pending=0 ORDER BY rowid DESC",
                 (workspace,),
             ).fetchall()
         return [dict(r) for r in rows]
@@ -87,32 +168,56 @@ class ResultRecords:
         self.workspace(workspace)
         with self.connect() as conn:
             cur = conn.execute(
-                "DELETE FROM extractions WHERE workspace=? AND id=?",
+                "DELETE FROM extractions WHERE workspace=? AND id=? AND pending=0",
                 (workspace, extraction_id),
             )
             if cur.rowcount == 0:
                 raise NotFoundError("未找到该提取记录")
 
-    def create_classification(self, workspace: str) -> dict:
+    def active_classification(self, workspace: str, document_ids: list[str] | None = None):
+        self.workspace(workspace)
+        sql = (
+            "SELECT id,workspace,status,created_at FROM classifications "
+            "WHERE workspace=? AND status IN ('queued','running')"
+        )
+        params = [workspace]
+        if document_ids is not None:
+            sql += " AND document_ids=?"
+            params.append(json.dumps(sorted(set(document_ids))))
+        with self.connect() as conn:
+            row = conn.execute(sql + " ORDER BY rowid DESC LIMIT 1", params).fetchone()
+        return {**dict(row), "items": [], "error": None} if row else None
+
+    def create_classification(self, workspace: str, document_ids: list[str]) -> dict:
         self.workspace(workspace)
         job_id = uid()
         with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            for document_id in set(document_ids):
+                if not conn.execute(
+                    "SELECT 1 FROM documents d WHERE d.workspace=? AND d.id=? "
+                    "AND d.role!='archived' AND NOT EXISTS (SELECT 1 FROM memories m "
+                    "WHERE m.workspace=d.workspace AND m.document_id=d.id)",
+                    (workspace, document_id),
+                ).fetchone():
+                    raise NotFoundError("未找到所选的可分类资料")
             conn.execute(
-                "INSERT INTO classifications (id, workspace, status) VALUES (?, ?, 'queued')",
-                (job_id, workspace),
+                "INSERT INTO classifications (id,workspace,document_ids) VALUES (?,?,?)",
+                (job_id, workspace, json.dumps(sorted(set(document_ids)))),
             )
         return self.classification(workspace, job_id)
 
     def set_classification(
-        self, job_id: str, status: str, items: list[dict] | None = None, error: str | None = None
+        self, workspace: str, job_id: str, status: str, items=None, error: str | None = None
     ):
         with self.connect() as conn:
             conn.execute(
-                "UPDATE classifications SET status=?, items=?, error=? WHERE id=?",
+                "UPDATE classifications SET status=?, items=?, error=? WHERE workspace=? AND id=?",
                 (
                     status,
                     json.dumps(items or [], ensure_ascii=False),
                     error,
+                    workspace,
                     job_id,
                 ),
             )
@@ -121,7 +226,8 @@ class ResultRecords:
         self.workspace(workspace)
         with self.connect() as conn:
             row = conn.execute(
-                "SELECT * FROM classifications WHERE workspace=? AND id=?",
+                "SELECT id,workspace,status,items,error,created_at FROM classifications "
+                "WHERE workspace=? AND id=?",
                 (workspace, job_id),
             ).fetchone()
         if row is None:
@@ -130,20 +236,168 @@ class ResultRecords:
         item["items"] = json.loads(item["items"] or "[]")
         return item
 
+    def complete_classification(self, workspace: str, job_id: str, items: list[dict]):
+        """Publish effective document labels and the matching job result atomically."""
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            job = conn.execute(
+                "SELECT 1 FROM classifications WHERE workspace=? AND id=?", (workspace, job_id)
+            ).fetchone()
+            if job is None:
+                raise NotFoundError("未找到该分类识别任务")
+            for item in items:
+                changed = conn.execute(
+                    "UPDATE documents SET doc_type=?,data_types=?,summary=? "
+                    "WHERE workspace=? AND id=? AND role!='archived'",
+                    (item["doc_type"], json.dumps(item["data_types"], ensure_ascii=False),
+                     item["summary"], workspace, item["document_id"]),
+                )
+                if not changed.rowcount:
+                    raise NotFoundError("未找到所选的可分类资料")
+            conn.execute(
+                "UPDATE classifications SET status='completed',items=?,error=NULL "
+                "WHERE workspace=? AND id=?",
+                (json.dumps(items, ensure_ascii=False), workspace, job_id),
+            )
+
+    def migration_review(self, workspace: str):
+        self.workspace(workspace)
+        with self.connect() as conn:
+            return [dict(row) for row in conn.execute(
+                "SELECT kind,target,action,created_at FROM migration_review WHERE workspace=? "
+                "ORDER BY created_at,kind,target", (workspace,),
+            )]
+
+    def artifact_summaries(self, workspace: str, task_ids: list[str]):
+        if not task_ids:
+            return []
+        slots = ",".join("?" for _ in task_ids)
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT a.task,a.id,a.name,t.status AS task_status,"
+                "json_extract(a.report,'$.kind') AS kind,"
+                "json_extract(a.report,'$.template_id') AS template_id,"
+                "json_extract(a.report,'$.missing') AS missing,"
+                "json_extract(a.report,'$.notices') AS notices,"
+                "json_extract(a.report,'$.resolved_this_run') AS resolved_this_run,"
+                "coalesce(json_array_length(a.report,'$.resolved_history'),0) "
+                "AS resolved_history_count,"
+                "coalesce(json_array_length(a.report,'$.notices_history'),0) "
+                "AS notices_history_count,"
+                "json_extract(a.report,'$.remaining_placeholder_count') AS remaining_count,"
+                "json_extract(a.report,'$.unresolved_count') AS unresolved_count,"
+                "coalesce(json_array_length(a.report,'$.patches'),"
+                "json_array_length(a.report,'$.fields'),0) AS field_count,"
+                "coalesce(json_array_length(a.report,'$.operations'),0) AS operation_count,"
+                "(SELECT count(DISTINCT json_extract(s.value,'$.document_id')) "
+                "FROM json_each(a.report,CASE WHEN json_type(a.report,'$.fields')='array' "
+                "THEN '$.fields' ELSE '$.patches' END) f, json_each(f.value,'$.sources') s) "
+                "AS source_count FROM artifacts a JOIN tasks t "
+                "ON t.workspace=a.workspace AND t.id=a.task "
+                f"WHERE a.workspace=? AND a.task IN ({slots}) AND NOT {_SUPERSEDED} "
+                "AND t.status!='recovery_failed' ORDER BY a.rowid",
+                (workspace, *task_ids),
+            ).fetchall()
+        return [
+            {
+                "task": row["task"],
+                "id": row["id"],
+                "name": row["name"],
+                "report": {
+                    **partial_artifact_metadata(row["task_status"]),
+                    "kind": row["kind"],
+                    "template_id": row["template_id"],
+                    "missing": json.loads(row["missing"] or "[]"),
+                    "notices": json.loads(row["notices"] or "[]"),
+                    "field_count": row["field_count"],
+                    "source_count": row["source_count"],
+                    "operation_count": row["operation_count"],
+                    "resolved_this_run": [
+                        {key: item[key] for key in ("description", "targets", "task_id", "method")
+                         if key in item}
+                        for item in json.loads(row["resolved_this_run"] or "[]")
+                    ],
+                    "resolved_history_count": row["resolved_history_count"],
+                    "notices_history_count": row["notices_history_count"],
+                    **({"remaining_placeholder_count": row["remaining_count"],
+                        "unresolved_count": row["unresolved_count"]}
+                       if row["remaining_count"] is not None else {}),
+                },
+            }
+            for row in rows
+        ]
+
+    def unchecked_delivery_artifacts(self, workspace: str, task_ids: list[str]):
+        if not task_ids:
+            return []
+        slots = ",".join("?" for _ in task_ids)
+        with self.connect() as conn:
+            return [dict(row) for row in conn.execute(
+                "SELECT a.id,a.path,a.report FROM artifacts a JOIN tasks t "
+                "ON t.workspace=a.workspace AND t.id=a.task "
+                f"WHERE a.workspace=? AND a.task IN ({slots}) AND NOT {_SUPERSEDED} "
+                "AND t.status!='recovery_failed' "
+                "AND coalesce(json_extract(a.report,'$.delivery_scan_version'),0)<1",
+                (workspace, *task_ids),
+            )]
+
+    def update_delivery_metadata(self, workspace: str, artifact_id: str, report):
+        metadata = {key: report[key] for key in (
+            "delivery_scan_version", "remaining_placeholders", "remaining_placeholder_count",
+            "remaining_placeholders_truncated", "unresolved_count",
+        )}
+        with self.connect() as conn:
+            changed = conn.execute(
+                "UPDATE artifacts SET report=json_patch(report,?) WHERE workspace=? AND id=?",
+                (json.dumps(metadata, ensure_ascii=False), workspace, artifact_id),
+            )
+            if not changed.rowcount:
+                raise NotFoundError("未找到生成的文件")
+
     def artifacts(self, workspace: str, task: str):
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT a.id,a.name,a.report FROM artifacts AS a "
-                f"WHERE a.workspace=? AND a.task=? AND NOT {_SUPERSEDED} ORDER BY a.rowid",
+                "SELECT a.id,a.name,a.report,t.status AS task_status FROM artifacts AS a "
+                "JOIN tasks t ON t.workspace=a.workspace AND t.id=a.task "
+                f"WHERE a.workspace=? AND a.task=? AND NOT {_SUPERSEDED} "
+                "AND t.status!='recovery_failed' ORDER BY a.rowid",
                 (workspace, task),
             ).fetchall()
-        return [{**dict(r), "report": json.loads(r["report"])} for r in rows]
+        return [
+            {"id": r["id"], "name": r["name"],
+             "report": _artifact_report(r["report"], r["task_status"])} for r in rows
+        ]
 
     def artifact(self, workspace: str, artifact: str):
         with self.connect() as conn:
             row = conn.execute(
-                "SELECT * FROM artifacts WHERE workspace=? AND id=?", (workspace, artifact)
+                "SELECT a.*,t.status AS task_status FROM artifacts a JOIN tasks t "
+                "ON t.workspace=a.workspace AND t.id=a.task "
+                "WHERE a.workspace=? AND a.id=? AND t.status!='recovery_failed'",
+                (workspace, artifact),
             ).fetchone()
         if row is None:
             raise NotFoundError("未找到生成的文件")
-        return dict(row)
+        return {**dict(row), "report": json.dumps(
+            _artifact_report(row["report"], row["task_status"]), ensure_ascii=False
+        )}
+
+    def artifact_versions(self, workspace: str, task: str, artifact: str):
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, name, json_extract(report,'$.parent_artifact_id') AS parent "
+                "FROM artifacts WHERE workspace=? AND task=?",
+                (workspace, task),
+            ).fetchall()
+        by_id = {row["id"]: row for row in rows}
+        by_parent = {row["parent"]: row["id"] for row in rows if row["parent"]}
+        current = artifact
+        if current not in by_id:
+            raise NotFoundError("未找到生成的文件")
+        while by_id[current]["parent"] in by_id:
+            current = by_id[current]["parent"]
+        versions = []
+        while current is not None:
+            versions.append({"id": current, "name": by_id[current]["name"]})
+            current = by_parent.get(current)
+        return versions

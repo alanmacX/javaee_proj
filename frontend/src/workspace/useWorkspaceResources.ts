@@ -12,15 +12,18 @@ export function useWorkspaceResources(
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loading, setLoading] = useState(true);
   const revision = useRef(0);
+  const applied = useRef(0);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (signal?: AbortSignal) => {
     const requested = ++revision.current;
     const [documents, facts, extracted] = await Promise.all([
-      workspaceRequest<Doc[]>(scope, "/documents"),
-      workspaceRequest<Memory[]>(scope, "/memories"),
-      workspaceRequest<ExtractionRecord[]>(scope, "/extractions"),
+      workspaceRequest<Doc[]>(scope, "/documents", { signal }),
+      workspaceRequest<Memory[]>(scope, "/memories", { signal }),
+      workspaceRequest<ExtractionRecord[]>(scope, "/extractions", { signal }),
     ]);
-    if (scope.signal.aborted || requested !== revision.current) return;
+    if (scope.signal.aborted || signal?.aborted || requested < applied.current)
+      return;
+    applied.current = requested;
     setDocs(documents);
     setMemories(facts);
     setExtractions(extracted);

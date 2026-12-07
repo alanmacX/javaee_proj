@@ -4,8 +4,7 @@ from docx.oxml.ns import qn
 from docx.shared import Pt
 
 
-def replace_span(paragraph, start: int, end: int, replacement: str):
-    """Change only affected text runs and retain the XML and styling of other runs."""
+def span_runs(paragraph, start: int, end: int):
     runs = [
         run
         for item in paragraph.iter_inner_content()
@@ -13,31 +12,43 @@ def replace_span(paragraph, start: int, end: int, replacement: str):
     ]
     if start == end and not paragraph.text:
         if not runs:
-            paragraph.add_run(replacement)
-            return
+            return []
         runs = runs[:1]
     allowed = {qn(f"w:{name}") for name in ("rPr", "t", "tab", "br", "cr")}
     offset = 0
-    inserted = False
+    matched = []
+    empty_run = None
     for run in runs:
         value = run.text
         stop = offset + len(value)
-        if stop > start and offset < end or (start == end and not inserted and stop >= start):
-            if any(
-                child.tag not in allowed
-                or (
-                    child.tag == qn("w:br")
-                    and child.get(qn("w:type")) not in (None, "textWrapping")
-                )
-                for child in run._element
-            ):
-                raise ValueError("目标文字与文档对象共用文本运行，无法无损写入")
+        if start == end == offset and not value and empty_run is None:
+            empty_run = (run, 0, 0)
+        if stop > start and offset < end or (start == end and not matched and stop >= start):
             left, right = max(0, start - offset), max(0, end - offset)
-            run.text = value[:left] + ("" if inserted else replacement) + value[right:]
-            inserted = True
+            matched.append((run, left, right))
         offset = stop
-    if not inserted:
+    if empty_run is not None:
+        matched = [empty_run]
+    if not matched:
         raise ValueError("找不到可安全写入的 Word 文本位置")
+    if any(
+        child.tag not in allowed
+        or (child.tag == qn("w:br") and child.get(qn("w:type")) not in (None, "textWrapping"))
+        for run, _, _ in matched
+        for child in run._element
+    ):
+        raise ValueError("目标文字与文档对象共用文本运行，无法无损写入")
+    return matched
+
+
+def replace_span(paragraph, start: int, end: int, replacement: str):
+    """Change only affected text runs and retain the XML and styling of other runs."""
+    matched = span_runs(paragraph, start, end)
+    if not matched:
+        paragraph.add_run(replacement)
+    for run, left, right in matched:
+        run.text = run.text[:left] + replacement + run.text[right:]
+        replacement = ""
 
 
 def replace_text(paragraph, old: str, new: str) -> int:

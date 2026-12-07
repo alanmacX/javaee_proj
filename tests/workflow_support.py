@@ -40,7 +40,7 @@ def wait_task(client, base, task_id):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         task = client.get(base + "/tasks/" + task_id).json()
-        if task["status"] in {"completed", "failed"}:
+        if task["status"] in {"completed", "failed", "cancelled", "interrupted", "recovery_failed"}:
             return task
         time.sleep(0.02)
     raise AssertionError("任务超时")

@@ -16,6 +16,7 @@ export function useMemoryEditor(
   scope: WorkspaceScope,
   refresh: () => Promise<void>,
   notify: (notice: string) => void,
+  fail: (reason: unknown) => void,
 ) {
   const [memoryEdit, setMemoryEdit] = useState<MemoryEdit | null>(null);
   const [memorySaving, setMemorySaving] = useState(false);
@@ -29,10 +30,11 @@ export function useMemoryEditor(
     setMemoryError("");
     try {
       await workspaceRequest(scope, path, options);
-      await refresh();
+      if (scope.signal.aborted) return;
+      await refresh().catch(fail);
       if (scope.signal.aborted) return;
       setMemoryEdit(null);
-      if (options.method === "PUT") notify("已保存");
+      notify(options.method === "PUT" ? "已保存" : "已删除常用信息");
     } catch (error) {
       if (!scope.signal.aborted)
         setMemoryError(error instanceof Error ? error.message : failure);
@@ -67,6 +69,7 @@ export function useMemoryEditor(
     setMemoryEdit,
     memoryError,
     memorySaving,
+    clearMemoryError: () => setMemoryError(""),
     saveMemory,
     removeMemory,
   };

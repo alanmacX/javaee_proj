@@ -1,13 +1,15 @@
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
+from folio.config import RUNTIME_FIELDS, RuntimeOptions
 from folio.routers.dependencies import RuntimeDep
 from folio.services.provider import ModelListError, ProviderBusy
 
 router = APIRouter(prefix="/api/settings")
 
 
-class ProviderInput(BaseModel):
+class ProviderInput(RuntimeOptions):
+    model_config = ConfigDict(strict=True)
     model: str = Field(min_length=1, max_length=200)
     base_url: str = Field(min_length=1, max_length=1000)
     api_key: str = Field(default="", max_length=2000)
@@ -34,6 +36,11 @@ def list_models(body: ModelListInput, runtime: RuntimeDep):
 @router.put("")
 def save_settings(body: ProviderInput, runtime: RuntimeDep):
     try:
-        return runtime.provider.save(body.model, body.base_url, body.api_key)
+        return runtime.provider.save(
+            body.model,
+            body.base_url,
+            body.api_key,
+            body.model_dump(include=RUNTIME_FIELDS, exclude_unset=True),
+        )
     except ProviderBusy as exc:
         raise HTTPException(409, str(exc)) from exc

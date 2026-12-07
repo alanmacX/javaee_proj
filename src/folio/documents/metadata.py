@@ -1,3 +1,5 @@
+import math
+from datetime import datetime
 from pathlib import Path
 
 
@@ -7,6 +9,30 @@ def scalar_type(value) -> str:
     if isinstance(value, (int, float)):
         return "number"
     return "text"
+
+
+def typed_value(value, kind, address):
+    if kind == "date":
+        try:
+            date_value = datetime.fromisoformat(value)
+            if date_value.tzinfo is not None:
+                raise ValueError("Excel 日期不支持时区")
+            return date_value
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"日期须用 ISO 格式：{address}") from exc
+    if kind == "number" and type(value) not in (int, float):
+        raise ValueError(f"该位置须填写数值：{address}")
+    if kind == "boolean" and type(value) is not bool:
+        raise ValueError(f"该位置须填写布尔值：{address}")
+    if kind in {"text", "contact", "identifier"} and not isinstance(value, str):
+        raise ValueError(f"该位置须填写文本：{address}")
+    if type(value) in (int, float):
+        try:
+            if not math.isfinite(value):
+                raise ValueError(f"数值无效：{address}")
+        except OverflowError as exc:
+            raise ValueError(f"数值超出范围：{address}") from exc
+    return value
 
 
 def structural_metadata(name: str, role: str, blocks: list[dict]) -> dict:
@@ -25,6 +51,11 @@ def structural_metadata(name: str, role: str, blocks: list[dict]) -> dict:
         label = "Word 文档"
         summary = f"{label} · {paragraphs} 段正文 · {tables} 张表格"
         types = (["段落文本"] if paragraphs else []) + (["表格结构"] if tables else [])
+    elif suffix == ".pdf":
+        page_count = len({address.partition("/")[0] for address in addresses})
+        label = "PDF 文档"
+        summary = f"{label} · {page_count} 页含可检索文本 · {len(blocks)} 个内容块"
+        types = ["页面文本"] if blocks else []
     elif suffix == ".md":
         headings = sum(address.startswith("heading:") for address in addresses)
         tables = len(

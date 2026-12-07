@@ -8,7 +8,10 @@ from folio.tools import DocumentTools
 logger = logging.getLogger(__name__)
 
 
-def upload_document(store: Store, workspace: str, name: str, role: str, content: bytes):
+def upload_document(
+    store: Store, workspace: str, name: str, role: str, content: bytes,
+    operation_id: str | None = None,
+):
     started_at = perf_counter()
     logger.info(
         "Upload parse started workspace=%s file=%r role=%s bytes=%d",
@@ -18,12 +21,12 @@ def upload_document(store: Store, workspace: str, name: str, role: str, content:
         len(content),
     )
     try:
-        document = store.add_document(workspace, name, role, content)
+        document = store.add_document(workspace, name, role, content, operation_id=operation_id)
     except Exception as exc:
-        logger.exception(
-            "Upload parse failed workspace=%s file=%r duration_ms=%.1f",
+        logger.warning(
+            "Upload parse failed workspace=%s error_type=%s duration_ms=%.1f",
             workspace,
-            name,
+            type(exc).__name__,
             (perf_counter() - started_at) * 1000,
         )
         if isinstance(exc, (NotFoundError, ValueError)):

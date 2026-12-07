@@ -6,6 +6,7 @@ import type { Supplement } from "../preview/useSupplement";
 import type { Page } from "../workspace/NavigationRail";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import type { useWorkspaceResources } from "../workspace/useWorkspaceResources";
+import { Loading } from "../workspace/WorkspaceFeedback";
 import { Composer } from "./Composer";
 import { Desk } from "./Desk";
 import { Turns } from "./Turns";
@@ -21,6 +22,7 @@ type Props = {
   library: ReturnType<typeof useLibraryActions>;
   composerRef: RefObject<HTMLTextAreaElement | null>;
   focusComposer: () => void;
+  selectTemplate: (id: string, startDraft?: boolean) => void;
   navigate: (page: Page) => void;
   setMemoryEdit: (edit: MemoryEdit) => void;
   openPreview: OpenPreview;
@@ -34,6 +36,7 @@ export function ConversationPage({
   library,
   composerRef,
   focusComposer,
+  selectTemplate,
   navigate,
   setMemoryEdit,
   openPreview,
@@ -41,14 +44,17 @@ export function ConversationPage({
 }: Props) {
   const {
     tasks,
+    loadingTasks,
     eventHistory,
     templateId,
     draft,
     setDraft,
     setTemplateId,
     active,
+    stopping,
     sending,
     send,
+    stop,
   } = conversation;
   const { templates, sources, memories } = resources;
   const {
@@ -60,25 +66,36 @@ export function ConversationPage({
     upload,
   } = library;
   const hasTasks = tasks.length > 0;
-  const editableDoc =
-    sources.find((doc) => doc.name.endsWith(".docx")) ||
-    sources.find(
-      (doc) => doc.name.endsWith(".md") || doc.name.endsWith(".txt"),
-    );
 
   return (
     <>
       <div className={`thread ${hasTasks ? "" : "empty-thread"}`}>
-        {hasTasks ? (
-          <Turns
-            scope={scope}
-            tasks={tasks}
-            eventHistory={eventHistory}
-            openPreview={openPreview}
-            continueArtifact={continueArtifact}
-            setDraft={setDraft}
-            focusComposer={focusComposer}
-          />
+        {loadingTasks ? (
+          <Loading />
+        ) : hasTasks ? (
+          <>
+            {conversation.hasOlder && (
+              <button
+                className="text-button"
+                onClick={conversation.loadOlder}
+                disabled={conversation.loadingOlder}
+              >
+                {conversation.loadingOlder ? "正在加载…" : "查看更早的对话"}
+              </button>
+            )}
+            <Turns
+              scope={scope}
+              tasks={tasks}
+              eventHistory={eventHistory}
+              stoppingTaskId={stopping && active ? active.id : undefined}
+              openPreview={openPreview}
+              continueArtifact={continueArtifact}
+              setDraft={setDraft}
+              focusComposer={focusComposer}
+              recoveringIds={conversation.recoveringIds}
+              retryRecovery={conversation.retryRecovery}
+            />
+          </>
         ) : (
           <Desk
             templates={templates}
@@ -86,37 +103,51 @@ export function ConversationPage({
             memories={memories}
             uploading={uploading}
             seeding={seeding}
+            sending={sending}
             templateId={templateId}
-            draft={draft}
-            setTemplateId={setTemplateId}
-            setDraft={setDraft}
+            selectTemplate={(id) => {
+              selectTemplate(id, true);
+              focusComposer();
+            }}
+            chooseStarter={(prompt) => {
+              setTemplateId("");
+              setDraft(prompt);
+              focusComposer();
+            }}
             setPage={navigate}
             setMemoryEdit={setMemoryEdit}
             openPreview={openPreview}
             pickTemplate={pickTemplate}
             pickSource={pickSource}
             seedCampusSamples={seedCampusSamples}
-            focusComposer={focusComposer}
           />
         )}
       </div>
       <Composer
-        hasTasks={hasTasks}
         active={!!active}
+        loadingTasks={loadingTasks}
+        stopping={stopping}
         templates={templates}
-        editableDoc={editableDoc}
         templateId={templateId}
+        baseArtifact={conversation.baseArtifact}
+        clearBaseArtifact={() => {
+          conversation.setBaseArtifact(null);
+          conversation.setSupplementaryDocuments([]);
+        }}
+        allowMemory={conversation.allowMemory}
+        setAllowMemory={conversation.setAllowMemory}
         draft={draft}
         sending={sending}
         uploading={uploading}
         composerRef={composerRef}
-        setTemplateId={setTemplateId}
+        selectTemplate={selectTemplate}
         setDraft={setDraft}
         pickTemplate={pickTemplate}
         pickSource={pickSource}
         upload={upload}
         focusComposer={focusComposer}
         send={send}
+        stop={stop}
       />
     </>
   );

@@ -1,30 +1,47 @@
 import { LoaderCircle, X } from "lucide-react";
-import { Sheet } from "../Sheet";
+import { useId } from "react";
 
-export function DeleteConversationDialog({
-  title,
-  busy,
-  error,
-  onCancel,
-  onConfirm,
-}: {
+import { Sheet } from "./Sheet";
+
+type Props = {
   title: string;
+  description: string;
+  confirmLabel: string;
+  destructive?: boolean;
   busy: boolean;
   error: string;
+  fallbackFocus?: string;
   onCancel: () => void;
   onConfirm: () => void;
-}) {
+};
+
+export function ConfirmDialog({
+  title,
+  description,
+  confirmLabel,
+  destructive = false,
+  busy,
+  error,
+  fallbackFocus,
+  onCancel,
+  onConfirm,
+}: Props) {
+  const label = useId();
+  const context = useId();
+
   return (
-    <Sheet onDismiss={onCancel} busy={busy}>
+    <Sheet onDismiss={onCancel} busy={busy} fallbackFocus={fallbackFocus}>
       <section
-        className="dialog"
+        className="dialog confirm-dialog"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="delete-conversation-title"
-        aria-describedby="delete-conversation-description"
+        aria-busy={busy}
+        aria-labelledby={label}
+        aria-describedby={context}
+        tabIndex={-1}
       >
         <div className="dialog-heading">
-          <h2 id="delete-conversation-title">删除对话</h2>
+          <h2 id={label}>{title}</h2>
           <button
             type="button"
             className="icon-button"
@@ -36,8 +53,8 @@ export function DeleteConversationDialog({
           </button>
         </div>
         <div className="sheet-body">
-          <p className="sheet-context" id="delete-conversation-description">
-            删除《{title}》？此操作无法撤销。
+          <p className="sheet-context" id={context}>
+            {description}
           </p>
           {error && (
             <p className="inline-error" role="alert">
@@ -57,12 +74,12 @@ export function DeleteConversationDialog({
           </button>
           <button
             type="button"
-            className="danger-button"
+            className={destructive ? "danger-button" : "primary"}
             disabled={busy}
             onClick={onConfirm}
           >
             {busy && <LoaderCircle size="var(--icon-md)" className="spin" />}
-            确认删除
+            {confirmLabel}
           </button>
         </div>
       </section>

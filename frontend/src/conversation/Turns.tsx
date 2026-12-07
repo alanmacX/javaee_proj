@@ -5,6 +5,7 @@ import remarkGfm from "remark-gfm";
 
 import type { Artifact, Task } from "../api";
 import { ArtifactRow } from "../preview/ArtifactRow";
+import { ArtifactAwareLink } from "../preview/ArtifactDownloads";
 import type { OpenPreview } from "../preview/usePreview";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import { TaskActivity } from "./TaskActivity";
@@ -15,16 +16,26 @@ function formatDuration(ms?: number | null) {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+function taskStatusLabel(task: Task, stopping: boolean) {
+  if (task.status === "cancelled") return "已停止";
+  if (task.status === "recovery_failed") return "恢复失败";
+  if (stopping) return "正在停止…";
+  if (task.status === "queued") return "排队中";
+  if (task.status === "running") return "处理中";
+  return formatDuration(task.duration_ms ?? task.result?.duration_ms);
+}
+
 function Markdown({ children }: { children: string }) {
   return (
     <div className="markdown">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          a: ({ children, ...props }) => (
-            <a {...props} target="_blank" rel="noopener noreferrer">
-              {children}
-            </a>
+          h1: ({ children }) => <h2>{children}</h2>,
+          h2: ({ children }) => <h3>{children}</h3>,
+          h3: ({ children }) => <h4>{children}</h4>,
+          a: ({ children, href }) => (
+            <ArtifactAwareLink href={href}>{children}</ArtifactAwareLink>
           ),
         }}
       >
@@ -38,75 +49,104 @@ type TurnsProps = {
   scope: WorkspaceScope;
   tasks: Task[];
   eventHistory: Record<string, TaskEventHistory>;
+  stoppingTaskId?: string;
   openPreview: OpenPreview;
   continueArtifact: (artifact: Artifact) => void;
   setDraft: (draft: string) => void;
   focusComposer: () => void;
+  recoveringIds: string[];
+  retryRecovery: (taskId: string) => void;
 };
 
 export function Turns({
   scope,
   tasks,
   eventHistory,
+  stoppingTaskId,
   openPreview,
   continueArtifact,
   setDraft,
   focusComposer,
+  recoveringIds,
+  retryRecovery,
 }: TurnsProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const latestTask = tasks.at(-1);
   const lastStatus = latestTask?.status;
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [tasks.length, lastStatus]);
+    bottomRef.current?.scrollIntoView({
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "auto"
+        : "smooth",
+      block: "end",
+    });
+  }, [latestTask?.id, lastStatus]);
   return (
     <div className="turns">
       {tasks.map((task) => {
-        const durationLabel = formatDuration(
-          task.duration_ms ?? task.result?.duration_ms,
-        );
+        const stopping = task.id === stoppingTaskId;
+        const taskRunning = running(task);
+        const stream = taskRunning ? eventHistory[task.id] : undefined;
+        const streamedMessage = stream?.rows
+          .filter((event) => event.kind === "assistant_message")
+          .map((event) =>
+            typeof event.payload.text === "string" ? event.payload.text : "",
+          )
+          .filter(Boolean)
+          .join("\n");
         return (
           <article className="turn" key={task.id}>
             <div className="user-message">{task.request}</div>
             <div className="assistant-header">
               <BookOpen size="var(--icon-md)" />
               <strong>Folio</strong>
-              {running(task) ? (
-                <span>
-                  <LoaderCircle size="var(--icon-sm)" className="spin" />
-                  {task.status === "queued" ? "排队中" : "处理中"}
-                </span>
-              ) : (
-                durationLabel && <span>{durationLabel}</span>
-              )}
+              <span role="status">
+                {taskRunning && (
+                  <LoaderCircle
+                    size="var(--icon-sm)"
+                    className="spin"
+                    aria-hidden="true"
+                  />
+                )}
+                {taskStatusLabel(task, stopping)}
+              </span>
             </div>
             <TaskActivity
               task={task}
               scope={scope}
               live={eventHistory[task.id]}
+              openPreview={openPreview}
             />
-            {task.result?.message ? (
+            {task.status === "recovery_failed" ? (
+              <div className="task-error">
+                <div role="alert">
+                  {task.error || "任务收尾恢复失败，请重试恢复后继续对话。"}
+                </div>
+                <button
+                  className="text-button"
+                  disabled={recoveringIds.includes(task.id)}
+                  onClick={() => retryRecovery(task.id)}
+                >
+                  {recoveringIds.includes(task.id)
+                    ? "正在提交恢复…"
+                    : "重试恢复"}
+                </button>
+              </div>
+            ) : task.result?.message ? (
               <Markdown>
                 {typeof task.result.message === "string"
                   ? task.result.message
                   : JSON.stringify(task.result.message)}
               </Markdown>
-            ) : running(task) ? (
-              <div className="working-message">
-                {task.id === latestTask?.id
-                  ? eventHistory[task.id]?.rows
-                      .filter((e) => e.kind === "assistant_message")
-                      .map((e) =>
-                        typeof e.payload.text === "string"
-                          ? e.payload.text
-                          : "",
-                      )
-                      .join("\n") || "正在检索资料并生成内容…"
-                  : "处理中…"}
-              </div>
-            ) : (
+            ) : taskRunning ? (
+              streamedMessage || !stopping ? (
+                <div className="working-message">
+                  {streamedMessage || "正在处理…"}
+                </div>
+              ) : null
+            ) : task.status !== "cancelled" ? (
               <div className="task-error">
-                {task.error || "未能生成回复"}
+                <div role="alert">{task.error || "未能生成回复"}</div>
                 <button
                   className="text-button"
                   onClick={() => {
@@ -114,18 +154,19 @@ export function Turns({
                     focusComposer();
                   }}
                 >
-                  重试
+                  编辑指令
                 </button>
               </div>
-            )}
+            ) : null}
             {task.artifacts?.map((artifact) => (
               <ArtifactRow
                 key={artifact.id}
                 artifact={artifact}
-                onPreview={() =>
+                onPreview={(showMissing) =>
                   openPreview({
                     kind: "artifact",
                     id: artifact.id,
+                    showMissing,
                   })
                 }
                 onContinue={() => continueArtifact(artifact)}

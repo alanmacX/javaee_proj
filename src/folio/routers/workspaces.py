@@ -3,6 +3,7 @@ from pydantic import BaseModel, Field
 
 from folio.campus_seed import seed_campus_workspace
 from folio.routers.dependencies import RuntimeDep
+from folio.services.search import search_workspace
 
 router = APIRouter()
 
@@ -32,7 +33,17 @@ def workspaces(runtime: RuntimeDep):
     return runtime.store.workspaces()
 
 
+@router.get("/api/workspaces/{workspace}/search")
+def search(workspace: str, runtime: RuntimeDep, q: str = "", limit: int = 10):
+    return search_workspace(runtime.store, workspace, q, limit)
+
+
 @router.post("/api/workspaces/{workspace}/seed", status_code=201)
 def seed_workspace(workspace: str, runtime: RuntimeDep):
     runtime.store.workspace(workspace)
     return seed_campus_workspace(runtime.store, workspace)
+
+
+@router.get("/api/workspaces/{workspace}/migration-review")
+def migration_review(workspace: str, runtime: RuntimeDep):
+    return runtime.store.migration_review(workspace)

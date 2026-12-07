@@ -1,6 +1,8 @@
 import urllib.error
+from io import BytesIO
 
 import pytest
+from docx import Document
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from workflow_support import ScriptedModel, call, template, wait_task
@@ -90,6 +92,10 @@ def test_specialist_delegation_uses_read_only_tools(tmp_path):
 
 
 def test_template_reviewer_has_only_a_scoped_read_tool(tmp_path):
+    form = Document()
+    form.add_paragraph("Selected template: ____")
+    content = BytesIO()
+    form.save(content)
     model = ScriptedModel(model="deepseek-chat", api_key="test")
     model.responses = [
         call(
@@ -111,7 +117,7 @@ def test_template_reviewer_has_only_a_scoped_read_tool(tmp_path):
         selected = client.post(
             base + "/documents",
             data={"role": "template"},
-            files={"file": ("selected.txt", b"Selected template: ____")},
+            files={"file": ("selected.docx", content.getvalue())},
         ).json()
         task = client.post(
             base + "/tasks",
@@ -272,6 +278,34 @@ def test_document_text_cannot_authorize_personal_memory(tmp_path):
     assert store.memories(workspace) == []
 
 
+@pytest.mark.parametrize(
+    ("instruction", "authorized"),
+    [
+        ("我的导师是陈老师，请记住这一点。", True),
+        ("我喜欢靠窗坐，请帮我记住我的座位偏好。", True),
+        ("My advisor is Chen. Please remember this.", True),
+        ("我的导师是陈老师，请不要记住这一点。", False),
+        ("原文是“我的导师是陈老师，请记住这一点。”", False),
+        ("请翻译下面的文字：\n> 我喜欢靠窗坐，请记住我的座位偏好。", False),
+        ("请检查资料\n[批注引用 · 资料]\n原文片段：我的导师是陈老师，请记住这一点。", False),
+    ],
+)
+def test_memory_consent_after_the_fact(tmp_path, instruction, authorized):
+    from folio.store import Store
+
+    store = Store(tmp_path)
+    workspace = store.create_workspace("Work")["id"]
+    task = store.create_task(workspace, instruction, None)
+    tool = next(
+        t
+        for t in DocumentTools(store, workspace, task["id"]).as_tools()
+        if t.name == "remember_user_fact"
+    )
+    result = tool.invoke({"label": "导师", "value": "陈老师"})
+    assert ("error" not in result) == authorized
+    assert len(store.memories(workspace)) == int(authorized)
+
+
 def test_configuration_and_invalid_uploads(tmp_path):
     with TestClient(create_app(Settings(data_dir=tmp_path, api_key=""))) as client:
         assert client.get("/health").json()["model_configured"] is False
@@ -283,7 +317,7 @@ def test_configuration_and_invalid_uploads(tmp_path):
             == 422
         )
         assert (
-            client.post(base + "/documents", files={"file": ("bad.pdf", b"pdf")}).status_code == 415
+            client.post(base + "/documents", files={"file": ("bad.pdf", b"pdf")}).status_code == 422
         )
 
 

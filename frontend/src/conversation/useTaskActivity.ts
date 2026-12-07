@@ -8,17 +8,22 @@ export function useTaskActivity(
   taskId: string,
   active: boolean,
   live?: TaskEventHistory,
+  taskStatus?: string,
 ) {
   const [history, setHistory] = useState<AgentEvent[] | null>(null);
   const [error, setError] = useState("");
-  const [open, setOpen] = useState(active);
-  const complete = live?.complete === true;
-  const loaded = history !== null || complete;
+  const [open, setOpen] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const loaded = history !== null;
 
-  useEffect(() => setOpen(active), [active]);
   useEffect(() => {
-    if (!open || active || loaded || scope.signal.aborted) return;
+    if (!active) setOpen(false);
+    else setHistory(null);
+  }, [active, taskStatus]);
+  useEffect(() => {
+    if (!open || active || scope.signal.aborted) return;
     const controller = new AbortController();
+    setHistory(null);
     setError("");
     readTaskEvents(scope, taskId, 0, controller.signal)
       .then((rows) => {
@@ -31,7 +36,19 @@ export function useTaskActivity(
         }
       });
     return () => controller.abort();
-  }, [scope, taskId, open, active, loaded]);
+  }, [scope, taskId, open, active, attempt, taskStatus]);
 
-  return { rows: history ?? live?.rows ?? [], loaded, error, open, setOpen };
+  const merged = new Map((live?.rows ?? []).map((event) => [event.seq, event]));
+  for (const event of history ?? []) merged.set(event.seq, event);
+  return {
+    rows: [...merged.values()].sort((a, b) => a.seq - b.seq),
+    loaded,
+    error,
+    open,
+    setOpen,
+    retry: () => {
+      setHistory(null);
+      setAttempt((value) => value + 1);
+    },
+  };
 }
