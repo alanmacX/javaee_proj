@@ -236,3 +236,90 @@ def test_filename_search_opens_templates_and_nontext_sources_without_fake_addres
         assert hit["document_id"] == document_id and hit["role"] == role
         assert "address" not in hit and "offset" not in hit
         assert client.get(f"/api/workspaces/{ws}/documents/{document_id}").status_code == 200
+
+
+
+def test_phase2_delivery_spans_inline_date_richtext_header_grid_and_theme_font(tmp_path):
+    from docx import Document
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls, qn
+    from openpyxl import Workbook
+    from openpyxl.cell.rich_text import CellRichText, TextBlock
+    from openpyxl.cell.text import InlineFont
+
+    from folio.documents.delivery import inspect_delivery
+    from folio.documents.preview_grid import table_grids
+    from folio.documents.text import write_text_form
+    from folio.documents.word_text import set_east_asia_font
+    from folio.documents.xlsx_write import write_xlsx
+
+    # 1) Whitespace-padded Word table cell + filled "__" value does not mis-attribute slot_index.
+    orig_docx = tmp_path / "ws_cell.docx"
+    filled_docx = tmp_path / "ws_cell_filled.docx"
+    doc = Document()
+    tbl = doc.add_table(rows=1, cols=1)
+    tbl.cell(0, 0).paragraphs[0].text = "  {{a}}  "
+    tbl.cell(0, 0).add_paragraph("  {{b}}  ")
+    hdr_tbl = doc.sections[0].header.add_table(rows=1, cols=1, width=1000000)
+    hdr_tbl.cell(0, 0).text = "{{doc_no}}"
+    run = doc.add_paragraph().add_run("中文")
+    run._element.get_or_add_rPr().append(
+        parse_xml(f'<w:rFonts {nsdecls("w")} w:asciiTheme="minorHAnsi" w:eastAsiaTheme="minorEA"/>')
+    )
+    set_east_asia_font(run, "黑体")
+    rfonts = run._element.rPr.find(qn("w:rFonts"))
+    assert rfonts.get(qn("w:eastAsiaTheme")) is None and rfonts.get(qn("w:eastAsia")) == "黑体"
+    doc.save(orig_docx)
+
+    doc2 = Document(orig_docx)
+    doc2.tables[0].cell(0, 0).paragraphs[0].text = "foo__bar"
+    doc2.save(filled_docx)
+    scan = inspect_delivery(
+        filled_docx,
+        {"patches": [{"address": "table:0/row:0/cell:0", "slot_index": 0, "value": "foo__bar"}]},
+        original=orig_docx,
+    )
+    assert any(
+        item["address"] == "table:0/row:0/cell:0" and item.get("slot_index") == 1
+        for item in scan["remaining_placeholders"]
+    )
+    assert not any(
+        item["address"] == "table:0/row:0/cell:0" and item.get("slot_index") == 0
+        for item in scan["remaining_placeholders"]
+    )
+    grids = table_grids(orig_docx)
+    assert any(grid["id"].startswith("header:0/table:0") for grid in grids)
+
+    # 2) Inline date in .txt omits 00:00:00 and rejects Unicode line separator \u2028.
+    orig_txt = tmp_path / "form.txt"
+    out_txt = tmp_path / "form_out.txt"
+    orig_txt.write_text("日期：{{d}}\n", encoding="utf-8")
+    write_text_form(
+        orig_txt,
+        out_txt,
+        [{"address": "line:0/offset:0", "value": "2026-05-01", "data_type": "date"}],
+        original=orig_txt,
+    )
+    assert out_txt.read_text(encoding="utf-8") == "日期：2026-05-01\n"
+    with pytest.raises(ValueError, match="单行"):
+        write_text_form(
+            orig_txt,
+            out_txt,
+            [{"address": "line:0/offset:0", "value": "a\u2028b"}],
+            original=orig_txt,
+        )
+
+    # 3) CellRichText clearing styled block to plain string passes readback.
+    orig_xlsx = tmp_path / "rich.xlsx"
+    out_xlsx = tmp_path / "rich_out.xlsx"
+    wb = Workbook()
+    wb.active["A1"] = CellRichText(["姓名：", TextBlock(InlineFont(b=True), "{{name}}")])
+    wb.save(orig_xlsx)
+    wb.close()
+    write_xlsx(
+        orig_xlsx,
+        out_xlsx,
+        [{"address": "Sheet!A1", "value": "", "placeholder": "{{name}}"}],
+        [],
+        original=orig_xlsx,
+    )

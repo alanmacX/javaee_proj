@@ -3,6 +3,7 @@ from asyncio import sleep
 
 from starlette.concurrency import run_in_threadpool
 
+from folio.errors import NotFoundError
 from folio.services.artifacts import task_detail
 from folio.services.runtime import Runtime
 from folio.services.trace import event_references
@@ -28,9 +29,13 @@ async def task_event_stream(
         status_sent = False
         title = None
         idle = 0
-        while True:
-            current = await run_in_threadpool(store.task, workspace, task_id)
-            rows = await run_in_threadpool(store.events, workspace, task_id, cursor)
+        while not runtime._shutdown.is_set():
+            try:
+                current = await run_in_threadpool(store.task, workspace, task_id)
+                rows = await run_in_threadpool(store.events, workspace, task_id, cursor)
+            except NotFoundError:
+                yield message("done", {})
+                return
             if rows:
                 rows = await run_in_threadpool(event_references, store, workspace, rows)
             if rows:
@@ -40,7 +45,13 @@ async def task_event_stream(
                 if len(rows) == 200:
                     continue
             if conversation_id:
-                session = await run_in_threadpool(store.conversation, workspace, conversation_id)
+                try:
+                    session = await run_in_threadpool(
+                        store.conversation, workspace, conversation_id
+                    )
+                except NotFoundError:
+                    yield message("done", {})
+                    return
                 if title != session["title"]:
                     title = session["title"]
                     yield message("title", {"id": conversation_id, "title": title})

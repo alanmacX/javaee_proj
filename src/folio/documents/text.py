@@ -53,8 +53,9 @@ def _text_updates(lines, patches):
             raise ValueError(f"位置不是可填写的空字段：{address}")
         if slot in updates[row]:
             raise ValueError(f"重复写入位置：{address}")
-        value = str(typed_value(patch["value"], patch.get("data_type"), address))
-        if "\r" in value or "\n" in value:
+        typed = typed_value(patch["value"], patch.get("data_type"), address)
+        value = str(patch["value"]) if patch.get("data_type") == "date" else str(typed)
+        if any(ch in value for ch in "\r\n\v\f\x1c\x1d\x1e\x85\u2028\u2029"):
             raise ValueError(f"纯文本字段须为单行：{address}")
         start, end = locations[slot]
         if line[start:end]:

@@ -49,10 +49,10 @@ def _stable_spans(original, current, patches, spans=None):
             marker = patch.get("placeholder", "")
             matches = [i for i, (a, b) in enumerate(spans) if original[a:b] == marker]
             if len(matches) != 1:
-                return {}
+                return {}, set()
             index = matches[0]
         if not isinstance(index, int) or index < 0 or index >= len(spans) or index in assigned:
-            return {}
+            return {}, set()
         assigned[index] = str(patch["value"])
     parts, offset, length, ranges = [], 0, 0, {}
     for index, (left, right) in enumerate(spans):
@@ -64,8 +64,8 @@ def _stable_spans(original, current, patches, spans=None):
         length += len(value)
         offset = right
     if "".join(parts) + original[offset:] != current:
-        return {}
-    return ranges
+        return {}, set()
+    return ranges, set(assigned)
 
 
 def inspect_delivery(path: Path, report, *, original=None):
@@ -77,16 +77,11 @@ def inspect_delivery(path: Path, report, *, original=None):
     if original is not None and original.is_file():
         if original.suffix.lower() == ".docx":
             for address, target in word_targets(Document(original)):
-                text = target_text(target)
-                originals[address] = text
+                originals[address] = target.text
                 paragraphs = [target] if isinstance(target, Paragraph) else target.paragraphs
-                trim = (
-                    len(target.text) - len(target.text.lstrip())
-                    if not isinstance(target, Paragraph) and target.text.strip() else 0
-                )
                 offsets, offset = {}, 0
                 for paragraph in paragraphs:
-                    offsets[paragraph._p] = offset - trim
+                    offsets[paragraph._p] = offset
                     offset += len(paragraph.text) + 1
                 geometry[address] = [
                     (offsets[paragraph._p] + left, offsets[paragraph._p] + right)
@@ -102,19 +97,27 @@ def inspect_delivery(path: Path, report, *, original=None):
             patch = {**patch, "slot_index": int(index)}
         previous[address].append(patch)
     targets = report.get("missing_targets") or {}
+    raw_docx_texts = (
+        {addr: item.text for addr, item in word_targets(Document(path))}
+        if path.suffix.lower() == ".docx"
+        else {}
+    )
     for address, text in _texts(path):
         if not text.strip():
             continue
-        stable = (
-            _stable_spans(originals[address], text, previous[address], geometry.get(address))
-            if address in originals else {}
+        scan_text = raw_docx_texts.get(address, text)
+        stable, filled_indices = (
+            _stable_spans(originals[address], scan_text, previous[address], geometry.get(address))
+            if address in originals else ({}, set())
         )
-        for occurrence, (start, end) in enumerate(placeholder_spans(text)):
-            marker = text[start:end]
+        for occurrence, (start, end) in enumerate(placeholder_spans(scan_text)):
+            marker = scan_text[start:end]
             if not marker.strip():
                 continue
-            count += 1
             index = next((i for i, (a, b) in stable.items() if a <= start and end <= b), None)
+            if index is not None and index in filled_indices:
+                continue
+            count += 1
             target_address = address
             if (
                 path.suffix.lower() in {".txt", ".md"} and index is not None
@@ -135,7 +138,7 @@ def inspect_delivery(path: Path, report, *, original=None):
                 remaining.append({
                     "address": target_address, "placeholder": marker, "occurrence": occurrence,
                     "label": f"{target_address} · {marker[:80]}",
-                    "text": text[max(0, start - 40):min(end + 40, start + 240)],
+                    "text": scan_text[max(0, start - 40):min(end + 40, start + 240)],
                     **({"slot_index": index} if index is not None else {}),
                 })
     return {

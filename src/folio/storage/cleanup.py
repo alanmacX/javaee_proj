@@ -87,6 +87,32 @@ def drain_cleanup(store, workspace: str):
                 if db.is_file():
                     with closing(sqlite3.connect(db, timeout=20)) as checkpoints:
                         SqliteSaver(checkpoints).delete_thread(target)
+                        tables = {
+                            r[0]
+                            for r in checkpoints.execute(
+                                "SELECT name FROM sqlite_master WHERE type='table'"
+                            )
+                        }
+                        if "folio_turns" in tables:
+                            saved_tasks = [
+                                r[0]
+                                for r in checkpoints.execute(
+                                    "SELECT task FROM folio_turns WHERE workspace=? AND thread=?",
+                                    (workspace, target),
+                                ).fetchall()
+                            ]
+                            for saved in ("folio_saved_checkpoints", "folio_saved_writes"):
+                                if saved in tables:
+                                    for saved_task in saved_tasks:
+                                        checkpoints.execute(
+                                            f"DELETE FROM {saved} WHERE recovery_task=?",
+                                            (saved_task,),
+                                        )
+                            checkpoints.execute(
+                                "DELETE FROM folio_turns WHERE workspace=? AND thread=?",
+                                (workspace, target),
+                            )
+                            checkpoints.commit()
             else:
                 output = Path(target)
                 if output.parent.resolve() == store.root / workspace / "outputs":

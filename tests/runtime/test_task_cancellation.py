@@ -136,3 +136,19 @@ def test_cancel_running_delegation_and_continue_conversation(tmp_path, monkeypat
     assert model.inputs[2] == ["Find sources"]
     assert model.inputs[-1] == ["First turn", "Next turn"]
     assert model.calls == 4
+
+
+
+def test_delete_conversation_cleans_task_operations_and_pending_completions(tmp_path):
+    from folio.store import Store
+
+    store = Store(tmp_path)
+    ws = store.create_workspace("Cleanup")["id"]
+    conv = store.create_conversation(ws, "Temp")["id"]
+    task = store.create_task(ws, "Run", None, conv, operation_id="op-del-1")["id"]
+    store.stage_task_completion(ws, task, "completed", {"message": "ok"}, None, 10)
+    store.finish_task(ws, task, "completed", result={"message": "ok"})
+    store.delete_conversation(ws, conv)
+    with store.connect() as conn:
+        assert conn.execute("SELECT count(*) FROM task_operations").fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM pending_task_completions").fetchone()[0] == 0

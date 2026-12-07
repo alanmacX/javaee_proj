@@ -48,7 +48,16 @@ class TaskCancellation:
     def __init__(self):
         self.requested = Event()
         self.lock = Lock()
-        self.completing = False
+        self.phase = "queued"
+
+    @property
+    def completing(self) -> bool:
+        return self.phase == "completing"
+
+    @completing.setter
+    def completing(self, value: bool) -> None:
+        if value:
+            self.phase = "completing"
 
     def check(self):
         if self.requested.is_set():
@@ -76,6 +85,7 @@ class Runtime:
         self._task_jobs: dict[tuple[str, str], tuple[TaskCancellation, Future]] = {}
         self._task_jobs_lock = Lock()
         self._task_slots: dict[tuple[str, str], _QueueSlot] = {}
+        self._shutdown = Event()
 
     @asynccontextmanager
     async def lifespan(self, app):
@@ -102,7 +112,15 @@ class Runtime:
             ):
                 self._executor = executor
                 self.titles = ConversationTitles(self.store, self.provider, self.model, titles)
-                yield
+                try:
+                    yield
+                finally:
+                    self._shutdown.set()
+                    with self._task_jobs_lock:
+                        active_jobs = list(self._task_jobs.values())
+                    for cancellation, future in active_jobs:
+                        cancellation.requested.set()
+                        future.cancel()
 
     def enqueue(self, create_job, run_job, *, cancellation: TaskCancellation | None = None):
         slots = self._slots
@@ -180,15 +198,24 @@ class Runtime:
             job = self._task_jobs.get((workspace, task_id))
         if job is None:
             return
+        if self.store.task(workspace, task_id)["status"] not in {"queued", "running"}:
+            return
         cancellation, future = job
+        cancel_queued = False
+        # Never perform SQLite or disk I/O while holding cancellation.lock.
         with cancellation.lock:
-            status = self.store.task(workspace, task_id)["status"]
-            if status not in {"queued", "running"}:
-                return
-            if cancellation.completing:
+            if cancellation.phase == "completing":
                 raise ConversationBusy("任务已进入提交或恢复阶段，无法取消，请等待完成或重试恢复")
-            if status == "queued":
-                self.store.finish_task(workspace, task_id, "cancelled")
+            if cancellation.phase == "cancelled_before_start":
+                return
             cancellation.requested.set()
-        if status == "queued":
+            if cancellation.phase == "queued":
+                cancellation.phase = "cancelled_before_start"
+                cancel_queued = True
+        if cancel_queued:
             future.cancel()
+            try:
+                if self.store.task(workspace, task_id)["status"] == "queued":
+                    self.store.finish_task(workspace, task_id, "cancelled")
+            except NotFoundError:
+                return

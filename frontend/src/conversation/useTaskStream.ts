@@ -111,6 +111,7 @@ export function useTaskStream({
       function scheduleRetry() {
         const delay = retryDelays[attempts];
         if (delay === undefined) {
+          subscriptions.delete(id);
           reportError(new Error("任务进度连接已中断，请刷新页面查看任务状态"));
           return;
         }
@@ -125,11 +126,28 @@ export function useTaskStream({
         );
         source = connection;
         const current = () => alive() && source === connection;
+        connection.onopen = () => {
+          if (current()) attempts = 0;
+        };
         connection.addEventListener("events", (event) => {
-          if (current()) accept(JSON.parse(event.data) as AgentEvent[]);
+          if (!current()) return;
+          try {
+            attempts = 0;
+            accept(JSON.parse(event.data) as AgentEvent[]);
+          } catch {
+            close();
+            scheduleRetry();
+          }
         });
         connection.addEventListener("task", (event) => {
-          if (current()) receiveTask(JSON.parse(event.data) as Task);
+          if (!current()) return;
+          try {
+            attempts = 0;
+            receiveTask(JSON.parse(event.data) as Task);
+          } catch {
+            close();
+            scheduleRetry();
+          }
         });
         connection.addEventListener("done", () => {
           if (!current()) return;

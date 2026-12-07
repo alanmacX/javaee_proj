@@ -8,7 +8,8 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 
 from folio.agent import build_agent
 from folio.config import Settings
-from folio.services.runtime import Runtime, TaskCancellation
+from folio.errors import NotFoundError
+from folio.services.runtime import Runtime, TaskCancellation, TaskCancelled
 from folio.services.task_completion import (
     PREPARE_RETRY_SECONDS,
     StorageRetryTimeout,
@@ -201,10 +202,13 @@ def run_task(
     with ExitStack() as resources:
         try:
             with cancellation.lock:
-                task = store.task(workspace, task_id)
-                if task["status"] != "queued":
+                if cancellation.phase != "queued" or cancellation.requested.is_set():
                     return
-                cancellation.check()
+                cancellation.phase = "preparing"
+            task = store.task(workspace, task_id)
+            if task["status"] != "queued":
+                return
+            cancellation.check()
             connection = resources.enter_context(closing(sqlite3.connect(
                 store.root / "checkpoints.sqlite", timeout=1, check_same_thread=False
             )))
@@ -217,8 +221,12 @@ def run_task(
             )
             with cancellation.lock:
                 cancellation.check()
-                if not store.start_task(workspace, task_id):
-                    return
+                cancellation.phase = "running"
+            if not store.start_task(workspace, task_id):
+                raise TaskCancelled()
+            # Raise checkpoint busy_timeout after cancellable prepare so long-running
+            # LangGraph checkpoint writes do not fail on 1s lock contention.
+            connection.execute("PRAGMA busy_timeout=5000")
             logger.info(
                 "Task started workspace=%s task_id=%s queue_ms=%.1f",
                 workspace,
@@ -261,7 +269,10 @@ def run_task(
             store, workspace, task_id, status=status,
             result=result, error=error, duration_ms=elapsed_ms,
         )
-        status = store.task(workspace, task_id)["status"]
+        try:
+            status = store.task(workspace, task_id)["status"]
+        except NotFoundError:
+            status = "deleted"
 
     if isinstance(failure, EmptyModelReply):
         logger.warning(

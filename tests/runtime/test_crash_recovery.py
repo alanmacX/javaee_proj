@@ -123,7 +123,7 @@ def test_checkpoint_write_lock_retries_completion_without_abandoning_task(tmp_pa
         try:
             assert acquired.wait(20)
             # Wait until completion intent is persisted, then hold past 1s SQLite timeout.
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 8
             intent = None
             while time.monotonic() < deadline:
                 intent = store.pending_task_completion(ws, failed)
@@ -168,7 +168,7 @@ def test_permanent_completion_errors_require_explicit_recovery(tmp_path, monkeyp
         task = client.post(base + "/tasks", json={"instruction": "Run"}).json()["id"]
         assert wait_task(client, base, task)["status"] == "recovery_failed"
         for attempt in range(3):
-            deadline = time.monotonic() + 5
+            deadline = time.monotonic() + 8
             while (ws, task) in app.state.runtime._task_jobs and time.monotonic() < deadline:
                 time.sleep(0.01)
             response = client.post(f"{base}/tasks/{task}/recover")

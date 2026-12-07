@@ -23,6 +23,19 @@ def _setup(connection):
             f"CREATE TABLE IF NOT EXISTS folio_saved_{table} AS "
             f"SELECT CAST(NULL AS TEXT) AS recovery_task, * FROM {table} WHERE 0"
         )
+        saved_cols = {
+            r[1] for r in connection.execute(f"PRAGMA table_info(folio_saved_{table})")
+        }
+        for col in connection.execute(f"PRAGMA table_info({table})"):
+            if col[1] not in saved_cols:
+                col_type = col[2] or "BLOB"
+                connection.execute(
+                    f'ALTER TABLE folio_saved_{table} ADD COLUMN "{col[1]}" {col_type}'
+                )
+        connection.execute(
+            f"CREATE INDEX IF NOT EXISTS folio_saved_{table}_by_task "
+            f"ON folio_saved_{table}(recovery_task)"
+        )
     connection.commit()
 
 
@@ -41,8 +54,12 @@ def begin_turn(connection, store, workspace, task, thread):
         connection.execute("BEGIN IMMEDIATE")
         connection.execute("INSERT INTO folio_turns VALUES (?,?,?)", (workspace, task, thread))
         for table in _TABLES:
+            columns = ",".join(
+                f'"{r[1]}"' for r in connection.execute(f"PRAGMA table_info({table})")
+            )
             connection.execute(
-                f"INSERT INTO folio_saved_{table} SELECT ?, * FROM {table} WHERE thread_id=?",
+                f"INSERT INTO folio_saved_{table} (recovery_task,{columns}) "
+                f"SELECT ?,{columns} FROM {table} WHERE thread_id=?",
                 (task, thread),
             )
 

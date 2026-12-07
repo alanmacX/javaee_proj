@@ -40,10 +40,19 @@ def _whole_token(context, start, end, value):
             return False
         if left in _JOINERS and start > 1 and _identifier_character(context[start - 2]):
             return False
+        if left == "," and value[0].isdigit() and start > 1 and context[start - 2].isdigit():
+            return False
     if _identifier_character(value[-1]):
         if _identifier_character(right):
             return False
         if right in _JOINERS and end + 1 < len(context) and _identifier_character(context[end + 1]):
+            return False
+        if (
+            right == ","
+            and value[-1].isdigit()
+            and end + 1 < len(context)
+            and context[end + 1].isdigit()
+        ):
             return False
     if value[-1].isdigit() and right and right in "%‰‱":
         return False
@@ -130,7 +139,7 @@ def current_evidence(
             ):
                 return None
             value = patch.get("value")
-            if type(value) in (int, float):
+            if type(value) in (int, float, bool) or patch.get("data_type") == "date":
                 if not values_verified:
                     return None
             elif not all(

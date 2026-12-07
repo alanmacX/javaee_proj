@@ -150,6 +150,7 @@ export function PreviewDialog({
           activeId={target.id}
           saving={saving}
           onSelect={(id) => {
+            if (edit && !edit.commitPending()) return;
             setCiteSelection(null);
             setOffset(null);
             setPreviewTab(null);
@@ -177,14 +178,20 @@ export function PreviewDialog({
             {isPdf && (
               <button
                 aria-pressed={tab === "original"}
-                onClick={() => setPreviewTab("original")}
+                onClick={() => {
+                  if (edit && !edit.commitPending()) return;
+                  setPreviewTab("original");
+                }}
               >
                 原件
               </button>
             )}
             <button
               aria-pressed={tab === "content"}
-              onClick={() => setPreviewTab("content")}
+              onClick={() => {
+                if (edit && !edit.commitPending()) return;
+                setPreviewTab("content");
+              }}
               disabled={saving}
             >
               {isPdf ? "解析文本" : hasGrid ? "原文块" : "正文"}
@@ -192,7 +199,10 @@ export function PreviewDialog({
             {preview?.report && (
               <button
                 aria-pressed={tab === "evidence"}
-                onClick={() => setPreviewTab("evidence")}
+                onClick={() => {
+                  if (edit && !edit.commitPending()) return;
+                  setPreviewTab("evidence");
+                }}
                 disabled={saving}
               >
                 {preview.report.operations?.length ? "修改记录" : "来源"}

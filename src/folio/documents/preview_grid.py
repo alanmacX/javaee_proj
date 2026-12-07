@@ -47,6 +47,24 @@ def table_grids(
         document = Document(path)
         for index, table in enumerate(document.tables):
             grids.extend(_docx_grids(table, f"table:{index}", f"表格 {index + 1}", generated))
+        seen_parts = set()
+        for sec_idx, section in enumerate(document.sections):
+            for kind, label_prefix, part in (
+                ("header", "页眉表格", section.header),
+                ("first_page_header", "首页页眉表格", section.first_page_header),
+                ("even_page_header", "偶数页页眉表格", section.even_page_header),
+                ("footer", "页脚表格", section.footer),
+                ("first_page_footer", "首页页脚表格", section.first_page_footer),
+                ("even_page_footer", "偶数页页脚表格", section.even_page_footer),
+            ):
+                if part is None or part.is_linked_to_previous or part._element in seen_parts:
+                    continue
+                seen_parts.add(part._element)
+                for t_idx, table in enumerate(part.tables):
+                    prefix = f"{kind}:{sec_idx}/table:{t_idx}"
+                    grids.extend(
+                        _docx_grids(table, prefix, f"{label_prefix} {t_idx + 1}", generated)
+                    )
         requested = set(written_addresses)
         rows = [
             {"label": address, "cells": [_cell(address, item.text)], "isHeader": False}

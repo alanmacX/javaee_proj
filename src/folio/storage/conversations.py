@@ -108,6 +108,14 @@ class ConversationRecords:
             for task_id in task_ids:
                 discard_task_artifacts(conn, workspace, task_id)
                 conn.execute("DELETE FROM events WHERE task=?", (task_id,))
+                conn.execute(
+                    "DELETE FROM pending_task_completions WHERE workspace=? AND task=?",
+                    (workspace, task_id),
+                )
+                conn.execute(
+                    "DELETE FROM task_operations WHERE workspace=? AND task_id=?",
+                    (workspace, task_id),
+                )
             conn.execute(
                 "INSERT OR IGNORE INTO pending_cleanup VALUES (?,'checkpoint',?)",
                 (workspace, conversation),

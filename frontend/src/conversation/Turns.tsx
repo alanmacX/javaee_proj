@@ -18,6 +18,7 @@ function formatDuration(ms?: number | null) {
 
 function taskStatusLabel(task: Task, stopping: boolean) {
   if (task.status === "cancelled") return "已停止";
+  if (task.status === "interrupted") return "已中断";
   if (task.status === "failed") return "失败";
   if (task.status === "recovery_failed") return "恢复失败";
   if (stopping) return "正在停止…";

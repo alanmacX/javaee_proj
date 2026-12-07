@@ -161,7 +161,14 @@ class WriteOperations:
             citation_key(source.model_dump()): source._verified_text
             for entry in chain(patches, *(batch.rows for batch in row_batches))
             for source in chain(
-                entry.sources, *(getattr(entry, "cell_sources", {}) or {}).values()
+                entry.sources,
+                *(getattr(entry, "cell_sources", {}) or {}).values(),
+                *(
+                    chain(inp.sources, inp.unit_sources)
+                    for inp in (
+                        getattr(getattr(entry, "derivation", None), "inputs", None) or ()
+                    )
+                ),
             )
         }
         artifact, output = self.output_path(original.suffix)
