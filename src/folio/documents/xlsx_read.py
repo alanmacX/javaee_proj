@@ -88,10 +88,19 @@ def read_xlsx_rows(sheet, *, with_metadata=False):
 
 
 def append_headers(sheet, rows):
-    if len(rows) != 1 or sheet.merged_cells.ranges:
+    if not rows:
         return None
-    row, cells = next(iter(rows.items()))
-    return (row, cells) if _valid_headers(cells) else None
+    header = max(rows)
+    cells = rows[header]
+    if any(region.max_row >= header for region in sheet.merged_cells.ranges):
+        return None
+    if len(rows) > 1:
+        # Allow up to 2 banner/title rows above the header (e.g. Row 1 merged title + Row 2 header).
+        if len(rows) > 3 or len(cells) < 2:
+            return None
+        if any(len(rows[r]) != 1 for r in rows if r < header):
+            return None
+    return (header, cells) if _valid_headers(cells) else None
 
 
 def _valid_headers(cells):

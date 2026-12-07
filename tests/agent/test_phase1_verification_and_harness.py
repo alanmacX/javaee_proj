@@ -263,3 +263,16 @@ def test_build_agent_never_re_enables_general_purpose_or_write_todos(tmp_path, m
     if "task" in tool_node.tools_by_name:
         desc = tool_node.tools_by_name["task"].description
         assert "general-purpose" not in desc
+
+
+
+def test_iso_date_in_row_quote_does_not_create_numeric_ambiguity(tmp_path):
+    _, _, ops = _ops(tmp_path, "2026-03-10 云计算测试服务器租用 480.00")
+    res = ops.extract([
+        Patch(
+            address="金额",
+            value=480,
+            sources=[_cite("2026-03-10 云计算测试服务器租用 480.00")],
+        )
+    ])
+    assert res["report"]["fields"][0]["value"] == 480

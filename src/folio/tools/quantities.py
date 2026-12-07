@@ -43,7 +43,8 @@ _QUANTITY = re.compile(
     rf"(?:(?P<currency>{_CURRENCY})[ \t]*)?"
     r"(?:(?P<after>[+-])[ \t]*)?"
     r"(?P<number>(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)"
-    rf"(?:[eE][-+]?\d+)?)(?!\d|[.,]\d|[eE][-+]?\d|[{_SUPERSCRIPT_OR_FRACTION}])"
+    rf"(?:[eE][-+]?\d+)?)(?!\d|[.,]\d|[eE][-+]?\d"
+    rf"|-\d{{1,2}}-\d{{1,2}}(?!\d)|/\d{{1,2}}/\d{{1,2}}(?!\d)|[{_SUPERSCRIPT_OR_FRACTION}])"
 )
 _WIDTH_MAP = str.maketrans(
     {

@@ -531,3 +531,17 @@ def test_text_resolution_requires_whole_original_tokens(
         for entry in report["resolved_this_run"]
         for source in entry["sources"]
     )
+
+
+
+def test_composite_multi_token_value_auto_resolves_when_every_token_matches(tmp_path):
+    store, workspace, conversation, template, first, addresses, _ = _session(tmp_path, "docx")
+    _, citations = _source(store, workspace, "紧急联系人是林建国，电话 13905182233")
+    ops = _ops(store, workspace, conversation, template)
+    ok = ops.fill(
+        template,
+        [Patch(address=addresses[1], value="林建国 13905182233", sources=citations)],
+        base_artifact_id=first["artifact_id"],
+    )
+    assert ok["report"]["missing"] == []
+    assert len(ok["report"]["resolved_this_run"]) == 1

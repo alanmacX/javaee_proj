@@ -347,3 +347,46 @@ def test_same_task_batch_chain_keeps_only_the_latest_download(tmp_path):
             assert list(workbook.active.values) == [("Code",), ("A",), ("B",), ("C",), ("D",)]
         finally:
             workbook.close()
+
+
+
+def test_append_rows_supports_merged_title_banner_above_headers(tmp_path):
+    from folio.documents.xlsx_write import write_xlsx
+
+    template = tmp_path / "merged_banner.xlsx"
+    output = tmp_path / "merged_banner_out.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "费用明细"
+    ws.merge_cells("A1:C1")
+    ws["A1"] = "2026年个人项目费用明细表"
+    ws.append(["日期", "事项", "金额"])
+    wb.save(template)
+    wb.close()
+
+    written, validation = write_xlsx(
+        template,
+        output,
+        patches=[],
+        batches=[
+            {
+                "sheet": "费用明细",
+                "header_row": 2,
+                "start_row": 3,
+                "headers": ["日期", "事项", "金额"],
+                "column_types": {"金额": "number"},
+                "rows": [
+                    {"values": ["2026-03-10", "测试服务器", 480], "sources": []},
+                    {"values": ["2026-03-18", "差旅高铁票", 326.5], "sources": []},
+                ],
+            }
+        ],
+        original=template,
+    )
+    assert len(written) == 6
+    assert validation["append_start"] == {"费用明细": 5}
+    result = load_workbook(output)
+    assert [str(r) for r in result["费用明细"].merged_cells.ranges] == ["A1:C1"]
+    assert result["费用明细"]["B3"].value == "测试服务器"
+    assert result["费用明细"]["C4"].value == 326.5
+    result.close()

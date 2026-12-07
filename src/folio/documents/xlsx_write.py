@@ -405,7 +405,9 @@ def _write_cells(book, patches, layouts, template, prior_patches):
         protected_ranges[sheet.title] = formula_ranges(sheet)
         if sheet.title in layouts:
             header, labels = layouts[sheet.title]
-            if rows.get(header) != labels or sheet.merged_cells.ranges:
+            if rows.get(header) != labels or any(
+                region.max_row >= header for region in sheet.merged_cells.ranges
+            ):
                 raise ValueError(f"追加工作表的表头或合并布局与原模板不一致：{sheet.title}")
     expected = {}
     appended = defaultdict(set)

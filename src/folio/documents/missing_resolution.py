@@ -69,16 +69,25 @@ def _whole_token(context, start, end, value):
     return True
 
 
+def _token_supported(token, quote, context):
+    for quoted in re.finditer(re.escape(quote), context):
+        for match in re.finditer(re.escape(token), quote):
+            start, end = quoted.start() + match.start(), quoted.start() + match.end()
+            if _whole_token(context, start, end, token):
+                return True
+    return False
+
+
 def _verbatim_supported(value, source, contexts):
     quote = source.get("quote", "")
     context = contexts.get(citation_key(source))
     if not value.strip() or not quote or not isinstance(context, str):
         return False
-    for quoted in re.finditer(re.escape(quote), context):
-        for match in re.finditer(re.escape(value), quote):
-            start, end = quoted.start() + match.start(), quoted.start() + match.end()
-            if _whole_token(context, start, end, value):
-                return True
+    if _token_supported(value, quote, context):
+        return True
+    parts = [part for part in re.split(r"[\s/／、,，;；]+", value.strip()) if part]
+    if len(parts) >= 2 and all(_token_supported(part, quote, context) for part in parts):
+        return True
     return False
 
 
