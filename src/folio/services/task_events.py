@@ -30,7 +30,7 @@ async def task_event_stream(
         idle = 0
         while True:
             current = await run_in_threadpool(store.task, workspace, task_id)
-            rows = await run_in_threadpool(store.events, task_id, cursor)
+            rows = await run_in_threadpool(store.events, workspace, task_id, cursor)
             if rows:
                 rows = await run_in_threadpool(event_references, store, workspace, rows)
             if rows:

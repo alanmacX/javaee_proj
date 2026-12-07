@@ -163,7 +163,7 @@ def test_fill_template_appends_more_than_100_rows_to_an_immutable_copy(tmp_path)
     assert any(
         event["kind"] == "tool_start"
         and event["payload"].get("summary") == "计划：工作表「Entries」 第 2–46 行"
-        for event in store.events(task["id"])
+        for event in store.events(workspace, task["id"])
     )
     assert first_path.read_bytes() == first_bytes
     assert (

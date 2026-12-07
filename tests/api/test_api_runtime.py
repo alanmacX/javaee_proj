@@ -306,7 +306,7 @@ def test_running_task_blocks_config_changes(tmp_path, monkeypatch):
     started, release = Event(), Event()
 
     def run_task(store, workspace, task_id, queued_at, settings, model, cancellation):
-        store.set_task(task_id, "running")
+        store.set_task(workspace, task_id, "running")
         started.set()
         assert release.wait(5)
         store.finish_task(workspace, task_id, "completed")

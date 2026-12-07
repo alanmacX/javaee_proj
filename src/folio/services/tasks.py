@@ -93,8 +93,16 @@ def submit_task(
     return task
 
 
+class EmptyModelReply(RuntimeError):
+    pass
+
+
 def _friendly_task_error(exc: Exception) -> str:
     """Map common provider/runtime failures to actionable Chinese hints without leaking secrets."""
+    if isinstance(exc, EmptyModelReply):
+        if exc.args == ("length",):
+            return "模型达到输出长度上限，未返回最终回复。请缩小单次处理范围后重试。"
+        return "模型未返回最终回复，请重试。"
     code = getattr(exc, "status_code", None)
     name = type(exc).__name__.lower()
     if isinstance(exc, (sqlite3.Error, StorageRetryTimeout)):
@@ -157,18 +165,26 @@ def _execute_task(store, task, settings, model, cancellation, connection):
                         if not namespace and (
                             summary := provider_public_summary(message, settings)
                         ):
-                            store.event(task_id, "model_summary", {"public_summary": summary})
-                        if message.content and not namespace:
-                            store.event(task_id, "assistant_message", {"text": message.content})
+                            store.event(
+                                workspace, task_id, "model_summary", {"public_summary": summary}
+                            )
+                        if not namespace and (text := message.text.strip()):
+                            store.event(workspace, task_id, "assistant_message", {"text": text})
                         for call in message.tool_calls:
                             if call["name"] == "task":
-                                store.event(task_id, "delegation", {
+                                store.event(workspace, task_id, "delegation", {
                                     "subagent_type": call["args"].get("subagent_type", ""),
                                     "summary": "委派核对资料或待填表格",
                                 })
     cancellation.check()
-    state = agent.get_state(config).values
-    return {"message": state["messages"][-1].content}
+    final = agent.get_state(config).values["messages"][-1]
+    if final.type == "ai" and (text := final.text.strip()):
+        return {"message": text}
+
+    finish_reason = final.response_metadata.get("finish_reason")
+    if finish_reason == "length":
+        raise EmptyModelReply("length")
+    raise EmptyModelReply("empty")
 
 
 def run_task(
@@ -201,7 +217,7 @@ def run_task(
             )
             with cancellation.lock:
                 cancellation.check()
-                if not store.start_task(task_id):
+                if not store.start_task(workspace, task_id):
                     return
             logger.info(
                 "Task started workspace=%s task_id=%s queue_ms=%.1f",
@@ -247,6 +263,11 @@ def run_task(
         )
         status = store.task(workspace, task_id)["status"]
 
+    if isinstance(failure, EmptyModelReply):
+        logger.warning(
+            "Model reply was empty workspace=%s task_id=%s reason=%s",
+            workspace, task_id, failure.args[0],
+        )
     logger.log(
         logging.ERROR if status in {"failed", "recovery_failed"} else logging.INFO,
         "Task %s workspace=%s task_id=%s duration_ms=%d total_ms=%.1f error_type=%s",

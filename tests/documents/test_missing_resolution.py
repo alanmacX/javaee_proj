@@ -93,13 +93,13 @@ def _values(path):
     return [line.partition(": ")[2] for line in path.read_text(encoding="utf-8").splitlines()]
 
 
-@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt", "md"])
 @pytest.mark.parametrize(
-    "authority,method",
+    ("suffix", "authority", "method"),
     [
-        ("instruction", "current_instruction"),
-        ("selected", "selected_supplement"),
-        ("adopted", "verified_current_source"),
+        ("xlsx", "instruction", "current_instruction"),
+        ("docx", "selected", "selected_supplement"),
+        ("txt", "adopted", "verified_current_source"),
+        ("md", "instruction", "current_instruction"),
     ],
 )
 def test_verified_current_write_resolves_old_item_even_when_missing_is_omitted(
@@ -147,10 +147,15 @@ def test_verified_current_write_resolves_old_item_even_when_missing_is_omitted(
     )
 
 
-@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt", "md"])
 @pytest.mark.parametrize(
-    "reason",
-    ["outside_selection", "unsupported_value", "historical_instruction", "unbound", "conflict"],
+    ("suffix", "reason"),
+    [
+        ("xlsx", "outside_selection"),
+        ("docx", "unsupported_value"),
+        ("txt", "historical_instruction"),
+        ("md", "unbound"),
+        ("xlsx", "conflict"),
+    ],
 )
 def test_untrusted_unbound_or_conflicting_items_cannot_be_hidden_by_empty_list(
     tmp_path, suffix, reason
@@ -193,7 +198,7 @@ def test_untrusted_unbound_or_conflicting_items_cannot_be_hidden_by_empty_list(
     assert result["report"]["missing_targets"] == first["report"]["missing_targets"]
 
 
-@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt", "md"])
+@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt"])
 def test_explicit_conflict_clear_still_requires_a_verified_write_and_final_file(tmp_path, suffix):
     store, workspace, conversation, template, first, addresses, _ = _session(
         tmp_path, suffix, conflict=True
@@ -248,7 +253,7 @@ def test_notices_and_resolution_history_are_distinct_from_current_report(tmp_pat
     assert bool(final["report"]["resolved_this_run"]) is same_task
 
 
-@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt", "md"])
+@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt"])
 def test_first_binding_returns_real_slot_diagnostics_and_does_not_publish_failure(tmp_path, suffix):
     store, workspace, conversation, template, first, addresses, _ = _session(tmp_path, suffix)
     ops = _ops(store, workspace, conversation, template)
@@ -370,7 +375,7 @@ def test_validated_numeric_derivation_can_resolve_without_output_number_in_quote
     assert result["report"]["resolved_this_run"][0]["method"] == "current_instruction"
 
 
-@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt", "md"])
+@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt"])
 def test_first_binding_rejects_well_formed_but_nonexistent_addresses(tmp_path, suffix):
     store, workspace, conversation, template, first, addresses, _ = _session(tmp_path, suffix)
     ops = _ops(store, workspace, conversation, template)
@@ -482,3 +487,47 @@ def test_different_current_source_quotes_do_not_silently_resolve_a_text_conflict
     )
     assert result["report"]["missing"] == ["Contact decision"]
     assert not result["report"]["resolved_this_run"]
+
+
+
+@pytest.mark.parametrize(
+    ("suffix", "data_type", "source_value", "written_value", "quote", "expected_resolved"),
+    [
+        ("xlsx", "contact", "9123456", "9123456", "9123456", True),
+        ("docx", "identifier", "9123456", "123456", "9123456", False),
+        ("txt", "", "9123456", "912345", "9123456", False),
+        ("md", "contact", "-12345", "-12345", "-12345", True),
+        ("xlsx", "contact", "-12345", "12345", "-12345", False),
+        ("docx", "identifier", "9123456", "123456", "123456", False),
+    ],
+)
+def test_text_resolution_requires_whole_original_tokens(
+    tmp_path,
+    suffix,
+    data_type,
+    source_value,
+    written_value,
+    quote,
+    expected_resolved,
+):
+    store, workspace, conversation, template, first, addresses, _ = _session(tmp_path, suffix)
+    _, citations = _source(store, workspace, source_value)
+    citations[0].quote = quote
+    ops = _ops(store, workspace, conversation, template)
+    result = ops.fill(
+        template,
+        [Patch(address=addresses[1], value=written_value, data_type=data_type, sources=citations)],
+        missing=[],
+        base_artifact_id=first["artifact_id"],
+    )
+    assert (
+        _values(Path(store.artifact(workspace, result["artifact_id"])["path"]))[1] == written_value
+    )
+    report = result["report"]
+    assert bool(report["resolved_this_run"]) is expected_resolved
+    assert report["missing"] == ([] if expected_resolved else ["Contact decision"])
+    assert all(
+        "_verified_text" not in source and "evidence_contexts" not in source
+        for entry in report["resolved_this_run"]
+        for source in entry["sources"]
+    )

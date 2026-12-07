@@ -102,7 +102,7 @@ def test_registered_tool_errors_are_actual_error_messages_with_repair_details(tm
     assert third.status == "success"
     assert receipt["written_count"] == 1
     assert receipt["missing"] == ["Contact needed"] and receipt["missing_count"] == 1
-    rows = store.events(task)
+    rows = store.events(ws, task)
     starts = [row["payload"] for row in rows if row["kind"] == "tool_start"]
     assert [row["attempt"] for row in starts] == [1, 2, 3]
     assert starts[1]["retry_of"] == starts[0]["call_id"]
@@ -139,7 +139,7 @@ def test_schema_rejection_records_error_without_echoing_invalid_input(tmp_path):
     error = json.loads(message.content)["error_info"]
     assert error["code"] == "schema_validation"
     assert error["path"][:3] == ["patches", 0, "value"]
-    rows = store.events(task)
+    rows = store.events(ws, task)
     assert [row["kind"] for row in rows] == ["tool_error"]
     assert "private-body" not in message.content and "private-body" not in json.dumps(rows)
 
@@ -238,6 +238,71 @@ def test_model_receipt_file_card_and_trace_share_the_resolution_state(tmp_path):
         book.close()
 
 
+def test_empty_reply_fails_after_successful_search_and_read(tmp_path):
+    model = ScriptedModel(model="local", api_key="dummy", responses=[])
+    app = create_app(Settings(data_dir=tmp_path, api_key=""), model)
+    with TestClient(app) as client:
+        store = app.state.store
+        ws = store.create_workspace("Search")["id"]
+        conversation = store.create_conversation(ws, "Sources")["id"]
+        source = store.add_document(
+            ws, "notes.txt", "source", b"Lead\nNeedle private value"
+        )["id"]
+        base = f"/api/workspaces/{ws}"
+        model.responses = [
+            call("search_sources", {"queries": ["Needle"]}, 1).model_copy(
+                update={"content": "正在查找资料"}
+            ),
+            call("read_document", {"document_id": source, "offset": 1, "limit": 1}, 2),
+            call("search_sources", {"queries": ["Unmatched"]}, 3),
+            AIMessage(content="", response_metadata={"finish_reason": "stop"}),
+        ]
+        request = {"instruction": "Check the notes", "conversation_id": conversation}
+        task = client.post(f"{base}/tasks", json=request).json()["id"]
+        final = wait_task(client, base, task)
+        assert final["status"] == "failed" and final["result"] is None
+        assert final["error"] == "模型未返回最终回复，请重试。"
+        events = client.get(f"{base}/tasks/{task}/events").json()
+        search, read, empty_search = [row["payload"] for row in events if row["kind"] == "tool_end"]
+        expected = {
+            "id": source, "kind": "document", "address": "line:1/offset:0",
+            "label": "notes.txt", "available": True,
+        }
+        assert search["summary"] == "命中 1 处" and search["hit_count"] == 1
+        assert search["refs"] == read["refs"] == [expected]
+        assert read["summary"] == "notes.txt · 第 2 行" and read["block_count"] == 1
+        assert empty_search["hit_count"] == 0 and empty_search["refs"] == []
+        assert "private value" not in json.dumps(events)
+        assert any(row["kind"] == "assistant_message" for row in events)
+
+        model.responses.append(AIMessage(content=[{"type": "text", "text": "Found it."}]))
+        request["instruction"] = "Check again"
+        replay = client.post(f"{base}/tasks", json=request).json()["id"]
+        assert wait_task(client, base, replay)["result"]["message"] == "Found it."
+        assert model.inputs[-1] == ["Check again"]
+
+
+def test_truncated_reply_retains_generated_file_as_partial(tmp_path):
+    model = ScriptedModel(model="local", api_key="dummy", responses=[])
+    app = create_app(Settings(data_dir=tmp_path, api_key=""), model)
+    with TestClient(app) as client:
+        ws = app.state.store.create_workspace("Partial")["id"]
+        template = form(app.state.store, ws)
+        model.responses = [
+            call("fill_template", {"template_id": template, "patches": [
+                patch("Sheet!B1", "Alpha"),
+            ]}, 1),
+            AIMessage(content=" ", response_metadata={"finish_reason": "length"}),
+        ]
+        base = f"/api/workspaces/{ws}"
+        task = client.post(f"{base}/tasks", json={"instruction": "Name Alpha"}).json()["id"]
+        final = wait_task(client, base, task)
+        assert final["status"] == "failed"
+        assert "输出长度上限" in final["error"]
+        assert len(final["artifacts"]) == 1 and final["artifacts"][0]["report"]["partial"]
+        assert client.get(final["artifacts"][0]["download_url"]).is_success
+
+
 def test_cleared_intermediate_refs_and_foreign_refs_are_not_clickable(tmp_path):
     app = create_app(Settings(data_dir=tmp_path, api_key=""))
     with TestClient(app) as client:
@@ -259,12 +324,13 @@ def test_cleared_intermediate_refs_and_foreign_refs_are_not_clickable(tmp_path):
         )
         store.finish_task(ws, task, "completed")
         secret = store.add_document(other, "private.txt", "source", b"private")["id"]
-        store.event(task, "tool_error", {"refs": [{"kind": "document", "id": secret}]})
+        store.event(ws, task, "tool_error", {"refs": [{"kind": "document", "id": secret}]})
         events = client.get(f"/api/workspaces/{ws}/tasks/{task}/events").json()
         refs = [ref for row in events for ref in row["payload"].get("refs", [])]
         assert all(not ref["available"] for ref in refs if ref["id"] == first["artifact_id"])
         assert any(ref["available"] for ref in refs if ref["id"] == last["artifact_id"])
-        assert not next(ref for ref in refs if ref["id"] == secret)["available"]
+        foreign_ref = next(ref for ref in refs if ref["id"] == secret)
+        assert not foreign_ref["available"] and "label" not in foreign_ref
 
 
 def test_only_explicit_provider_public_summary_is_exposed():

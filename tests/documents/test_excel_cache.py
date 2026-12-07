@@ -183,3 +183,65 @@ def test_array_formula_followers_are_unverified_results_not_source_constants(tmp
                               address="Sheet!A2:B2" if compact else "Sheet!B2",
                               quote="B: 75%" if compact else "75%")],
         )])
+
+
+
+def test_xlsx_cache_self_closing_cell_never_swallows_adjacent_cell(tmp_path):
+    from zipfile import ZipFile
+
+    from folio.documents.xlsx_cache import preserve_formula_caches
+
+    source = tmp_path / "source.xlsx"
+    target = tmp_path / "target.xlsx"
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Sheet1"
+    sheet["A1"] = None
+    sheet["B1"] = "IMPORTANT_DATA"
+    sheet["C1"] = "=1+1"
+    book.save(source)
+    book.save(target)
+    book.close()
+
+    def rewrite_sheet(path, xml_bytes):
+        with ZipFile(path) as zin:
+            items = [(info, zin.read(info.filename)) for info in zin.infolist()]
+        with ZipFile(path, "w") as zout:
+            for info, data in items:
+                if info.filename == "xl/worksheets/sheet1.xml":
+                    data = xml_bytes
+                zout.writestr(info, data)
+
+    src_xml = (
+        b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        b"<sheetData>"
+        b'<row r="1">'
+        b'<c r="A1" s="1"><f t="array" ref="A1:A2">1+1</f><v>2</v></c>'
+        b'<c r="B1" t="inlineStr"><is><t>IMPORTANT_DATA</t></is></c>'
+        b'<c r="C1"><f>SUM(1,2)</f><v>3</v></c>'
+        b"</row>"
+        b'<row r="2"><c r="A2" t="inlineStr"><is><t>STALE</t></is></c></row>'
+        b"</sheetData></worksheet>"
+    )
+    tgt_xml = (
+        b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        b"<sheetData>"
+        b'<row r="1">'
+        b'<c r="A1" s="1"/>'
+        b'<c r="B1" t="inlineStr"><is><t>IMPORTANT_DATA</t></is></c>'
+        b'<c r="C1"><f>SUM(1,2)</f></c>'
+        b"</row>"
+        b'<row r="2"><c r="A2" t="inlineStr"><is><t>STALE</t></is></c></row>'
+        b"</sheetData></worksheet>"
+    )
+    rewrite_sheet(source, src_xml)
+    rewrite_sheet(target, tgt_xml)
+    preserve_formula_caches(source, target, changed=set())
+    with ZipFile(target) as zf:
+        result_xml = zf.read("xl/worksheets/sheet1.xml")
+    assert b"IMPORTANT_DATA" in result_xml
+    assert b"<v>3</v>" in result_xml
+    assert b"STALE" not in result_xml
+    assert b'<c r="A2"></c>' in result_xml

@@ -306,7 +306,7 @@ def test_read_steps_name_resource_and_use_the_actual_page_range(tmp_path):
     read.invoke({"document_id": source["id"], "offset": 100, "limit": 100})
     edited = ops.edit(source["id"], "Entry 1", "Record 1")
     read.invoke({"document_id": edited["artifact_id"], "kind": "artifact", "limit": 1})
-    events = store.events(task_id)
+    events = store.events(workspace, task_id)
     assert [event["payload"]["summary"] for event in events if event["kind"] == "tool_end"] == [
         "Reading notes.docx · 第 1–100 段",
         "Reading notes.docx · 第 101–103 段",

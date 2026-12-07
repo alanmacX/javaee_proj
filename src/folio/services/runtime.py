@@ -37,7 +37,8 @@ def _data_directory_lock(root):
         try:
             lock.execute("BEGIN EXCLUSIVE")
         except sqlite3.OperationalError as exc:
-            if exc.sqlite_errorcode not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+            if code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
                 raise
             raise RuntimeError("该数据目录已有 Folio 服务运行，请使用单个 API 进程") from None
         yield
@@ -126,13 +127,18 @@ class Runtime:
 
         def release_slot(finished):
             try:
-                if cancellation is not None:
-                    if not finished.cancelled() and finished.exception() is not None:
+                if not finished.cancelled() and finished.exception() is not None:
+                    if cancellation is not None:
                         logger.error(
                             "Task worker completion failed workspace=%s task_id=%s error_type=%s",
                             *key, type(finished.exception()).__name__,
                         )
                         recover_abandoned_task(self.store, *key)
+                    else:
+                        logger.error(
+                            "Background worker failed error_type=%s",
+                            type(finished.exception()).__name__,
+                        )
             finally:
                 if cancellation is not None:
                     with self._task_jobs_lock:

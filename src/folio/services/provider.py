@@ -22,16 +22,28 @@ class ModelListError(Exception):
     pass
 
 
+_MAX_MODEL_LIST_BYTES = 4 * 1024 * 1024
+
+
 def _origin(url: str):
     try:
         parsed = urlsplit(url)
         default_port = {"http": 80, "https": 443}.get(parsed.scheme)
         port = parsed.port
+        if port == 0:
+            return None
         if default_port and parsed.hostname:
             return parsed.scheme, parsed.hostname, default_port if port is None else port
     except ValueError:
         pass
     return None
+
+
+def _validate_api_key(api_key: str) -> str:
+    cleaned = api_key.strip()
+    if any(ord(char) < 32 or ord(char) == 127 for char in cleaned):
+        raise ValueError("API Key 包含非法控制字符")
+    return cleaned
 
 
 def _base_url(url: str) -> str:
@@ -52,12 +64,25 @@ def _base_url(url: str) -> str:
 
 class _SameOriginRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if _origin(newurl) != _origin(req.full_url) or urlsplit(newurl).username is not None:
+        if (
+            _origin(newurl) != _origin(req.full_url)
+            or any(char.isspace() or ord(char) < 32 for char in newurl)
+            or "\\" in newurl
+            or urlsplit(newurl).username is not None
+        ):
             return None
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_model_list_opener = urllib.request.build_opener(_SameOriginRedirects())
+_model_list_opener = urllib.request.OpenerDirector()
+for _handler in (
+    urllib.request.HTTPHandler(),
+    urllib.request.HTTPSHandler(),
+    _SameOriginRedirects(),
+    urllib.request.HTTPErrorProcessor(),
+    urllib.request.HTTPDefaultErrorHandler(),
+):
+    _model_list_opener.add_handler(_handler)
 _CONNECTION_FIELDS = {"model", "base_url", "api_key"}
 
 
@@ -109,6 +134,7 @@ class ProviderSettings:
         self, model: str, base_url: str, api_key: str, runtime_options: dict | None = None
     ) -> dict:
         base_url = _base_url(base_url)
+        api_key = _validate_api_key(api_key)
         model = model.strip()
         if not model:
             raise ValueError("请填写模型标识")
@@ -135,14 +161,17 @@ class ProviderSettings:
 
     def list_models(self, base_url: str, api_key: str) -> dict:
         base_url = _base_url(base_url)
-        api_key = _request_key(self.snapshot(), base_url, api_key)
+        api_key = _request_key(self.snapshot(), base_url, _validate_api_key(api_key))
         headers = {"Accept": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
         request = urllib.request.Request(f"{base_url}/models", headers=headers)
         try:
             with _model_list_opener.open(request, timeout=15) as response:
-                payload = json.loads(response.read())
+                raw = response.read(_MAX_MODEL_LIST_BYTES + 1)
+                if len(raw) > _MAX_MODEL_LIST_BYTES:
+                    raise ModelListError("模型服务返回的列表数据过大")
+                payload = json.loads(raw)
         except urllib.error.HTTPError as exc:
             if exc.code in {401, 403}:
                 raise ModelListError("模型服务认证失败，请检查 API Key") from exc

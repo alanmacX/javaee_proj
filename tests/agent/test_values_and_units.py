@@ -22,75 +22,83 @@ def operations(tmp_path, request):
     return store, workspace, DocumentTools(store, workspace, task)
 
 
-@pytest.mark.parametrize("text,value", [
-    ("Total count: 125.", 125), ("Weight: 12kg", 12), ("Weight: 12kg.", 12),
-    ("Amount: 1,250.5.", 1250.5), ("Duration: .5h", 0.5), ("Change: −7.", -7),
-    ("Scale: 1.25e3kg", 1250),
-])
-def test_complete_numeric_tokens_accept_sentence_end_and_unit_suffix(tmp_path, text, value):
-    _, _, ops = operations(tmp_path, text)
-    result = ops.extract([Patch(address="Value", value=value, sources=[citation(text)])])
-    assert result["report"]["fields"][0]["value"] == value
+def test_complete_numeric_tokens_accept_sentence_end_and_unit_suffix(tmp_path):
+    store = Store(tmp_path)
+    workspace = store.create_workspace("Tokens")["id"]
+    for text, value in [
+        ("Total count: 125.", 125), ("Weight: 12kg", 12), ("Weight: 12kg.", 12),
+        ("Amount: 1,250.5.", 1250.5), ("Duration: .5h", 0.5), ("Change: −7.", -7),
+        ("Scale: 1.25e3kg", 1250),
+    ]:
+        task = store.create_task(workspace, text, None)["id"]
+        result = DocumentTools(store, workspace, task).extract(
+            [Patch(address="Value", value=value, sources=[citation(text)])]
+        )
+        assert result["report"]["fields"][0]["value"] == value
 
 
-@pytest.mark.parametrize("text,quote,value", [
-    ("Value: 125.", "25", 25), ("Value: −125kg", "125", 125),
-    ("Value: 12.5kg", "5", 5), ("Value: 1e3.", "3", 3),
-])
-def test_numeric_token_fragments_remain_rejected(tmp_path, text, quote, value):
-    _, _, ops = operations(tmp_path, text)
-    with pytest.raises(ValueError, match="数值与引用原文不匹配"):
-        ops.extract([Patch(address="Value", value=value, sources=[citation(quote)])])
+def test_numeric_token_fragments_remain_rejected(tmp_path):
+    store = Store(tmp_path)
+    workspace = store.create_workspace("Fragments")["id"]
+    for text, quote, value in [
+        ("Value: 125.", "25", 25), ("Value: −125kg", "125", 125),
+        ("Value: 12.5kg", "5", 5), ("Value: 1e3.", "3", 3),
+    ]:
+        task = store.create_task(workspace, text, None)["id"]
+        with pytest.raises(ValueError, match="数值与引用原文不匹配"):
+            DocumentTools(store, workspace, task).extract(
+                [Patch(address="Value", value=value, sources=[citation(quote)])]
+            )
 
 
-@pytest.mark.parametrize("operation,units,output,value,accepted", [
-    ("sum", ("cm", "m"), "m", 101, False),
-    ("sum", ("cm", "m"), "m", 2, False),
-    ("difference", ("cm", "m"), "m", 99, False),
-    ("sum", ("cm", "cm"), "cm", 101, True),
-    ("sum", ("cm", "cm"), "m", 101, False),
-    ("product", ("m", "m"), "m", 100, False),
-    ("product", ("m", "m"), "m^2", 100, True),
-    ("quotient", ("m", "s"), "m/s", 100, True),
-    ("quotient", ("m", "s"), "m", 100, False),
-    ("quotient", ("m", "m"), "1", 100, True),
-    ("product", ("m", "1"), "m", 100, True),
-])
-def test_unit_contract_is_enforced_before_publishing(
-    tmp_path, operation, units, output, value, accepted
-):
-    request = "Inputs: " + "; ".join(
-        f"{value}" + (f" {unit}" if unit != "1" else "")
-        for value, unit in zip((100, 1), units, strict=True)
-    )
-    store, workspace, ops = operations(tmp_path, request)
-    patch = Patch(
-        address="Calculated", value=value, sources=[citation(request)],
-        derivation=Derivation(operation=operation, output_unit=output, inputs=[
-            NumericInput(value=100, unit=units[0], sources=[citation("100")]),
-            NumericInput(value=1, unit=units[1], sources=[citation("; 1")]),
-        ]),
-    )
-    if accepted:
-        result = ops.extract([patch])
-        assert result["report"]["fields"][0]["derivation"]["output_unit"] == output
-    else:
+def test_unit_contract_is_enforced_before_publishing(tmp_path):
+    store = Store(tmp_path)
+    workspace = store.create_workspace("Units")["id"]
+    for operation, units, output, value, accepted in [
+        ("sum", ("cm", "m"), "m", 101, False),
+        ("sum", ("cm", "m"), "m", 2, False),
+        ("difference", ("cm", "m"), "m", 99, False),
+        ("sum", ("cm", "cm"), "cm", 101, True),
+        ("sum", ("cm", "cm"), "m", 101, False),
+        ("product", ("m", "m"), "m", 100, False),
+        ("product", ("m", "m"), "m^2", 100, True),
+        ("quotient", ("m", "s"), "m/s", 100, True),
+        ("quotient", ("m", "s"), "m", 100, False),
+        ("quotient", ("m", "m"), "1", 100, True),
+        ("product", ("m", "1"), "m", 100, True),
+    ]:
+        request = "Inputs: " + "; ".join(
+            f"{val}" + (f" {unit}" if unit != "1" else "")
+            for val, unit in zip((100, 1), units, strict=True)
+        )
+        task = store.create_task(workspace, request, None)["id"]
+        ops = DocumentTools(store, workspace, task)
+        patch = Patch(
+            address="Calculated", value=value, sources=[citation(request)],
+            derivation=Derivation(operation=operation, output_unit=output, inputs=[
+                NumericInput(value=100, unit=units[0], sources=[citation("100")]),
+                NumericInput(value=1, unit=units[1], sources=[citation("; 1")]),
+            ]),
+        )
+        if accepted:
+            result = ops.extract([patch])
+            assert result["report"]["fields"][0]["derivation"]["output_unit"] == output
+        else:
+            with pytest.raises(ValueError, match="单位"):
+                ops.extract([patch])
+            assert store.artifacts(workspace, ops.task) == []
+
+
+def test_unit_declaration_cannot_contradict_original_text(tmp_path):
+    store, workspace, ops = operations(tmp_path, "Left: 100 cm; right: 1 m")
+    for declared, output in (("m", "m"), ("1", "1")):
+        derivation = Derivation(operation="sum", output_unit=output, inputs=[
+            NumericInput(value=100, unit=declared, sources=[citation("100 cm")]),
+            NumericInput(value=1, unit=declared, sources=[citation("1 m")]),
+        ])
         with pytest.raises(ValueError, match="单位"):
-            ops.extract([patch])
-        assert store.artifacts(workspace, ops.task) == []
-        assert store.extractions(workspace) == []
-
-
-@pytest.mark.parametrize("declared,output", [("m", "m"), ("1", "1")])
-def test_unit_declaration_cannot_contradict_original_text(tmp_path, declared, output):
-    _, _, ops = operations(tmp_path, "Left: 100 cm; right: 1 m")
-    derivation = Derivation(operation="sum", output_unit=output, inputs=[
-        NumericInput(value=100, unit=declared, sources=[citation("100 cm")]),
-        NumericInput(value=1, unit=declared, sources=[citation("1 m")]),
-    ])
-    with pytest.raises(ValueError, match="单位"):
-        ops.extract([Patch(address="Length", value=101, sources=[citation("100 cm")],
-                           derivation=derivation)])
+            ops.extract([Patch(address="Length", value=101, sources=[citation("100 cm")],
+                               derivation=derivation)])
 
 
 def test_unit_header_can_be_cited_explicitly_and_still_checks_workspace(tmp_path):

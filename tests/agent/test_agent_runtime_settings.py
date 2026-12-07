@@ -2,23 +2,22 @@ import json
 
 import httpx
 import pytest
-from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from folio.agent import _task_model
 from folio.config import Settings
 
 
 @pytest.mark.parametrize(
-    ("url", "thinking", "wire_thinking", "token_parameter"),
+    ("url", "thinking", "wire_thinking"),
     [
-        ("https://api.deepseek.com/v1", "default", None, "max_tokens"),
-        ("https://api.deepseek.com:443", "enabled", {"type": "enabled"}, "max_tokens"),
-        ("https://api.deepseek.com", "disabled", {"type": "disabled"}, "max_tokens"),
-        ("https://api.deepseek.com:8443", "enabled", None, "max_completion_tokens"),
-        ("https://models.example.test/v1", "disabled", None, "max_completion_tokens"),
+        ("https://api.openai.com/v1", "default", None),
+        ("https://api.deepseek.com/v1", "enabled", {"type": "enabled"}),
+        ("https://models.example.test/v1", "disabled", {"type": "disabled"}),
+        ("http://127.0.0.1:11434/v1", "default", None),
     ],
 )
-def test_task_model_applies_runtime_settings(url, thinking, wire_thinking, token_parameter):
+def test_task_model_applies_runtime_settings(url, thinking, wire_thinking):
     model = _task_model(
         Settings(
             model="test-model",
@@ -36,8 +35,8 @@ def test_task_model_applies_runtime_settings(url, thinking, wire_thinking, token
     assert model.root_client.max_retries == 3
     payload = model._get_request_payload([HumanMessage(content="question")])
     assert payload.get("extra_body", {}).get("thinking") == wire_thinking
-    assert payload[token_parameter] == 4096
-    assert {"max_tokens", "max_completion_tokens"} & payload.keys() == {token_parameter}
+    token_keys = {"max_tokens", "max_completion_tokens"} & payload.keys()
+    assert len(token_keys) == 1 and payload[next(iter(token_keys))] == 4096
 
 
 @pytest.mark.parametrize("streaming", [False, True])
@@ -94,9 +93,9 @@ def test_deepseek_tool_roundtrip_preserves_reasoning(streaming):
 
     model = _task_model(
         Settings(
-            model="deepseek-test",
+            model="generic-reasoning-model",
             api_key="test",
-            base_url="https://api.deepseek.com",
+            base_url="https://gateway.example.test/v1",
             thinking_mode="enabled",
         )
     )
@@ -115,8 +114,13 @@ def test_deepseek_tool_roundtrip_preserves_reasoning(streaming):
                 }
             ]
         )
+        prior_turn_ai = AIMessage(
+            content="old answer", additional_kwargs={"reasoning_content": "stale reasoning"}
+        )
         messages = [
             SystemMessage(content=[{"type": "text", "text": "rules"}, "\n\nmore rules"]),
+            HumanMessage(content="earlier"),
+            prior_turn_ai,
             HumanMessage(content="question"),
         ]
         reply = runnable.invoke(messages)
@@ -126,4 +130,6 @@ def test_deepseek_tool_roundtrip_preserves_reasoning(streaming):
         assert runnable.invoke(messages).text == "done"
     assert requests[0]["thinking"] == {"type": "enabled"}
     assert requests[0]["messages"][0] == {"role": "system", "content": "rules\n\nmore rules"}
-    assert requests[1]["messages"][2]["reasoning_content"] == "lookup reasoning"
+    # Prior-turn reasoning_content must not be replayed across turns; current turn is replayed.
+    assert "reasoning_content" not in requests[1]["messages"][2]
+    assert requests[1]["messages"][4]["reasoning_content"] == "lookup reasoning"

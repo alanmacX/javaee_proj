@@ -42,7 +42,7 @@ def test_second_server_cannot_interrupt_another_process(tmp_path):
     store = Store(tmp_path)
     workspace = store.create_workspace("Work")["id"]
     task = store.create_task(workspace, "Work", None)["id"]
-    assert store.start_task(task)
+    assert store.start_task(workspace, task)
     ctx = multiprocessing.get_context("spawn")
     locked, release = ctx.Event(), ctx.Event()
     owner = ctx.Process(target=_hold_directory, args=(tmp_path, locked, release))

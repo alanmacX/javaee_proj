@@ -18,6 +18,7 @@ function formatDuration(ms?: number | null) {
 
 function taskStatusLabel(task: Task, stopping: boolean) {
   if (task.status === "cancelled") return "已停止";
+  if (task.status === "failed") return "失败";
   if (task.status === "recovery_failed") return "恢复失败";
   if (stopping) return "正在停止…";
   if (task.status === "queued") return "排队中";
@@ -86,6 +87,10 @@ export function Turns({
       {tasks.map((task) => {
         const stopping = task.id === stoppingTaskId;
         const taskRunning = running(task);
+        const reply = task.result?.message;
+        const replyText = typeof reply === "string"
+          ? reply.trim()
+          : reply && JSON.stringify(reply);
         const stream = taskRunning ? eventHistory[task.id] : undefined;
         const streamedMessage = stream?.rows
           .filter((event) => event.kind === "assistant_message")
@@ -132,12 +137,8 @@ export function Turns({
                     : "重试恢复"}
                 </button>
               </div>
-            ) : task.result?.message ? (
-              <Markdown>
-                {typeof task.result.message === "string"
-                  ? task.result.message
-                  : JSON.stringify(task.result.message)}
-              </Markdown>
+            ) : replyText ? (
+              <Markdown>{replyText}</Markdown>
             ) : taskRunning ? (
               streamedMessage || !stopping ? (
                 <div className="working-message">
@@ -146,7 +147,11 @@ export function Turns({
               ) : null
             ) : task.status !== "cancelled" ? (
               <div className="task-error">
-                <div role="alert">{task.error || "未能生成回复"}</div>
+                <div role="alert">
+                  {task.error || (task.status === "completed"
+                    ? "模型未返回最终回复。"
+                    : "未能生成回复")}
+                </div>
                 <button
                   className="text-button"
                   onClick={() => {

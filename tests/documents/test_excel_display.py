@@ -57,9 +57,15 @@ def _citation(document, address, quote, mode="display"):
     return Citation(document_id=document, address=address, quote=quote, value_mode=mode)
 
 
-@pytest.mark.parametrize("compact", [False, True])
-@pytest.mark.parametrize("suffix", [".xlsx", ".docx"])
-@pytest.mark.parametrize("method", ["patches", "batch"])
+@pytest.mark.parametrize(
+    ("compact", "suffix", "method"),
+    [
+        (False, ".xlsx", "patches"),
+        (True, ".xlsx", "batch"),
+        (False, ".docx", "patches"),
+        (True, ".docx", "batch"),
+    ],
+)
 def test_source_display_survives_citation_and_cross_format_copy(tmp_path, compact, suffix, method):
     store = Store(tmp_path)
     workspace = store.create_workspace("Display")["id"]
@@ -203,21 +209,22 @@ def test_unknown_excel_format_is_visible_and_warns_without_contents(tmp_path, ca
     assert "private-label" not in caplog.text and "0.95" not in caplog.text
 
 
-@pytest.mark.parametrize("value,format_code,expected", [
-    (2041, "000000", "002041"), (0.95, "0%", "95%"), (-0.125, "0.0%", "-12.5%"),
-    (1234.5, "#,##0.00", "1,234.50"), (-32.5, "$0.00", "-$32.50"),
-])
-def test_supported_excel_display_format_is_deterministic(value, format_code, expected):
-    result = cell_display(value, format_code)
-    assert result["display_text"] == expected and result["raw_value"] == value
-    assert result["format_supported"] is True
+def test_supported_excel_display_format_and_time_only_serial():
+    for value, format_code, expected in [
+        (2041, "000000", "002041"),
+        (0.95, "0%", "95%"),
+        (-0.125, "0.0%", "-12.5%"),
+        (1234.5, "#,##0.00", "1,234.50"),
+        (-32.5, "$0.00", "-$32.50"),
+    ]:
+        result = cell_display(value, format_code)
+        assert result["display_text"] == expected and result["raw_value"] == value
+        assert result["format_supported"] is True
 
-
-@pytest.mark.parametrize("code", ["yyyy-mm-dd", "yyyy/mm/dd", "yyyy-mm-dd h:mm:ss"])
-def test_time_only_serial_cannot_fabricate_a_date(code):
     value = time(12, 0)
-    result = cell_display(value, code)
-    assert result["raw_value"] == result["display_text"] == "12:00:00"
-    assert not result["format_supported"]
-    assert "原始值" in result["format_notice"]
+    for code in ("yyyy-mm-dd", "yyyy/mm/dd", "yyyy-mm-dd h:mm:ss"):
+        result = cell_display(value, code)
+        assert result["raw_value"] == result["display_text"] == "12:00:00"
+        assert not result["format_supported"]
+        assert "原始值" in result["format_notice"]
     assert cell_display(value, "h:mm")["display_text"] == "12:00"

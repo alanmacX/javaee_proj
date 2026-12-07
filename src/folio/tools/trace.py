@@ -94,9 +94,24 @@ def resolution_receipt(report):
     }
 
 
-def result_metadata(ops, name, result):
+def result_metadata(ops, name, result, call_refs):
+    if name == "search_sources":
+        return {
+            "summary": f"命中 {len(result)} 处" if result else "未找到匹配位置",
+            "hit_count": len(result),
+            "refs": _distinct_refs(
+                (
+                    {"kind": "document", "id": hit["document_id"], "address": hit["address"]}
+                    for hit in result
+                ),
+                limit=6,
+            ),
+        }
     if not isinstance(result, dict):
-        return {"summary": f"已读取 {len(result)} 项"} if isinstance(result, list) else {}
+        metadata = {"refs": call_refs}
+        if isinstance(result, list):
+            metadata["summary"] = f"已读取 {len(result)} 项"
+        return metadata
     report = result.get("report") or {}
     refs = []
     metadata = {}
@@ -139,10 +154,14 @@ def result_metadata(ops, name, result):
         metadata["validation"] = [
             {"code": code, "label": label, "status": "passed"} for code, label in checks
         ]
-    elif result.get("id") and "blocks" in result:
-        # The request's resource kind is supplied by the start event.
-        metadata["block_count"] = len(result["blocks"])
-    metadata["refs"] = _distinct_refs(refs)
+    elif name == "read_document":
+        blocks = result["blocks"]
+        return {
+            "block_count": len(blocks),
+            "refs": [{**ref, "address": blocks[0]["address"]} for ref in call_refs]
+            if blocks else call_refs,
+        }
+    metadata["refs"] = [*call_refs, *_distinct_refs(refs)]
     return metadata
 
 

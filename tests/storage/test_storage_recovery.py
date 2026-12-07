@@ -198,7 +198,7 @@ def test_unrecovered_outputs_stay_hidden_and_block_their_conversation(tmp_path):
         path.write_text("Uncommitted output", encoding="utf-8")
         store.save_artifact(workspace, task, "draft", path, {}, "Recovery draft.txt")
         store.stage_task_completion(workspace, task, "failed", None, "Recovery pending", None)
-        store.set_task(task, "recovery_failed")
+        store.set_task(workspace, task, "recovery_failed")
         base = f"/api/workspaces/{workspace}"
         assert client.get(base + f"/tasks/{task}").json()["artifacts"] == []
         assert client.get(base + "/artifacts/draft").status_code == 404

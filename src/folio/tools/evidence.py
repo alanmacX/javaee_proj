@@ -86,6 +86,10 @@ class _Evidence:
         if self.xlsx is None:
             return None
         sheet, separator, coordinate = address.rpartition("!")
+        if separator and len(sheet) >= 2 and sheet[0] == "'" and sheet[-1] == "'":
+            unquoted = sheet[1:-1].replace("''", "'")
+            if unquoted in self.workbook.sheetnames:
+                sheet = unquoted
         match = _CELL.fullmatch(coordinate)
         if not match:
             return None

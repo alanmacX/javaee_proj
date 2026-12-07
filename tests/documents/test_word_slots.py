@@ -290,3 +290,44 @@ def test_old_unique_placeholder_reports_can_be_revised_with_new_slot_indexes(tmp
         assert len(patches) == 2
         assert patches[0] == report["patches"][0]
         assert patches[1]["slot_index"] == 1 and patches[1]["value"] == "Lab"
+
+
+
+def test_docx_fill_template_protects_word_fields_and_table_headers(tmp_path):
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+
+    from folio.documents.docx_write import write_docx
+
+    template = tmp_path / "form.docx"
+    output = tmp_path / "out.docx"
+    doc = Document()
+    table = doc.add_table(rows=2, cols=2)
+    table.rows[0]._tr.get_or_add_trPr().append(parse_xml(f"<w:tblHeader {nsdecls('w')}/>"))
+    table.cell(0, 0).text = ""
+    table.cell(0, 1).text = "数值"
+    table.cell(1, 0).text = "合计"
+    table.cell(1, 1).paragraphs[0]._p.append(
+        parse_xml(
+            f'<w:fldSimple {nsdecls("w")} w:instr=" =SUM(ABOVE) ">'
+            f"<w:r><w:t/></w:r></w:fldSimple>"
+        )
+    )
+    doc.save(template)
+
+    with pytest.raises(ValueError, match="表头"):
+        write_docx(
+            template,
+            output,
+            patches=[{"address": "table:0/row:0/cell:0", "value": "覆盖表头"}],
+            batches=[],
+            original=template,
+        )
+    with pytest.raises(ValueError, match="公式或域"):
+        write_docx(
+            template,
+            output,
+            patches=[{"address": "table:0/row:1/cell:1", "value": "999"}],
+            batches=[],
+            original=template,
+        )

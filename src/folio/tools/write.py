@@ -130,7 +130,10 @@ class WriteOperations:
             (
                 citation
                 for entry in chain(patches, *(batch.rows for batch in row_batches))
-                for citation in entry.sources
+                for citation in chain(
+                    entry.sources,
+                    *(getattr(entry, "cell_sources", {}) or {}).values(),
+                )
             ),
             target_id=template_id,
         )
@@ -145,7 +148,6 @@ class WriteOperations:
                         continue
                     kind = batch.column_types.get(header) or scalar_type(value)
                     sources = row.cell_sources.get(index, row.sources)
-                    self.cite(sources, target_id=template_id)
                     verify_patch(
                         Patch(
                             address=f"column:{index}", value=value, data_type=kind,
@@ -241,11 +243,14 @@ class WriteOperations:
             raise ValueError("请提供表头列名与至少一行数据")
         if any(len(row.values) != len(columns) for row in rows):
             raise ValueError("每行数据必须与列数一致")
-        self.cite(citation for row in rows for citation in row.sources)
+        self.cite(
+            citation
+            for row in rows
+            for citation in chain(row.sources, *row.cell_sources.values())
+        )
         for row in rows:
             for index, value in enumerate(row.values):
                 sources = row.cell_sources.get(index, row.sources)
-                self.cite(sources)
                 verify_patch(
                     Patch(
                         address=f"column:{index}", value=value, sources=sources,
@@ -435,25 +440,7 @@ class WriteOperations:
 
     def remember(self, label: str, value: str):
         task = self.store.task(self.workspace, self.task)
-        request = task["request"]
-        # The composer appends quoted document text after this marker.
-        instruction = request.partition("[批注引用 · ")[0].strip()
-        instruction = re.sub(
-            r'「[^」]*」|“[^”]*”|‘[^’]*’|"[^"]*"|`[^`]*`|(?m:^>[^\n]*)',
-            "…",
-            instruction,
-        )
-        command = (
-            r"(?:请\s*)?(?:帮我\s*)?(?:记住|记下来|记一下|保存常用信息|(?:please\s+)?remember\b)"
-        )
-        # An affirmative command can also follow the fact as a separate, final clause.
-        trailing = (
-            rf"[,，。.!！;；\n]\s*{command}\s*"
-            r"[^,，。.!！;；?？\n]*[。.!！\s]*$"
-        )
-        if not task.get("allow_memory") and not (
-            re.match(command, instruction, re.I) or re.search(trailing, instruction, re.I)
-        ):
+        if not task.get("allow_memory"):
             raise ValueError("请在发送指令时勾选「允许保存常用信息」，确认后可保存本轮告知的信息")
         label, value = label.strip(), value.strip()
         if not label or not value or len(label) > 80 or len(value) > 4000:

@@ -1,10 +1,14 @@
 """Retain cached values only for formulas whose dependencies are demonstrably unchanged."""
 
+import os
 import posixpath
 import re
+import tempfile
+import time
 from bisect import bisect_left, bisect_right
 from collections import defaultdict, deque
 from html import escape
+from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
@@ -50,7 +54,10 @@ _SAFE_FUNCTIONS = {
     "UPPER",
     "LOWER",
 }
-_CELL_XML = re.compile(rb'<c\b[^>]*\br="([^"]+)"[^>]*>.*?</c>', re.DOTALL)
+_CELL_XML = re.compile(
+    rb'<c\b(?:[^/>]|/(?!>))*\br="([^"]+)"(?:[^/>]|/(?!>))*(?:/>|>.*?</c>)',
+    re.DOTALL,
+)
 _REFERENCE = re.compile(r"(?:'((?:[^']|'')+)'|([^!]+))!(.+)|(.+)")
 
 
@@ -185,37 +192,60 @@ def preserve_formula_caches(source, target, changed):
                 ready.append(dependent)
     if not caches and not opaque_regions:
         return
-    with ZipFile(target) as archive:
+    target_path = Path(target)
+    with ZipFile(target_path) as archive:
         target_sheets = {member: name for name, member in _sheets(archive).items()}
         members = [(info, archive.read(info.filename)) for info in archive.infolist()]
-    with ZipFile(target, "w") as archive:
-        for info, data in members:
-            if info.filename in target_sheets:
-                sheet = target_sheets[info.filename]
+    fd, temp_name = tempfile.mkstemp(
+        dir=target_path.parent, prefix=".xlsx-cache-", suffix=".tmp"
+    )
+    os.close(fd)
+    temp_path = Path(temp_name)
+    try:
+        with ZipFile(temp_path, "w") as archive:
+            for info, data in members:
+                if info.filename in target_sheets:
+                    sheet = target_sheets[info.filename]
 
-                def restore(match):
-                    key = sheet, match[1].decode("utf-8")
-                    col, row, _, _ = range_boundaries(key[1])
-                    if opaque_dependency(sheet, (col, row, col, row)):
-                        return re.sub(
-                            rb"<v(?:\s[^>]*)?>.*?</v>|<v\s*/>|<is>.*?</is>",
-                            b"",
-                            match[0],
-                            flags=re.S,
-                        )
-                    if key not in caches:
-                        return match[0]
-                    cell = ET.fromstring(match[0])
-                    formula = cell.find("f")
-                    old_formula, _, value, kind = caches[key]
-                    if formula is None or formula.attrib or formula.text != old_formula:
-                        return match[0]
-                    xml = re.sub(rb"<v(?:\s[^>]*)?>.*?</v>|<v\s*/>", b"", match[0], flags=re.S)
-                    if kind != "n":
-                        start, rest = xml.split(b">", 1)
-                        start = re.sub(rb'\s+t="[^"]*"', b"", start)
-                        xml = start + f' t="{kind}">'.encode() + rest
-                    return xml[:-4] + f"<v>{escape(value)}</v></c>".encode("utf-8")
+                    def restore(match):
+                        raw = match[0]
+                        if raw.endswith(b"/>"):
+                            return raw
+                        key = sheet, match[1].decode("utf-8")
+                        col, row, _, _ = range_boundaries(key[1])
+                        if opaque_dependency(sheet, (col, row, col, row)):
+                            xml = re.sub(
+                                rb"<v(?:\s[^>]*)?>.*?</v>|<v\s*/>|<is(?:\s[^>]*)?>.*?</is>",
+                                b"",
+                                raw,
+                                flags=re.S,
+                            )
+                            start, rest = xml.split(b">", 1)
+                            start = re.sub(rb'\s+t="(?:inlineStr|s)"', b"", start)
+                            return start + b">" + rest
+                        if key not in caches:
+                            return raw
+                        cell = ET.fromstring(raw)
+                        formula = cell.find("f")
+                        old_formula, _, value, kind = caches[key]
+                        if formula is None or formula.attrib or formula.text != old_formula:
+                            return raw
+                        xml = re.sub(rb"<v(?:\s[^>]*)?>.*?</v>|<v\s*/>", b"", raw, flags=re.S)
+                        if kind != "n":
+                            start, rest = xml.split(b">", 1)
+                            start = re.sub(rb'\s+t="[^"]*"', b"", start)
+                            xml = start + f' t="{kind}">'.encode() + rest
+                        return xml[:-4] + f"<v>{escape(value)}</v></c>".encode("utf-8")
 
-                data = _CELL_XML.sub(restore, data)
-            archive.writestr(info, data)
+                    data = _CELL_XML.sub(restore, data)
+                archive.writestr(info, data)
+        for attempt in range(8):
+            try:
+                temp_path.replace(target_path)
+                break
+            except PermissionError:
+                if attempt == 7:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
+    finally:
+        temp_path.unlink(missing_ok=True)

@@ -40,3 +40,4 @@ class Settings(BaseSettings, RuntimeOptions):
     max_upload_bytes: int = Field(default=20 * 1024 * 1024, gt=0)
     log_max_bytes: int = Field(default=5 * 1024 * 1024, gt=0)
     log_backup_count: int = Field(default=3, gt=0)
+    allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "::1", "testserver")

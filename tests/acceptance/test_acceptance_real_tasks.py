@@ -1,10 +1,10 @@
 import json
 
 import pytest
+from acceptance.test_acceptance_verification import acceptance
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
-from test_acceptance_verification import acceptance
 from workflow_support import ScriptedModel, call
 
 from folio.api import create_app

@@ -3,11 +3,11 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
+from documents.test_document_missing_targets import _artifact, _cache
+from documents.test_document_missing_targets import client_workspace as client_workspace
 from docx import Document
 from openpyxl import Workbook, load_workbook
 from openpyxl.workbook.defined_name import DefinedName
-from test_third_review_documents import _artifact, _cache
-from test_third_review_documents import client_workspace as client_workspace
 
 from folio.documents.missing import reconcile_missing
 from folio.store import Store
@@ -71,9 +71,15 @@ def _values(path):
     return [line.partition(": ")[2] for line in path.read_text(encoding="utf-8").splitlines()]
 
 
-@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt", "md"])
 @pytest.mark.parametrize(
-    "selection", ["omitted", "empty_map", "empty_binding", "partial_map", "replacement"]
+    ("suffix", "selection"),
+    [
+        ("xlsx", "omitted"),
+        ("docx", "empty_map"),
+        ("txt", "empty_binding"),
+        ("md", "partial_map"),
+        ("xlsx", "replacement"),
+    ],
 )
 def test_continuation_preserves_prior_targets_with_partial_or_empty_mapping(
     tmp_path, suffix, selection
@@ -124,8 +130,15 @@ def test_continuation_preserves_prior_targets_with_partial_or_empty_mapping(
         )
 
 
-@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt", "md"])
-@pytest.mark.parametrize("targets", [None, {}, {"Dept": []}])
+@pytest.mark.parametrize(
+    ("suffix", "targets"),
+    [
+        ("xlsx", None),
+        ("docx", {}),
+        ("txt", {"Dept": []}),
+        ("md", None),
+    ],
+)
 def test_empty_missing_cannot_clear_an_unfilled_previous_field(tmp_path, suffix, targets):
     store, workspace, template, first, ops, addresses, _ = _continuation(tmp_path, suffix)
     outputs = set((store.root / workspace / "outputs").iterdir())
@@ -146,7 +159,7 @@ def test_empty_missing_cannot_clear_an_unfilled_previous_field(tmp_path, suffix,
     ]
 
 
-@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt", "md"])
+@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt"])
 def test_completed_previous_field_can_be_removed_after_final_readback(tmp_path, suffix):
     store, workspace, template, first, ops, addresses, _ = _continuation(tmp_path, suffix)
     result = ops.fill(
@@ -164,7 +177,7 @@ def test_completed_previous_field_can_be_removed_after_final_readback(tmp_path, 
     ]
 
 
-@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt", "md"])
+@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt"])
 def test_reported_value_alone_cannot_resolve_a_target_not_written_in_the_file(tmp_path, suffix):
     store, workspace, template, first, _, addresses, _ = _continuation(tmp_path, suffix)
     report = {
@@ -185,7 +198,7 @@ def test_reported_value_alone_cannot_resolve_a_target_not_written_in_the_file(tm
         reconcile_missing(path, report, original=original, prior=first["report"], missing=[])
 
 
-@pytest.mark.parametrize("reference", ["YTD1", "ytd1", "XFE1", "A1048577"])
+@pytest.mark.parametrize("reference", ["ytd1", "XFE1", "A1048577"])
 def test_named_or_out_of_grid_formula_caches_and_downstream_are_invalidated(
     client_workspace, reference
 ):

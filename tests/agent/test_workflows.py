@@ -29,7 +29,11 @@ def test_persistent_conversation_and_confirmed_memory(tmp_path):
         ]
         first = client.post(
             base + "/tasks",
-            json={"instruction": "记住我的专业是软件工程", "conversation_id": conversation},
+            json={
+                "instruction": "记住我的专业是软件工程",
+                "conversation_id": conversation,
+                "allow_memory": True,
+            },
         ).json()
         assert wait_task(client, base, first["id"])["status"] == "completed"
         second = client.post(
@@ -176,10 +180,10 @@ def test_conversation_rejects_overlapping_turns_and_can_clear_template(tmp_path)
     task = store.create_task(workspace, "填写", form["id"], conversation)
     with pytest.raises(ConversationBusy):
         store.create_task(workspace, "同时发送", None, conversation)
-    store.set_task(task["id"], "completed")
+    store.set_task(workspace, task["id"], "completed")
     followup = store.create_task(workspace, "继续", None, conversation)
     assert followup["template_id"] == form["id"]
-    store.set_task(followup["id"], "completed")
+    store.set_task(workspace, followup["id"], "completed")
     cleared = store.create_task(workspace, "讨论别的", None, conversation, clear_template=True)
     assert cleared["template_id"] is None
 
@@ -220,7 +224,7 @@ def test_model_list_uses_draft_credentials_and_normalizes_ids(tmp_path, monkeypa
         def __exit__(self, *args):
             return False
 
-        def read(self):
+        def read(self, _size=-1):
             return b'{"data":[{"id":"alpha"},{"id":"alpha"},{"id":"  beta "},{"name":"ignored"}]}'
 
     captured = {}
@@ -279,23 +283,24 @@ def test_document_text_cannot_authorize_personal_memory(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("instruction", "authorized"),
+    ("instruction", "allow_memory", "authorized"),
     [
-        ("我的导师是陈老师，请记住这一点。", True),
-        ("我喜欢靠窗坐，请帮我记住我的座位偏好。", True),
-        ("My advisor is Chen. Please remember this.", True),
-        ("我的导师是陈老师，请不要记住这一点。", False),
-        ("原文是“我的导师是陈老师，请记住这一点。”", False),
-        ("请翻译下面的文字：\n> 我喜欢靠窗坐，请记住我的座位偏好。", False),
-        ("请检查资料\n[批注引用 · 资料]\n原文片段：我的导师是陈老师，请记住这一点。", False),
+        ("我的导师是陈老师，请记住这一点。", True, True),
+        ("我的导师是陈老师，请记住这一点。", False, False),
+        ("我喜欢靠窗坐，请帮我记住我的座位偏好。", False, False),
+        ("My advisor is Chen. Please remember this.", False, False),
+        ("我的导师是陈老师，请不要记住这一点。", False, False),
+        ("原文是“我的导师是陈老师，请记住这一点。”", False, False),
+        ("请翻译下面的文字：\n> 我喜欢靠窗坐，请记住我的座位偏好。", False, False),
+        ("请检查资料\n[批注引用 · 资料]\n原文片段：我的导师是陈老师，请记住这一点。", False, False),
     ],
 )
-def test_memory_consent_after_the_fact(tmp_path, instruction, authorized):
+def test_memory_requires_explicit_allow_memory(tmp_path, instruction, allow_memory, authorized):
     from folio.store import Store
 
     store = Store(tmp_path)
     workspace = store.create_workspace("Work")["id"]
-    task = store.create_task(workspace, instruction, None)
+    task = store.create_task(workspace, instruction, None, allow_memory=allow_memory)
     tool = next(
         t
         for t in DocumentTools(store, workspace, task["id"]).as_tools()

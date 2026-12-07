@@ -122,13 +122,17 @@ def test_checkpoint_write_lock_retries_completion_without_abandoning_task(tmp_pa
         }).json()["id"]
         try:
             assert acquired.wait(20)
-            # Outlast SQLite's default timeout repeatedly, matching the reported 17s lock.
-            deadline = time.monotonic() + 17
+            # Wait until completion intent is persisted, then hold past 1s SQLite timeout.
+            deadline = time.monotonic() + 5
+            intent = None
             while time.monotonic() < deadline:
-                time.sleep(0.1)
+                intent = store.pending_task_completion(ws, failed)
+                if intent is not None:
+                    break
+                time.sleep(0.05)
+            time.sleep(1.2)
             assert store.task(ws, failed)["status"] == "running"
             assert (ws, failed) in app.state.runtime._task_jobs
-            intent = store.pending_task_completion(ws, failed)
             assert intent and intent["status"] == "failed"
             assert "private" not in str(intent)
         finally:

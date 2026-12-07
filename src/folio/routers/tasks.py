@@ -101,7 +101,9 @@ async def stream_task(
 @router.get("/tasks/{task_id}/events")
 def events(workspace: str, task_id: str, runtime: RuntimeDep, after: int = 0):
     runtime.store.task(workspace, task_id)
-    return event_references(runtime.store, workspace, runtime.store.events(task_id, after))
+    return event_references(
+        runtime.store, workspace, runtime.store.events(workspace, task_id, after)
+    )
 
 
 @router.get("/artifacts/{artifact_id}/download")

@@ -24,53 +24,66 @@ def workspace(tmp_path, request):
     return store, ws, DocumentTools(store, ws, task)
 
 
-@pytest.mark.parametrize("amount,expected", [
-    ("-$125.00", -125), ("$-125.00", -125), ("- $ 125.00", -125),
-    ("-USD 125.00", -125), ("USD -125.00", -125), ("−€１２５.００", -125),
-    ("($125.00)", -125), ("+$125.00", 125), ("USD 125.00", 125),
-    ("USD (125.00)", -125), ("-US$125.00", -125), ("( USD 125.00 )", -125),
-    ("-125.00 €", -125), ("(125.00 EUR)", -125),
-    ("-US $125.00", -125),
-])
-def test_currency_sign_and_magnitude_are_one_piece_of_evidence(tmp_path, amount, expected):
-    store, ws, ops = workspace(tmp_path, f"Refund: {amount}")
-    with pytest.raises(ValueError, match="数值与引用原文不匹配"):
-        ops.extract([Patch(address="Refund", value=-expected, sources=[cite(amount)])])
-    result = ops.extract([Patch(address="Refund", value=expected, sources=[cite(amount)])])
-    store.finish_task(ws, ops.task, "completed")
-    assert store.extractions(ws)[0]["field_value"] == str(expected)
-    assert result["report"]["fields"][0]["sources"][0]["quote"] == amount
-    with pytest.raises(ValueError, match="数值与引用原文不匹配"):
-        digits = "１２５" if "１２５" in amount else "125"
-        ops.extract([Patch(address="Cropped", value=125, sources=[cite(digits)])])
+def test_currency_sign_and_magnitude_are_one_piece_of_evidence(tmp_path):
+    store = Store(tmp_path)
+    ws = store.create_workspace("Evidence")["id"]
+    cases = [
+        ("-$125.00", -125), ("$-125.00", -125), ("- $ 125.00", -125),
+        ("-USD 125.00", -125), ("USD -125.00", -125), ("−€１２５.００", -125),
+        ("($125.00)", -125), ("+$125.00", 125), ("USD 125.00", 125),
+        ("USD (125.00)", -125), ("-US$125.00", -125), ("( USD 125.00 )", -125),
+        ("-125.00 €", -125), ("(125.00 EUR)", -125), ("-US $125.00", -125),
+    ]
+    for amount, expected in cases:
+        task = store.create_task(ws, f"Refund: {amount}", None)["id"]
+        ops = DocumentTools(store, ws, task)
+        with pytest.raises(ValueError, match="数值与引用原文不匹配"):
+            ops.extract([Patch(address="Refund", value=-expected, sources=[cite(amount)])])
+        result = ops.extract([Patch(address="Refund", value=expected, sources=[cite(amount)])])
+        store.finish_task(ws, ops.task, "completed")
+        assert result["report"]["fields"][0]["value"] == expected
+        assert result["report"]["fields"][0]["sources"][0]["quote"] == amount
+        with pytest.raises(ValueError, match="数值与引用原文不匹配"):
+            digits = "１２５" if "１２５" in amount else "125"
+            ops.extract([Patch(address="Cropped", value=125, sources=[cite(digits)])])
 
 
-@pytest.mark.parametrize("unit", ["USD", "1"])
-@pytest.mark.parametrize("first,second", [("USD 100", "EUR 1"), ("100 $", "1 €")])
-def test_currency_cannot_be_overridden_by_another_fields_unit(tmp_path, unit, first, second):
-    store, ws, ops = workspace(tmp_path, f"Revenue: {first}; Cost: {second}; Unit header: USD")
-    derivation = Derivation(operation="sum", output_unit=unit, inputs=[
-        NumericInput(value=100, unit=unit, sources=[cite(first)], unit_sources=[cite("USD")]),
-        NumericInput(value=1, unit=unit, sources=[cite(second)], unit_sources=[cite("USD")]),
-    ])
-    with pytest.raises(ValueError, match="单位"):
-        ops.extract([Patch(address="Total", value=101, sources=[cite(first)],
-                           derivation=derivation)])
-    assert store.artifacts(ws, ops.task) == []
+def test_currency_cannot_be_overridden_by_another_fields_unit(tmp_path):
+    store = Store(tmp_path)
+    ws = store.create_workspace("Override")["id"]
+    for unit in ("USD", "1"):
+        for first, second in (("USD 100", "EUR 1"), ("100 $", "1 €")):
+            task = store.create_task(
+                ws, f"Revenue: {first}; Cost: {second}; Unit header: USD", None
+            )["id"]
+            ops = DocumentTools(store, ws, task)
+            derivation = Derivation(operation="sum", output_unit=unit, inputs=[
+                NumericInput(value=100, unit=unit, sources=[cite(first)],
+                             unit_sources=[cite("USD")]),
+                NumericInput(value=1, unit=unit, sources=[cite(second)],
+                             unit_sources=[cite("USD")]),
+            ])
+            with pytest.raises(ValueError, match="单位"):
+                ops.extract([Patch(address="Total", value=101, sources=[cite(first)],
+                                   derivation=derivation)])
+            assert store.artifacts(ws, ops.task) == []
     assert store.extractions(ws) == []
 
 
-@pytest.mark.parametrize("unit", ["USD", "$", "€"])
-def test_same_currency_arithmetic_retains_signed_inputs(tmp_path, unit):
-    first, second = f"{unit} 100", f"-{unit} 1"
-    _, _, ops = workspace(tmp_path, f"First: {first}; Second: {second}")
-    derivation = Derivation(operation="sum", output_unit=unit, inputs=[
-        NumericInput(value=100, unit=unit, sources=[cite(first)]),
-        NumericInput(value=-1, unit=unit, sources=[cite(second)]),
-    ])
-    result = ops.extract([Patch(address="Total", value=99, sources=[cite(first)],
-                                derivation=derivation)])
-    assert result["report"]["fields"][0]["value"] == 99
+def test_same_currency_arithmetic_retains_signed_inputs(tmp_path):
+    store = Store(tmp_path)
+    ws = store.create_workspace("Signed")["id"]
+    for unit in ("USD", "$", "€"):
+        first, second = f"{unit} 100", f"-{unit} 1"
+        task = store.create_task(ws, f"First: {first}; Second: {second}", None)["id"]
+        ops = DocumentTools(store, ws, task)
+        derivation = Derivation(operation="sum", output_unit=unit, inputs=[
+            NumericInput(value=100, unit=unit, sources=[cite(first)]),
+            NumericInput(value=-1, unit=unit, sources=[cite(second)]),
+        ])
+        result = ops.extract([Patch(address="Total", value=99, sources=[cite(first)],
+                                    derivation=derivation)])
+        assert result["report"]["fields"][0]["value"] == 99
 
 
 def test_batch_evidence_context_is_shared_only_within_a_call(tmp_path, monkeypatch):

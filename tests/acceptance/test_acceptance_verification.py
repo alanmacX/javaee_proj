@@ -21,7 +21,7 @@ from folio.documents.docx_read import target_text, word_targets
 from folio.documents.tables import generate_summary_table
 from folio.documents.word_text import apply_paragraph_style, set_east_asia_font
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_acceptance.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "verify_acceptance.py"
 SPEC = importlib.util.spec_from_file_location("acceptance_verification", SCRIPT)
 acceptance = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(acceptance)
@@ -239,9 +239,13 @@ def test_acceptance_executes_all_modules_and_validates_downloads(
     assert "验收通过" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize(
-    "failure",
-    [
+def test_acceptance_cli_exits_nonzero_on_required_failure(
+    acceptance_service,
+    tmp_path,
+    monkeypatch,
+    capsys,
+):
+    failures = [
         "classify",
         "fallback",
         "word",
@@ -265,23 +269,27 @@ def test_acceptance_executes_all_modules_and_validates_downloads(
         "body_spacing",
         "body_indent",
         "body_font",
-    ],
-)
-def test_acceptance_cli_exits_nonzero_on_required_failure(
-    acceptance_service,
-    tmp_path,
-    monkeypatch,
-    capsys,
-    failure,
-):
-    acceptance_service["failure"] = failure
-    monkeypatch.setattr(acceptance.httpx, "Client", lambda **kwargs: acceptance_service["client"])
-    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--output", str(tmp_path / "outputs")])
-    with pytest.raises(SystemExit) as error:
-        acceptance.main()
-    assert error.value.code not in (None, 0, "")
-    assert "验收失败" in str(error.value)
-    assert "验收通过" not in capsys.readouterr().out
+    ]
+    class _ReusableClient:
+        def __enter__(self):
+            return acceptance_service["client"]
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(acceptance.httpx, "Client", lambda **kwargs: _ReusableClient())
+    for index, failure in enumerate(failures):
+        acceptance_service["submitted"].clear()
+        acceptance_service["downloaded"].clear()
+        acceptance_service["failure"] = failure
+        monkeypatch.setattr(
+            sys, "argv", [str(SCRIPT), "--output", str(tmp_path / f"outputs_{index}")]
+        )
+        with pytest.raises(SystemExit) as error:
+            acceptance.main()
+        assert error.value.code not in (None, 0, ""), failure
+        assert "验收失败" in str(error.value), failure
+        assert "验收通过" not in capsys.readouterr().out, failure
 
 
 def test_acceptance_rejects_task_above_latency_limit(acceptance_service, monkeypatch):
@@ -300,7 +308,12 @@ def test_acceptance_preparation_uses_real_seed_documents_and_classification(tmp_
             self.names = []
 
         def invoke(self, prompt):
-            self.names.append(json.loads(prompt.split("资料：", 1)[1])["name"])
+            text = (
+                prompt
+                if isinstance(prompt, str)
+                else "\n".join(getattr(m, "content", str(m)) for m in prompt)
+            )
+            self.names.append(json.loads(text.split("资料：", 1)[1])["name"])
             if fallback:
                 raise TimeoutError("offline failure")
             return AIMessage(
@@ -333,9 +346,8 @@ def test_acceptance_preparation_uses_real_seed_documents_and_classification(tmp_
         assert len(model.names) == 6
 
 
-@pytest.mark.parametrize(
-    "actual,expected,numeric",
-    [
+def test_accuracy_numeric_and_identifier_rules():
+    for actual, expected, numeric in [
         ("194", "94", True),
         ("195", "95", True),
         ("112000", "12000", True),
@@ -347,30 +359,23 @@ def test_acceptance_preparation_uses_real_seed_documents_and_classification(tmp_
         ("013851902301", "13851902301", False),
         ("13851902301 extra", "13851902301", False),
         ("00012", "0012", False),
-    ],
-)
-def test_accuracy_does_not_count_wrong_numeric_or_identifier_substrings(actual, expected, numeric):
-    with pytest.raises(acceptance.AcceptanceFailure, match="准确率低于"):
+    ]:
+        with pytest.raises(acceptance.AcceptanceFailure, match="准确率低于"):
+            acceptance.check_accuracy(
+                [{"address": "A1", "text": actual}],
+                {"A1": expected},
+                "严格字段",
+                1.0,
+                numbers={"A1"} if numeric else (),
+            )
+    for actual, expected in [("94.0", "94"), (" 12,000.00 ", "12000"), ("9.4e1", "94")]:
         acceptance.check_accuracy(
             [{"address": "A1", "text": actual}],
             {"A1": expected},
-            "严格字段",
+            "数值字段",
             1.0,
-            numbers={"A1"} if numeric else (),
+            numbers={"A1"},
         )
-
-
-@pytest.mark.parametrize(
-    "actual,expected", [("94.0", "94"), (" 12,000.00 ", "12000"), ("9.4e1", "94")]
-)
-def test_accuracy_normalizes_numeric_formats(actual, expected):
-    acceptance.check_accuracy(
-        [{"address": "A1", "text": actual}],
-        {"A1": expected},
-        "数值字段",
-        1.0,
-        numbers={"A1"},
-    )
 
 
 def test_only_explicit_descriptive_fields_allow_fragment_matching():

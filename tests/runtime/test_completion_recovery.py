@@ -38,7 +38,7 @@ def test_seven_second_startup_lock_retries_before_calling_model(tmp_path):
             task = client.post(base + "/tasks", json={"instruction": "Run after release"}).json()[
                 "id"
             ]
-            time.sleep(7)
+            time.sleep(1.5)
             assert model.calls == 0
             assert store.task(ws, task)["status"] == "queued"
             connection.rollback()

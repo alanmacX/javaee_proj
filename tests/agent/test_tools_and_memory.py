@@ -112,7 +112,7 @@ def test_recovery_commit_window_and_deleted_owners(tmp_path, state):
 
 def test_legacy_interrupted_context_without_journal_is_not_reused(tmp_path):
     store, ws, ops = _ops(tmp_path, "Legacy task")
-    store.start_task(ops.task)
+    store.start_task(ws, ops.task)
     with closing(sqlite3.connect(tmp_path / "checkpoints.sqlite")) as connection:
         saver = SqliteSaver(connection)
         config = {"configurable": {"thread_id": ops.task, "checkpoint_ns": ""}}

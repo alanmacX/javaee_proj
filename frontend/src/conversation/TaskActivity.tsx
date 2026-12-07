@@ -110,9 +110,11 @@ function Reference({
         })
       }
     >
-      {name}
-      {reference.address && ` · ${addressLabel(reference.address)}`}
-      <ChevronRight size="var(--icon-sm)" />
+      <span>
+        {name}
+        {reference.address && ` · ${addressLabel(reference.address)}`}
+      </span>
+      <ChevronRight size="var(--icon-sm)" aria-hidden="true" />
     </button>
   );
 }
@@ -121,8 +123,6 @@ function StepDetails({
   step,
   scope,
   active,
-  stepNumber,
-  retryNumber,
   openPreview,
   linksReady,
   taskStatus,
@@ -130,8 +130,6 @@ function StepDetails({
   step: ActivityStep;
   scope: WorkspaceScope;
   active: boolean;
-  stepNumber: number;
-  retryNumber?: number;
   openPreview: OpenPreview;
   linksReady: boolean;
   taskStatus: Task["status"];
@@ -165,43 +163,74 @@ function StepDetails({
   const error = payload.error_info;
   const retryOf = payload.retry_of;
   const resolved = receipt?.resolved_this_run ?? [];
+  const name = step.event.payload.name;
+  const legacySearchCount =
+    name === "search_sources"
+      ? payload.summary?.match(/^已读取 (\d+) 项$/)?.[1]
+      : undefined;
+  const summary = legacySearchCount === undefined
+    ? payload.summary
+    : legacySearchCount === "0"
+      ? "未找到匹配位置"
+      : `命中 ${legacySearchCount} 处`;
+  const actor =
+    payload.actor && payload.actor !== "folio"
+      ? agentNames[payload.actor] || payload.actor
+      : undefined;
+  const elapsed = duration(payload.duration_ms);
+  const heading = (
+    <>
+      {failed ? (
+        <X size="var(--icon-sm)" aria-hidden="true" />
+      ) : step.outcome ? (
+        <Check size="var(--icon-sm)" role="img" aria-label="成功" />
+      ) : step.event.kind === "delegation" ? (
+        <BrainCircuit size="var(--icon-sm)" aria-hidden="true" />
+      ) : active ? (
+        <LoaderCircle size="var(--icon-sm)" className="spin" aria-hidden="true" />
+      ) : (
+        <Circle size="var(--icon-sm)" aria-hidden="true" />
+      )}
+      <span className="activity-step-name">
+        <strong>{actionName(step)}</strong>
+        {summary && <span className="activity-step-note">{summary}</span>}
+        {actor && <span className="activity-step-note">{actor}</span>}
+      </span>
+      <small className="activity-step-state">
+        {status !== "成功" && status}
+        {retryOf && ` · 重试（第 ${payload.attempt ?? 2} 次尝试）`}
+        {elapsed && ` ${elapsed}`}
+      </small>
+    </>
+  );
+  const className = `activity-step${failed ? " activity-error" : ""}`;
+  const hasDetails =
+    references.length ||
+    payload.validation?.length ||
+    receipt ||
+    error ||
+    payload.error ||
+    typeof payload.written_count === "number";
+  if (!hasDetails) {
+    return (
+      <div className={className}>
+        <div className="activity-step-heading">{heading}</div>
+      </div>
+    );
+  }
   return (
-    <details className={`activity-step${failed ? " activity-error" : ""}`}>
-      <summary>
-        {failed ? (
-          <X size="var(--icon-sm)" />
-        ) : step.outcome ? (
-          <Check size="var(--icon-sm)" />
-        ) : step.event.kind === "delegation" ? (
-          <BrainCircuit size="var(--icon-sm)" />
-        ) : active ? (
-          <LoaderCircle size="var(--icon-sm)" className="spin" />
-        ) : (
-          <Circle size="var(--icon-sm)" />
-        )}
-        <span className="activity-step-name">
-          {stepNumber}. {actionName(step)}
-        </span>
-        <span className="activity-step-state">{status}</span>
-        {retryOf && (
-          <span className="type-pill">
-            重试{payload.attempt ? ` ${payload.attempt}` : ""}
-          </span>
-        )}
-        <small>{duration(payload.duration_ms)}</small>
+    <details className={className}>
+      <summary className="activity-step-heading">
+        {heading}
+        <ChevronRight
+          className="activity-disclosure"
+          size="var(--icon-sm)"
+          aria-hidden="true"
+        />
       </summary>
       <div className="activity-step-content">
         {typeof payload.written_count === "number" && (
           <p>实际写入 {payload.written_count} 处。</p>
-        )}
-        {payload.actor && payload.actor !== "folio" && (
-          <p>执行者：{agentNames[payload.actor] || payload.actor}</p>
-        )}
-        {retryOf && (
-          <p>
-            这是{retryNumber ? `第 ${retryNumber} 步` : "此前失败操作"}
-            的后续重试。
-          </p>
         )}
         {(error || payload.error) && (
           <section className="activity-error-detail" aria-label="校验错误">
@@ -247,7 +276,10 @@ function StepDetails({
           </section>
         )}
         {!!references.length && (
-          <div className="activity-references" aria-label="本步文件与位置">
+          <div
+            className={`activity-references${name === "search_sources" ? " activity-search-results" : ""}`}
+            aria-label={name === "search_sources" ? "检索命中位置" : "本步文件与位置"}
+          >
             {references.map((reference, index) => (
               <Reference
                 key={`${reference.kind}-${reference.id}-${reference.address}-${index}`}
@@ -257,6 +289,11 @@ function StepDetails({
                 ready={linksReady}
               />
             ))}
+            {(payload.hit_count ?? 0) > references.length && (
+              <small className="activity-unavailable">
+                显示前 {references.length} 处
+              </small>
+            )}
           </div>
         )}
         {!!payload.validation?.length && (
@@ -324,13 +361,6 @@ function StepDetails({
             )}
           </section>
         )}
-        {!references.length &&
-          !payload.validation?.length &&
-          !receipt &&
-          !error &&
-          !payload.error && (
-            <p className="form-note">此步骤未记录额外的位置或核验明细。</p>
-          )}
       </div>
     </details>
   );
@@ -360,9 +390,6 @@ export function TaskActivity({
     (step) => step.event.kind === "tool_start" && !step.outcome,
   );
   const current = pending.at(-1);
-  const positions = new Map(
-    steps.map((step, index) => [step.event.payload.call_id, index + 1]),
-  );
   const summaries = rows.filter(
     (event) =>
       event.kind === "model_summary" &&
@@ -403,14 +430,10 @@ export function TaskActivity({
         )}
       </summary>
       <div>
-        {steps.map((step, index) => (
+        {steps.map((step) => (
           <StepDetails
             key={step.event.seq}
             step={step}
-            stepNumber={index + 1}
-            retryNumber={positions.get(
-              step.event.payload.retry_of || step.outcome?.payload.retry_of,
-            )}
             scope={scope}
             active={active}
             openPreview={openPreview}
