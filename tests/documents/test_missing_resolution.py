@@ -16,25 +16,19 @@ def _session(tmp_path, suffix, *, conflict=None, unbound=False):
         document = Workbook()
         document.active.append(["{{name}}", "{{dept}}", "{{office}}"])
         addresses = ["Sheet!A1", "Sheet!B1", "Sheet!C1"]
-    elif suffix == "docx":
+    else:
         document = Document()
         row = document.add_table(rows=1, cols=3).rows[0]
         for cell, text in zip(row.cells, ["{{name}}", "{{dept}}", "{{office}}"], strict=True):
             cell.text = text
         addresses = [f"table:0/row:0/cell:{column}" for column in range(3)]
-    else:
-        document = None
-        addresses = [f"line:{row}/offset:0" for row in range(3)]
-    if document is not None:
-        stream = BytesIO()
-        document.save(stream)
-        contents = stream.getvalue()
-    else:
-        contents = b"Name: {{name}}\r\nDept: {{dept}}\r\nOffice: {{office}}\r\n"
+    stream = BytesIO()
+    document.save(stream)
+    contents = stream.getvalue()
     store = Store(tmp_path / "data")
     workspace = store.create_workspace("Resolution")["id"]
     conversation = store.create_conversation(workspace, "Forms")["id"]
-    template = store.add_document(workspace, f"Form.{suffix}", "source", contents)
+    template = store.add_document(workspace, f"Form.{suffix}", "template", contents)
     task = store.create_task(workspace, "Name Alpha; Dept Science", None, conversation)["id"]
     item = MissingItem(
         description="Contact decision",
@@ -98,8 +92,7 @@ def _values(path):
     [
         ("xlsx", "instruction", "current_instruction"),
         ("docx", "selected", "selected_supplement"),
-        ("txt", "adopted", "verified_current_source"),
-        ("md", "instruction", "current_instruction"),
+        ("xlsx", "adopted", "verified_current_source"),
     ],
 )
 def test_verified_current_write_resolves_old_item_even_when_missing_is_omitted(
@@ -152,8 +145,8 @@ def test_verified_current_write_resolves_old_item_even_when_missing_is_omitted(
     [
         ("xlsx", "outside_selection"),
         ("docx", "unsupported_value"),
-        ("txt", "historical_instruction"),
-        ("md", "unbound"),
+        ("xlsx", "historical_instruction"),
+        ("docx", "unbound"),
         ("xlsx", "conflict"),
     ],
 )
@@ -190,7 +183,7 @@ def test_untrusted_unbound_or_conflicting_items_cannot_be_hidden_by_empty_list(
     result = ops.fill(
         template,
         [_patch(addresses[1], value, sources=citations)],
-        missing=[],
+        missing_items=[],
         base_artifact_id=first["artifact_id"],
     )
     assert result["report"]["missing"] == ["Contact decision"]
@@ -198,7 +191,7 @@ def test_untrusted_unbound_or_conflicting_items_cannot_be_hidden_by_empty_list(
     assert result["report"]["missing_targets"] == first["report"]["missing_targets"]
 
 
-@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt"])
+@pytest.mark.parametrize("suffix", ["xlsx", "docx"])
 def test_explicit_conflict_clear_still_requires_a_verified_write_and_final_file(tmp_path, suffix):
     store, workspace, conversation, template, first, addresses, _ = _session(
         tmp_path, suffix, conflict=True
@@ -253,21 +246,20 @@ def test_notices_and_resolution_history_are_distinct_from_current_report(tmp_pat
     assert bool(final["report"]["resolved_this_run"]) is same_task
 
 
-@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt"])
+@pytest.mark.parametrize("suffix", ["xlsx", "docx"])
 def test_first_binding_returns_real_slot_diagnostics_and_does_not_publish_failure(tmp_path, suffix):
     store, workspace, conversation, template, first, addresses, _ = _session(tmp_path, suffix)
     ops = _ops(store, workspace, conversation, template)
     outputs = set((store.root / workspace / "outputs").iterdir())
     cases = [
         (
-            {"missing": ["Phone"], "missing_targets": {"Different key": []}},
-            "missing_key_mismatch",
-            "missing_targets",
-        ),
-        (
             {
-                "missing": ["Phone"],
-                "missing_targets": {"Phone": [{"address": addresses[1], "placeholder": "Dept"}]},
+                "missing_items": [
+                    MissingItem(
+                        description="Phone",
+                        targets=[MissingTarget(address=addresses[1], placeholder="Dept")],
+                    )
+                ]
             },
             "missing_placeholder_format",
             "placeholder",
@@ -307,12 +299,8 @@ def test_first_binding_returns_real_slot_diagnostics_and_does_not_publish_failur
             )
         details = error.value.details
         assert details["code"] == code and details["path"][-1] == final_path
-        if code == "missing_key_mismatch":
-            assert details["received_keys"] == ["Different key"] and details["allowed"] == ["Phone"]
-        else:
-            assert details["slots"] == [{"slot_index": 0, "placeholder": "{{dept}}"}]
-            if "missing_items" in arguments:
-                assert details["path"][:4] == ["missing_items", 0, "targets", 0]
+        assert details["slots"] == [{"slot_index": 0, "placeholder": "{{dept}}"}]
+        assert details["path"][:4] == ["missing_items", 0, "targets", 0]
         assert store.artifacts(workspace, ops.task) == []
         assert set((store.root / workspace / "outputs").iterdir()) == outputs
 
@@ -375,16 +363,11 @@ def test_validated_numeric_derivation_can_resolve_without_output_number_in_quote
     assert result["report"]["resolved_this_run"][0]["method"] == "current_instruction"
 
 
-@pytest.mark.parametrize("suffix", ["xlsx", "docx", "txt"])
+@pytest.mark.parametrize("suffix", ["xlsx", "docx"])
 def test_first_binding_rejects_well_formed_but_nonexistent_addresses(tmp_path, suffix):
     store, workspace, conversation, template, first, addresses, _ = _session(tmp_path, suffix)
     ops = _ops(store, workspace, conversation, template)
-    phantom = {
-        "xlsx": "Sheet!Z999",
-        "docx": "paragraph:999",
-        "txt": "line:999/offset:0",
-        "md": "line:999/offset:0",
-    }[suffix]
+    phantom = {"xlsx": "Sheet!Z999", "docx": "paragraph:999"}[suffix]
     with pytest.raises(DocumentValidationError) as error:
         ops.fill(
             template,
@@ -451,18 +434,9 @@ def test_repeated_word_slots_require_real_original_index_in_missing_items(tmp_pa
     assert result["report"]["missing_targets"]["Office"][0]["slot_index"] == 1
 
 
-def test_single_list_contract_rejects_mixed_or_duplicate_descriptions(tmp_path):
-    store, workspace, conversation, template, first, addresses, _ = _session(tmp_path, "txt")
+def test_single_list_contract_rejects_duplicate_descriptions(tmp_path):
+    store, workspace, conversation, template, first, addresses, _ = _session(tmp_path, "xlsx")
     ops = _ops(store, workspace, conversation, template)
-    with pytest.raises(DocumentValidationError) as error:
-        ops.fill(
-            template,
-            [_patch(addresses[1], "Science")],
-            missing=[],
-            missing_items=[],
-            base_artifact_id=first["artifact_id"],
-        )
-    assert error.value.details["code"] == "mixed_missing_contracts"
     with pytest.raises(DocumentValidationError) as error:
         ops.fill(
             template,
@@ -482,12 +456,11 @@ def test_different_current_source_quotes_do_not_silently_resolve_a_text_conflict
     result = ops.fill(
         template,
         [_patch(addresses[1], "Science", sources=[*science, *engineering])],
-        missing=[],
+        missing_items=[],
         base_artifact_id=first["artifact_id"],
     )
     assert result["report"]["missing"] == ["Contact decision"]
     assert not result["report"]["resolved_this_run"]
-
 
 
 @pytest.mark.parametrize(
@@ -495,10 +468,9 @@ def test_different_current_source_quotes_do_not_silently_resolve_a_text_conflict
     [
         ("xlsx", "contact", "9123456", "9123456", "9123456", True),
         ("docx", "identifier", "9123456", "123456", "9123456", False),
-        ("txt", "", "9123456", "912345", "9123456", False),
-        ("md", "contact", "-12345", "-12345", "-12345", True),
+        ("xlsx", "", "9123456", "912345", "9123456", False),
+        ("docx", "contact", "-12345", "-12345", "-12345", True),
         ("xlsx", "contact", "-12345", "12345", "-12345", False),
-        ("docx", "identifier", "9123456", "123456", "123456", False),
     ],
 )
 def test_text_resolution_requires_whole_original_tokens(
@@ -517,7 +489,7 @@ def test_text_resolution_requires_whole_original_tokens(
     result = ops.fill(
         template,
         [Patch(address=addresses[1], value=written_value, data_type=data_type, sources=citations)],
-        missing=[],
+        missing_items=[],
         base_artifact_id=first["artifact_id"],
     )
     assert (

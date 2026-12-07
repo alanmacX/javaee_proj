@@ -91,8 +91,12 @@ def test_original_slot_indexes_survive_fill_continuation_and_manual_revision(tmp
         first = ops.fill(
             template["id"],
             [_patch(address, "Alice", 0)],
-            missing=["Student ID"],
-            missing_targets={"Student ID": [{"address": address, "slot_index": 1}]},
+            missing_items=[
+                {
+                    "description": "Student ID",
+                    "targets": [{"address": address, "slot_index": 1}],
+                }
+            ],
         )
         store.finish_task(workspace, task, "completed")
         first_report = first["report"]
@@ -122,7 +126,7 @@ def test_original_slot_indexes_survive_fill_continuation_and_manual_revision(tmp
         second = continuation.fill(
             template["id"],
             [_patch(address, "00124", 1)],
-            missing=[],
+            missing_items=[],
             base_artifact_id=first["artifact_id"],
         )
         store.finish_task(workspace, next_task, "completed")

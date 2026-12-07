@@ -25,7 +25,6 @@ from folio.documents.slots import (
     slot_span,
     writable,
 )
-from folio.documents.xlsx_cache import preserve_formula_caches
 from folio.documents.xlsx_read import (
     EXCEL_ADDR_RE,
     EXCEL_COLUMNS,
@@ -525,8 +524,6 @@ def write_xlsx(
         book.calculation.fullCalcOnLoad = True
         book.calculation.forceFullCalc = True
         book.save(target)
-
-    preserve_formula_caches(source, target, expected)
 
     verified = load_workbook(target, rich_text=True)
     try:

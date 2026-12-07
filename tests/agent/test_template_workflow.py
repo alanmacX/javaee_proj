@@ -141,7 +141,6 @@ def test_one_request_fills_multiple_formats(tmp_path, select_template):
         files = [
             ("登记.xlsx", template(".xlsx"), "登记表!B1"),
             ("回执.docx", template(".docx"), "table:0/row:0/cell:1"),
-            ("回执.txt", "姓名：\r\n固定说明保留\r\n".encode("gb18030"), "line:0/offset:0"),
         ]
         calls = []
         for index, (name, content, address) in enumerate(files):
@@ -158,7 +157,7 @@ def test_one_request_fills_multiple_formats(tmp_path, select_template):
                     "id": str(index),
                     "args": {
                         "template_id": document,
-                        "missing": [],
+                        "missing_items": [],
                         "patches": [
                             {
                                 "address": address,
@@ -176,20 +175,18 @@ def test_one_request_fills_multiple_formats(tmp_path, select_template):
                 }
             )
         model.responses = [AIMessage(content="", tool_calls=calls), AIMessage(content="填完了。")]
-        request = {"instruction": "把登记表和两份回执都填一下，姓名写程曦。"}
+        request = {"instruction": "把登记表和回执都填一下，姓名写程曦。"}
         if select_template:
             request["template_id"] = calls[0]["args"]["template_id"]
         response = client.post(base + "/tasks", json=request)
         assert response.status_code == 202, response.text
         task = wait_task(client, base, response.json()["id"])
         assert task["status"] == "completed"
-        assert len(task["artifacts"]) == 3
+        assert len(task["artifacts"]) == 2
         for artifact in task["artifacts"]:
             assert artifact["report"]["patches"][0]["sources"][0]["document_id"] == "task_input"
             data = client.get(artifact["download_url"]).content
-            if artifact["name"].endswith(".txt"):
-                assert data.decode("gb18030") == "姓名：程曦\r\n固定说明保留\r\n"
-            elif artifact["name"].endswith(".docx"):
+            if artifact["name"].endswith(".docx"):
                 assert Document(io.BytesIO(data)).tables[0].cell(0, 1).text == "程曦"
             else:
                 book = load_workbook(io.BytesIO(data))

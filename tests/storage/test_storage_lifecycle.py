@@ -4,6 +4,7 @@ from threading import Barrier, Event
 from time import monotonic, sleep
 
 import pytest
+from docx import Document
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from openpyxl import load_workbook
@@ -65,26 +66,6 @@ def test_extraction_api_and_export_identify_the_source_instruction(tmp_path):
         assert client.get(f"/api/workspaces/{foreign}/extractions").json() == []
 
 
-def test_old_extractions_and_conversations_upgrade_without_inventing_provenance(tmp_path):
-    store = Store(tmp_path)
-    workspace, first, second, _ = _extracted_history(store)
-    with store.connect() as conn:
-        conn.execute("ALTER TABLE extractions DROP COLUMN source_task_id")
-        conn.execute("DROP INDEX conversations_by_origin")
-        conn.execute("ALTER TABLE conversations DROP COLUMN origin_task_id")
-        conn.execute("DROP TABLE pending_task_completions")
-    app = create_app(Settings(data_dir=tmp_path))
-    with TestClient(app) as client:
-        [record] = client.get(f"/api/workspaces/{workspace}/extractions").json()
-        assert record["source_task_id"] is None
-        assert record["task_id"] == second and second != first
-        assert app.state.store.conversations(workspace)[0]["origin_task_id"] is None
-        assert app.state.store.pending_task_completion(workspace, second) is None
-        exported = _export_row(client, workspace)
-        assert exported["来源任务"] == "轮次未知"
-        assert exported["来源文件"] == "历史指令（轮次未知）"
-
-
 def test_unthreaded_artifact_can_be_claimed_once_and_continued_through_api(tmp_path):
     model = ScriptedModel(model="offline", api_key="dummy", responses=[])
     app = create_app(Settings(data_dir=tmp_path), model)
@@ -92,11 +73,15 @@ def test_unthreaded_artifact_can_be_claimed_once_and_continued_through_api(tmp_p
         store = app.state.store
         workspace = store.create_workspace("Unthreaded")["id"]
         foreign = store.create_workspace("Other")["id"]
-        template = store.add_document(workspace, "Form.txt", "source",
-                                      b"Name: {{name}}\nRole: {{role}}\n")["id"]
+        doc = Document()
+        doc.add_paragraph("Name: {{name}}")
+        doc.add_paragraph("Role: {{role}}")
+        raw = io.BytesIO()
+        doc.save(raw)
+        template = store.add_document(workspace, "Form.docx", "template", raw.getvalue())["id"]
         first = store.create_task(workspace, "Name Maple", None)["id"]
         result = DocumentTools(store, workspace, first).fill(template, [
-            Patch(address="line:0/offset:0", value="Maple", sources=[_instruction("Maple")])
+            Patch(address="paragraph:0", value="Maple", sources=[_instruction("Maple")])
         ])
         store.finish_task(workspace, first, "completed")
         artifact = result["artifact_id"]
@@ -121,7 +106,7 @@ def test_unthreaded_artifact_can_be_claimed_once_and_continued_through_api(tmp_p
         assert store.recent_artifacts(workspace, conversation)[0]["id"] == artifact
         model.responses = [call("fill_template", {
             "template_id": template,
-            "patches": [{"address": "line:1/offset:0", "value": "Clerk",
+            "patches": [{"address": "paragraph:1", "value": "Clerk",
                          "sources": [_instruction("Clerk").model_dump()]}],
         }, 1), AIMessage(content="Completed")]
         queued = client.post(base + "/tasks", json={
@@ -133,7 +118,8 @@ def test_unthreaded_artifact_can_be_claimed_once_and_continued_through_api(tmp_p
         assert final["status"] == "completed", final
         [output] = final["artifacts"]
         downloaded = client.get(output["download_url"])
-        assert downloaded.text == "Name: Maple\nRole: Clerk\n"
+        paragraphs = [p.text for p in Document(io.BytesIO(downloaded.content)).paragraphs]
+        assert paragraphs == ["Name: Maple", "Role: Clerk"]
         next_claim = client.post(f"{base}/artifacts/{output['id']}/conversation").json()
         assert next_claim["id"] == conversation
         derived_task = store.create_task(workspace, "Use the original name", None,

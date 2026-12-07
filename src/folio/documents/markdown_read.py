@@ -1,7 +1,7 @@
 import re
 from pathlib import Path
 
-from folio.documents.text import read_text, text_form_structure
+from folio.documents.text import read_text
 
 _HEADING = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*)|[ \t]*)$")
 _FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
@@ -110,7 +110,7 @@ def read_markdown(path: Path, add) -> None:
 
 
 def markdown_structure(path: Path) -> dict:
-    """Return parsed Markdown headings, tables, and fillable text slots."""
+    """Return parsed Markdown headings and tables."""
     blocks: list[dict] = []
     read_markdown(path, lambda address, text: blocks.append({"address": address, "text": text}))
 
@@ -141,5 +141,4 @@ def markdown_structure(path: Path) -> dict:
     return {
         "headings": headings,
         "tables": tables,
-        "text_slots": text_form_structure(path),
     }

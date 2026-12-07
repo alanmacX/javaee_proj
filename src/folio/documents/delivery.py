@@ -11,11 +11,10 @@ from openpyxl.utils import get_column_letter
 
 from folio.documents.docx_read import target_text, word_slot_spans, word_targets
 from folio.documents.slots import placeholder_spans
-from folio.documents.text import read_text
 from folio.documents.xlsx_read import read_xlsx_rows
 
 DELIVERY_SCAN_VERSION = 1
-DELIVERY_FORMATS = {".xlsx", ".docx", ".txt", ".md"}
+DELIVERY_FORMATS = {".xlsx", ".docx"}
 MAX_PLACEHOLDER_DETAILS = 200
 
 
@@ -33,10 +32,6 @@ def _texts(path):
                         value = metadata["raw_value"]
                         if isinstance(value, str) and metadata["cell_type"] != "f":
                             yield f"{sheet.title}!{get_column_letter(col)}{row}", value
-    elif suffix in {".txt", ".md"}:
-        text, _ = read_text(path)
-        for row, line in enumerate(text.splitlines()):
-            yield f"line:{row}/offset:0", line
 
 
 def _stable_spans(original, current, patches, spans=None):
@@ -91,11 +86,7 @@ def inspect_delivery(path: Path, report, *, original=None):
             originals = dict(_texts(original))
     previous = defaultdict(list)
     for patch in report.get("patches") or ():
-        address = patch["address"]
-        if path.suffix.lower() in {".txt", ".md"} and "/slot:" in address:
-            address, _, index = address.rpartition("/slot:")
-            patch = {**patch, "slot_index": int(index)}
-        previous[address].append(patch)
+        previous[patch["address"]].append(patch)
     targets = report.get("missing_targets") or {}
     raw_docx_texts = (
         {addr: item.text for addr, item in word_targets(Document(path))}
@@ -118,16 +109,10 @@ def inspect_delivery(path: Path, report, *, original=None):
             if index is not None and index in filled_indices:
                 continue
             count += 1
-            target_address = address
-            if (
-                path.suffix.lower() in {".txt", ".md"} and index is not None
-                and len(stable) > 1
-            ):
-                target_address = f"{address}/slot:{index}"
             for item, positions in targets.items():
                 for position in positions:
                     target = {"address": position} if isinstance(position, str) else position
-                    if target.get("address") not in {address, target_address}:
+                    if target.get("address") != address:
                         continue
                     if target.get("placeholder") and target["placeholder"] != marker:
                         continue
@@ -136,8 +121,8 @@ def inspect_delivery(path: Path, report, *, original=None):
                     covered.add(item)
             if len(remaining) < MAX_PLACEHOLDER_DETAILS:
                 remaining.append({
-                    "address": target_address, "placeholder": marker, "occurrence": occurrence,
-                    "label": f"{target_address} · {marker[:80]}",
+                    "address": address, "placeholder": marker, "occurrence": occurrence,
+                    "label": f"{address} · {marker[:80]}",
                     "text": scan_text[max(0, start - 40):min(end + 40, start + 240)],
                     **({"slot_index": index} if index is not None else {}),
                 })

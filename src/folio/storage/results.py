@@ -260,14 +260,6 @@ class ResultRecords:
                 (json.dumps(items, ensure_ascii=False), workspace, job_id),
             )
 
-    def migration_review(self, workspace: str):
-        self.workspace(workspace)
-        with self.connect() as conn:
-            return [dict(row) for row in conn.execute(
-                "SELECT kind,target,action,created_at FROM migration_review WHERE workspace=? "
-                "ORDER BY created_at,kind,target", (workspace,),
-            )]
-
     def artifact_summaries(self, workspace: str, task_ids: list[str]):
         if not task_ids:
             return []

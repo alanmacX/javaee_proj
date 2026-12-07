@@ -245,16 +245,12 @@ def test_upload_crash_recovery_removes_only_unregistered_managed_files(tmp_path,
             assert conn.execute("SELECT count(*) FROM pending_document_imports").fetchone()[0] == 0
 
 
-def test_legacy_task_schema_migrates_and_seed_default_stays_on_sample(tmp_path):
+def test_seed_default_stays_on_sample(tmp_path):
     store = Store(tmp_path)
-    workspace = store.create_workspace("Legacy")["id"]
+    workspace = store.create_workspace("Seed")["id"]
     task = store.create_task(workspace, "Old", None)["id"]
     store.finish_task(workspace, task, "completed")
     custom = store.add_document(workspace, "custom-form.xlsx", "template", template(".xlsx"))
-    with store.connect() as conn:
-        conn.execute("ALTER TABLE tasks DROP COLUMN supplementary_document_ids")
-        conn.execute("DROP TABLE task_operations")
-        conn.execute("DROP TABLE pending_document_imports")
     with TestClient(create_app(Settings(data_dir=tmp_path))) as client:
         assert client.get(f"/api/workspaces/{workspace}/tasks/{task}").json()[
             "supplementary_document_ids"

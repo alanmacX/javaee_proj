@@ -1,14 +1,9 @@
-import json
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from pathlib import Path
 from threading import Barrier
 
 import pytest
 from fastapi.testclient import TestClient
-from langgraph.checkpoint.base import empty_checkpoint
-from langgraph.checkpoint.sqlite import SqliteSaver
 
 from folio.api import create_app
 from folio.campus_seed import seed_campus_workspace
@@ -134,58 +129,6 @@ def test_invalid_settings_do_not_echo_sensitive_input(tmp_path, method, url, sec
     assert error["loc"] == ["body", "api_key"]
     assert set(error) == {"type", "loc", "msg"}
     assert not (tmp_path / "provider.json").exists()
-
-
-def test_legacy_upgrade_reviews_failed_ledger_and_cleans_orphans_only(tmp_path):
-    store = Store(tmp_path)
-    workspace = store.create_workspace("Legacy")["id"]
-    other = store.create_workspace("Other")["id"]
-    conversation = store.create_conversation(workspace, "Existing")["id"]
-    task = store.create_task(workspace, "Existing task", None, conversation)["id"]
-    store.finish_task(workspace, task, "failed")
-    output = tmp_path / workspace / "outputs" / "orphan.txt"
-    output.parent.mkdir(parents=True)
-    output.write_text("legacy", encoding="utf-8")
-    with store.connect() as conn:
-        conn.execute("DROP INDEX pending_extractions_by_task")
-        conn.execute("ALTER TABLE extractions DROP COLUMN pending")
-        conn.execute("ALTER TABLE tasks DROP COLUMN base_artifact_id")
-        conn.execute("ALTER TABLE tasks DROP COLUMN allow_memory")
-        conn.execute("DROP TABLE document_operations")
-        conn.execute("DROP TABLE migration_review")
-        conn.execute(
-            "INSERT INTO extractions(id,workspace,task_id,artifact_id,field_name,field_value,"
-            "document_id,document_name,address,quote) VALUES('review',?,?, 'old',"
-            "'count','7','d','source','line:1','7')", (workspace, task),
-        )
-        conn.execute(
-            "INSERT INTO artifacts VALUES('orphan',?,'deleted-task','orphan.txt',?,'{}')",
-            (workspace, str(output)),
-        )
-    with closing(sqlite3.connect(tmp_path / "checkpoints.sqlite")) as conn:
-        saver = SqliteSaver(conn)
-        for thread in (conversation, "deleted-conversation"):
-            saver.put(
-                {"configurable": {"thread_id": thread, "checkpoint_ns": ""}},
-                empty_checkpoint(), {"source": "input", "step": -1, "parents": {}}, {},
-            )
-    with TestClient(create_app(Settings(data_dir=tmp_path))) as client:
-        migrated = Store(tmp_path)
-        assert [row["id"] for row in migrated.extractions(workspace)] == ["review"]
-        assert migrated.task(workspace, task)["allow_memory"] == 0
-        assert migrated.task(workspace, task)["base_artifact_id"] is None
-        assert not output.exists()
-        assert client.get(f"/api/workspaces/{workspace}/artifacts/orphan").status_code == 404
-        reviews = client.get(f"/api/workspaces/{workspace}/migration-review").json()
-        assert {item["target"] for item in reviews} == {"review", "orphan"}
-        assert client.get(f"/api/workspaces/{other}/migration-review").json() == []
-        assert client.get("/api/workspaces/unknown/migration-review").status_code == 404
-    with closing(sqlite3.connect(tmp_path / "checkpoints.sqlite")) as conn:
-        remaining = {row[0] for row in conn.execute("SELECT DISTINCT thread_id FROM checkpoints")}
-    assert remaining == {conversation}
-    manifest = json.loads((tmp_path / "migration-review.json").read_text(encoding="utf-8"))
-    assert any(row["target"] == "deleted-conversation" for row in manifest)
-    assert all("quote" not in row and "field_value" not in row for row in manifest)
 
 
 def test_continuation_base_and_running_tasks_are_workspace_scoped(tmp_path):

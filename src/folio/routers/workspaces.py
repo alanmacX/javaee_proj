@@ -42,8 +42,3 @@ def search(workspace: str, runtime: RuntimeDep, q: str = "", limit: int = 10):
 def seed_workspace(workspace: str, runtime: RuntimeDep):
     runtime.store.workspace(workspace)
     return seed_campus_workspace(runtime.store, workspace)
-
-
-@router.get("/api/workspaces/{workspace}/migration-review")
-def migration_review(workspace: str, runtime: RuntimeDep):
-    return runtime.store.migration_review(workspace)

@@ -8,7 +8,7 @@ from workflow_support import ScriptedModel, call, wait_task
 
 from folio.api import create_app
 from folio.config import Settings
-from folio.deepseek_chat import DeepSeekChat
+from folio.openai_chat import OpenAICompatibleChat
 from folio.services.trace import provider_public_summary
 from folio.store import Store
 from folio.tools import DocumentTools
@@ -63,24 +63,24 @@ def test_registered_tool_errors_are_actual_error_messages_with_repair_details(tm
 
     first, payload = invoke(
         {
-            "missing": ["Contact needed"],
-            "missing_targets": {
-                "Contact": [{"address": "Sheet!C9"}],
-            },
+            "missing_items": [
+                {"description": "Contact needed", "targets": [{"address": "Sheet!C9"}]},
+                {"description": "Contact needed", "targets": [{"address": "Sheet!C9"}]},
+            ],
         },
         1,
     )
     assert first.status == "error"
-    assert payload["error_info"]["code"] == "missing_key_mismatch"
-    assert payload["error_info"]["received_keys"] == ["Contact"]
-    assert payload["error_info"]["allowed"] == ["Contact needed"]
+    assert payload["error_info"]["code"] == "duplicate_missing_item"
     assert store.artifacts(ws, task) == []
     second, payload = invoke(
         {
-            "missing": ["Contact needed"],
-            "missing_targets": {
-                "Contact needed": [{"address": "Sheet!C9", "placeholder": "Contact"}],
-            },
+            "missing_items": [
+                {
+                    "description": "Contact needed",
+                    "targets": [{"address": "Sheet!C9", "placeholder": "Contact"}],
+                }
+            ],
         },
         2,
     )
@@ -380,7 +380,7 @@ def test_only_explicit_provider_public_summary_is_exposed():
 
 
 def test_deepseek_adapter_keeps_public_summary_separate_from_reasoning():
-    model = DeepSeekChat(model="local", api_key="dummy")
+    model = OpenAICompatibleChat(model="local", api_key="dummy")
     result = model._create_chat_result(
         {
             "id": "test",
@@ -409,7 +409,7 @@ def test_deepseek_adapter_keeps_public_summary_separate_from_reasoning():
 
 
 def test_public_summary_stream_handles_repeated_or_first_only_source_markers():
-    model = DeepSeekChat(model="local", api_key="dummy")
+    model = OpenAICompatibleChat(model="local", api_key="dummy")
     for repeated in (False, True):
         chunks = []
         for index, text in enumerate(("Public ", "explanation")):

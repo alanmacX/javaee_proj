@@ -1,9 +1,7 @@
 import io
 import json
 import logging
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Thread
 
@@ -347,36 +345,12 @@ def test_only_missing_resources_become_404(tmp_path, monkeypatch):
         assert client.get(base + "/documents").status_code == 500
 
 
-def test_indexes_are_added_after_legacy_schema_migration(tmp_path):
-    with closing(sqlite3.connect(tmp_path / "folio.sqlite")) as conn:
-        conn.executescript("""
-            CREATE TABLE tasks (
-                id TEXT PRIMARY KEY, workspace TEXT NOT NULL, request TEXT NOT NULL,
-                template_id TEXT, status TEXT NOT NULL DEFAULT 'queued',
-                result TEXT, error TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            );
-            INSERT INTO tasks (id,workspace,request,status)
-            VALUES ('old-task','old-workspace','saved request','completed');
-            CREATE TABLE classifications (
-                id TEXT PRIMARY KEY, workspace TEXT NOT NULL, status TEXT NOT NULL,
-                items TEXT NOT NULL DEFAULT '[]', error TEXT, created_at TEXT
-            );
-            INSERT INTO classifications (id,workspace,status)
-            VALUES ('old-job','old-workspace','completed');
-        """)
-
-    for _ in range(2):
-        store = Store(tmp_path)
-        task = store.task("old-workspace", "old-task")
-        assert task["request"] == "saved request"
-        assert task["conversation_id"] is None and task["duration_ms"] is None
-        with store.connect() as conn:
-            assert conn.execute(
-                "SELECT document_ids FROM classifications WHERE id='old-job'"
-            ).fetchone()[0] == "[]"
-            plan = conn.execute(
-                "EXPLAIN QUERY PLAN SELECT id FROM tasks WHERE workspace=? AND conversation_id=? "
-                "ORDER BY rowid",
-                ("old-workspace", "conversation"),
-            ).fetchall()
-            assert any("tasks_by_conversation" in row["detail"] for row in plan)
+def test_query_indexes_are_created(tmp_path):
+    store = Store(tmp_path)
+    with store.connect() as conn:
+        plan = conn.execute(
+            "EXPLAIN QUERY PLAN SELECT id FROM tasks WHERE workspace=? AND conversation_id=? "
+            "ORDER BY rowid",
+            ("ws", "conversation"),
+        ).fetchall()
+        assert any("tasks_by_conversation" in row["detail"] for row in plan)

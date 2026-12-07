@@ -187,14 +187,12 @@ def test_title_can_be_retried_after_provider_failure(tmp_path, monkeypatch):
     assert "private title failure" not in log and "error_type=TimeoutError" in log
 
 
-def test_matching_title_survives_restart_and_legacy_conversation_upgrade(tmp_path, monkeypatch):
+def test_matching_title_survives_restart(tmp_path, monkeypatch):
     settings = Settings(data_dir=tmp_path, api_key="dummy")
     old = Store(tmp_path)
     workspace = old.create_workspace("Work")["id"]
     conversation = old.create_conversation(workspace, "新建对话")["id"]
     old.create_task(workspace, "Legitimate title", None, conversation)
-    with old.connect() as conn:
-        conn.execute("ALTER TABLE conversations DROP COLUMN title_generated")
     attempts = []
 
     def title(settings, request, model):
@@ -226,25 +224,6 @@ def test_concurrent_memory_writers_share_id_and_only_current_source_is_visible(t
     assert [hit["document_id"] for hit in store.search_sources(workspace, ["value"], 10)] == [
         current["document_id"]
     ]
-
-
-def test_old_ledger_upgrade_preserves_published_rows_and_discards_interrupted_work(tmp_path):
-    store = Store(tmp_path)
-    workspace = store.create_workspace("Work")["id"]
-    queued = store.create_task(workspace, "Queued", None)["id"]
-    with store.connect() as conn:
-        conn.execute("DROP INDEX pending_extractions_by_task")
-        conn.execute("ALTER TABLE extractions DROP COLUMN pending")
-        conn.executemany(
-            "INSERT INTO extractions (id,workspace,task_id,artifact_id,field_name,field_value,"
-            "document_id,document_name,address,quote) VALUES (?,?,?,'a','f','1','d','d','p','q')",
-            [("published", workspace, "old-deleted-task"), ("staged", workspace, queued)],
-        )
-    migrated = Store(tmp_path)
-    assert [r["id"] for r in migrated.extractions(workspace)] == ["published"]
-    migrated.interrupt_pending_jobs()
-    with migrated.connect() as conn:
-        assert conn.execute("SELECT count(*) FROM extractions").fetchone()[0] == 1
 
 
 def test_deletion_resumes_after_locked_output_is_released(tmp_path, monkeypatch):

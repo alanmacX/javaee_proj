@@ -6,14 +6,10 @@ from pathlib import Path
 
 import pytest
 from docx import Document
-from fastapi.testclient import TestClient
 from openpyxl import Workbook, load_workbook
 
-from folio.api import create_app
-from folio.config import Settings
 from folio.documents import parse
 from folio.documents.xlsx_display import cell_display
-from folio.storage.library import replace_source_index
 from folio.store import Store
 from folio.tools import Citation, DocumentTools, Patch, RowBatch
 from folio.tools.models import Derivation, NumericInput, SourceRange
@@ -155,41 +151,6 @@ def test_formatted_numbers_require_explicit_raw_evidence_for_arithmetic(tmp_path
     assert field["value"] == 95
     assert field["derivation"]["inputs"][0]["value"] == 0.95
     assert field["derivation"]["inputs"][0]["sources"][0]["value_mode"] == "raw"
-
-
-def test_display_migration_reindexes_old_workbook_and_preserves_original_report(tmp_path):
-    store = Store(tmp_path)
-    workspace = store.create_workspace("Legacy")["id"]
-    source = store.add_document(workspace, "Roster.xlsx", "source", _source_bytes())["id"]
-    source_path = Path(store.document(workspace, source)["path"])
-    original = source_path.read_bytes()
-    old_blocks = [{"address": "Roster!A2", "text": "2041"},
-                  {"address": "Roster!B2", "text": "0.95"}]
-    task = store.create_task(workspace, "Old extraction", None)["id"]
-    old_report = {"kind": "extraction", "fields": [{"address": "Rate", "value": 0.95,
-                  "sources": [{"document_id": source, "address": "Roster!B2", "quote": "0.95"}]}]}
-    artifact_path = tmp_path / workspace / "outputs" / "old.json"
-    artifact_path.parent.mkdir(parents=True)
-    artifact_path.write_text(json.dumps(old_report), encoding="utf-8")
-    store.save_artifact(workspace, task, "legacy-report", artifact_path, old_report, "old.json")
-    store.finish_task(workspace, task, "completed")
-    with store.connect() as conn:
-        conn.execute("UPDATE documents SET blocks=? WHERE workspace=? AND id=?",
-                     (json.dumps(old_blocks), workspace, source))
-        replace_source_index(conn, workspace, source, old_blocks)
-        conn.execute("ALTER TABLE documents DROP COLUMN display_version")
-        conn.execute("ALTER TABLE search_blocks DROP COLUMN search_text")
-    with TestClient(create_app(Settings(data_dir=tmp_path))) as client:
-        blocks = client.get(f"/api/workspaces/{workspace}/documents/{source}").json()["blocks"]
-        indexed = {block["address"]: block for block in blocks}
-        assert indexed["Roster!A2"]["text"] == "002041"
-        assert indexed["Roster!B2"]["text"] == "95%"
-        assert indexed["Roster!B2"]["raw_value"] == 0.95
-        for query in ("002041", "95%", "0.95"):
-            results = client.get(f"/api/workspaces/{workspace}/search", params={"q": query}).json()
-            assert any(hit["document_id"] == source for hit in results["documents"])
-        assert json.loads(store.artifact(workspace, "legacy-report")["report"]) == old_report
-    assert source_path.read_bytes() == original
 
 
 def test_unknown_excel_format_is_visible_and_warns_without_contents(tmp_path, caplog):

@@ -15,7 +15,6 @@ from workflow_support import ScriptedModel, call, wait_task
 from folio.api import create_app
 from folio.config import Settings
 from folio.services import task_completion
-from folio.store import Store
 
 
 def _wait_released(runtime, workspace, task):
@@ -231,23 +230,3 @@ def test_explicit_recovery_restart_preserves_matching_intent_and_snapshot(tmp_pa
         ).json()["id"]
         assert wait_task(client, base, next_task)["status"] == "completed"
         assert next_model.inputs == [["Before", "Next"]]
-
-
-def test_recovery_attempt_column_upgrades_old_intents(tmp_path):
-    store = Store(tmp_path)
-    ws = store.create_workspace("Legacy")["id"]
-    task = store.create_task(ws, "Old", None)["id"]
-    store.stage_task_completion(ws, task, "failed", None, "Old failure", 1)
-    with store.connect() as conn:
-        conn.execute("ALTER TABLE pending_task_completions DROP COLUMN recovery_attempted")
-    migrated = Store(tmp_path)
-    assert migrated.pending_task_completion(ws, task)["error"] == "Old failure"
-    with migrated.connect() as conn:
-        assert (
-            conn.execute(
-                "SELECT recovery_attempted FROM pending_task_completions "
-                "WHERE workspace=? AND task=?",
-                (ws, task),
-            ).fetchone()[0]
-            == 0
-        )

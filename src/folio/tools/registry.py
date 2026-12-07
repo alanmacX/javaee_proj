@@ -7,7 +7,6 @@ from pydantic import Field
 from folio.tools.events import record_tool, validation_error
 from folio.tools.models import (
     MissingItem,
-    MissingTarget,
     Patch,
     ReplacementPair,
     RowBatch,
@@ -88,12 +87,10 @@ def register_tools(ops, actor: str):
         patches: list[Patch] | None = None,
         batches: list[RowBatch] | None = None,
         base_artifact_id: str | None = None,
-        missing: list[str] | None = None,
         notices: list[str] | None = None,
-        missing_targets: dict[str, list[MissingTarget]] | None = None,
         missing_items: list[MissingItem] | None = None,
     ) -> dict:
-        """Fill blank/placeholder locations in a copy of an existing form.
+        """Fill blank/placeholder locations in a copy of an existing .docx or .xlsx form.
 
         Supply addressed patches and/or ordered row batches. Use verbatim citations.
         For user text, use document_id=task_input and address=request.
@@ -107,19 +104,19 @@ def register_tools(ops, actor: str):
         For a derived numeric cell, set rows[].derivations[column_index] with its arithmetic
         operation, cited inputs and units. Column indexes are zero-based in headers/values order.
         Input units must match the source; cite separate unit headers with unit_sources.
-        Null skips a value. Continue the same Excel, Word, TXT or Markdown with base_artifact_id
+        Null skips a value. Continue the same Excel or Word form with base_artifact_id
         from the latest successful fill. Read the current structure and use its header_row
         and next_row for the shown header. Excel fills may also report validation.append_start.
         Bind each numeric column to an unambiguous quote via rows[].cell_sources[column_index].
-        Prefer missing_items=[{description,targets:[{address,placeholder?,slot_index?}]}] instead
-        of the legacy missing/missing_targets pair; do not mix the two forms.
+        Declare remaining issues with
+        missing_items=[{description,targets:[{address,placeholder?,slot_index?}]}].
         Blank-cell example: {"description":"Contact needed","targets":[{"address":"Sheet!B2"}]}.
         Multi-slot example: {"description":"Confirm contact","targets":[{"address":"paragraph:0",
         "placeholder":"________","slot_index":1}],"unresolved_conflict":true}.
         placeholder is an EXACT marker already present in the original template, not a field name.
-        Omitting missing/items inherits current issues; [] requests removal subject to final-file
+        Omitting missing_items inherits current issues; [] requests removal subject to final-file
         checks. A newly verified write to a bound target can resolve an inherited issue; unresolved
-        conflicts and unlocated items remain. notices omitted inherits; [] archives old notices.
+        conflicts remain. notices omitted inherits; [] archives old notices.
         """
         return _receipt(
             execute(
@@ -127,11 +124,9 @@ def register_tools(ops, actor: str):
                 ops.fill,
                 template_id,
                 patches or [],
-                missing,
                 notices,
                 batches=batches or [],
                 base_artifact_id=base_artifact_id,
-                missing_targets=missing_targets,
                 missing_items=missing_items,
                 summary=fill_summary(len(patches or []), batches or []),
             )
@@ -145,8 +140,6 @@ def register_tools(ops, actor: str):
         format: Literal["xlsx", "docx"] = "xlsx",
         sheet_name: str = "汇总表",
         notes: str = "",
-        missing: list[str] | None = None,
-        missing_targets: dict[str, list[MissingTarget]] | None = None,
         missing_items: list[MissingItem] | None = None,
     ) -> dict:
         """Generate a new Excel or Word table without a template, using cited data.
@@ -155,12 +148,12 @@ def register_tools(ops, actor: str):
         Direct numeric cells must match their quotes. Derived numeric cells require
         rows[].derivations[column_index], using zero-based columns/values order, with
         the arithmetic operation, cited numeric inputs, input units and output unit.
-        Use missing_targets[description]=[{address,placeholder}] for explicit positions, []
-        for items without positions. Addition/subtraction must use identical units; product
-        and quotient output units must match unit algebra (dimensionless is '1').
+        Addition/subtraction must use identical units; product and quotient output units
+        must match unit algebra (dimensionless is '1').
         Cite separate unit headers with inputs[].unit_sources; unit strings alone are not proof.
-        Prefer missing_items=[{description,targets:[{address,placeholder?,slot_index?}]}];
-        do not mix it with missing/missing_targets. Omit placeholder for a blank cell.
+        Declare missing items via
+        missing_items=[{description,targets:[{address,placeholder?,slot_index?}]}];
+        omit placeholder for a blank cell, or use targets=[] when not bound to a specific cell.
         """
         return _receipt(
             execute(
@@ -172,8 +165,6 @@ def register_tools(ops, actor: str):
                 format,
                 sheet_name,
                 notes,
-                missing,
-                missing_targets=missing_targets,
                 missing_items=missing_items,
                 summary=f"{len(rows)} 行",
             )

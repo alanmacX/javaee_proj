@@ -37,7 +37,7 @@ def _tool(store, workspace, task_id, name):
     )
 
 
-def _filled(store, workspace, name, contents, patches, missing):
+def _filled(store, workspace, name, contents, patches, missing_items):
     template = store.add_document(workspace, name, "template", contents)
     quote = "货单 A：10 件"
     source = store.add_document(workspace, "出入库记录.txt", "source", quote.encode("utf-8"))
@@ -50,7 +50,7 @@ def _filled(store, workspace, name, contents, patches, missing):
                 {"address": address, "value": value, "sources": sources}
                 for address, value in patches
             ],
-            "missing": missing,
+            "missing_items": missing_items,
         }
     )
     assert "error" not in result, result
@@ -92,8 +92,13 @@ def test_excel_edit_preserves_evidence_styles_formulas_and_prior_download(worksp
     raw = _bytes(workbook)
     workbook.close()
     missing = ["地点（登记!C2）", "签字已在线下补全", "验收日期：登记!C6"]
+    missing_items = [
+        {"description": missing[0], "targets": [{"address": "登记!C2"}]},
+        {"description": missing[1], "targets": []},
+        {"description": missing[2], "targets": [{"address": "登记!C6"}]},
+    ]
     task, template, artifact = _filled(
-        store, workspace, "登记.xlsx", raw, [("登记!A2", "A"), ("登记!B2", 10)], missing
+        store, workspace, "登记.xlsx", raw, [("登记!A2", "A"), ("登记!B2", 10)], missing_items
     )
     base = f"/api/workspaces/{workspace}"
     url = f"{base}/artifacts/{artifact}"
@@ -198,7 +203,14 @@ def test_word_edit_preserves_styled_runs_headers_and_merged_cells(workspace_clie
     address = "table:0/row:1/cell:0"
     slot = "table:0/row:1/cell:1"
     missing = f"仓库（{slot}）"
-    _, template, artifact = _filled(store, workspace, "登记.docx", raw, [(address, "A")], [missing])
+    _, template, artifact = _filled(
+        store,
+        workspace,
+        "登记.docx",
+        raw,
+        [(address, "A")],
+        [{"description": missing, "targets": [{"address": slot}]}],
+    )
     base = f"/api/workspaces/{workspace}"
     url = f"{base}/artifacts/{artifact}"
     cells = _grid_cells(client.get(url).json())
@@ -250,7 +262,14 @@ def test_artifact_edit_rejects_cross_workspace_access(workspace_client):
     workbook.active["A1"] = "{{编号}}"
     raw = _bytes(workbook)
     workbook.close()
-    task, _, artifact = _filled(store, workspace, "登记.xlsx", raw, [("Sheet!A1", "A")], ["仓库"])
+    task, _, artifact = _filled(
+        store,
+        workspace,
+        "登记.xlsx",
+        raw,
+        [("Sheet!A1", "A")],
+        [{"description": "仓库", "targets": []}],
+    )
     other = store.create_workspace("其他工作区")["id"]
     url = f"/api/workspaces/{other}/artifacts/{artifact}"
     assert _edit(client, url, [("Sheet!A1", "B")]).status_code == 404

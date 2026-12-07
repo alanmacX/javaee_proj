@@ -1,4 +1,3 @@
-import json
 import multiprocessing
 import os
 import sqlite3
@@ -175,39 +174,6 @@ def test_arithmetic_requires_verified_inputs_and_matching_result(tmp_path):
     ]})
     with pytest.raises(ValueError, match="数值与引用原文不匹配"):
         ops.extract([patch.model_copy(update={"value": 16, "derivation": wrong_input})])
-
-
-@pytest.mark.parametrize("suffix", [".txt", ".md"])
-def test_text_continuation_retains_values_types_and_source_turns(tmp_path, suffix):
-    store = Store(tmp_path)
-    ws = store.create_workspace("Text")["id"]
-    conversation = store.create_conversation(ws, "Text")["id"]
-    document = store.add_document(ws, "Form" + suffix, "source",
-                                  b"Name: {{name}}; Role: {{role}}\nCount: {{count}}\n")["id"]
-    first = store.create_task(ws, "Name Maple", None, conversation)["id"]
-    ops = DocumentTools(store, ws, first)
-    initial = ops.fill(document, [Patch(address="line:0/offset:0/slot:0", value="Maple",
-                                      sources=[_citation("Maple")])])
-    preview = ops.read(initial["artifact_id"], kind="artifact", include_structure=True)
-    structure = preview["structure"]
-    assert [slot["address"] for slot in structure["text_slots"]] == [
-        "line:0/offset:0/slot:1", "line:1/offset:0",
-    ]
-    store.finish_task(ws, first, "completed")
-    second = store.create_task(ws, "Role Clerk; count pending", None, conversation,
-                               base_artifact_id=initial["artifact_id"])["id"]
-    ops = DocumentTools(store, ws, second)
-    with pytest.raises(ValueError):
-        ops.fill(document, [Patch(address="line:1/offset:0", value="pending", data_type="number",
-                                  sources=[_citation("pending")])])
-    final = ops.fill(document, [Patch(address="line:0/offset:0/slot:1", value="Clerk",
-                                    sources=[_citation("Clerk")])])
-    entry = store.artifact(ws, final["artifact_id"])
-    assert Path(entry["path"]).read_text(encoding="utf-8") == (
-        "Name: Maple; Role: Clerk\nCount: {{count}}\n"
-    )
-    sources = [patch["sources"][0] for patch in json.loads(entry["report"])["patches"]]
-    assert [source["source_task_id"] for source in sources] == [first, second]
 
 
 def test_instruction_citation_cannot_cross_workspace_or_conversation(tmp_path):

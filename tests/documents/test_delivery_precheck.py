@@ -44,7 +44,7 @@ def test_delivery_reads_actual_output_and_saved_version_not_model_missing_list(a
     receipt = ops.fill(
         template,
         [Patch(address="Sheet!B1", value="Alice", sources=[citation("Alice")])],
-        missing=[],
+        missing_items=[],
     )
     store.finish_task(ws, ops.task, "completed")
     base = f"/api/workspaces/{ws}"
@@ -104,7 +104,7 @@ def test_unreported_word_paragraph_slots_get_an_editable_preview(app_workspace):
                 sources=[citation("Alice")],
             )
         ],
-        missing=[],
+        missing_items=[],
     )["artifact_id"]
     base = f"/api/workspaces/{ws}/artifacts/{artifact}"
     preview = client.get(base).json()
@@ -125,39 +125,26 @@ def test_unreported_word_paragraph_slots_get_an_editable_preview(app_workspace):
     assert any("header:" in item["address"] for item in checked["placeholders"])
 
 
-@pytest.mark.parametrize("suffix", [".txt", ".md"])
-def test_text_preflight_preserves_original_slot_positions(app_workspace, suffix):
-    client, store, ws, _, ops = app_workspace
-    source = store.add_document(
-        ws, "form" + suffix, "source", b"Name: {{name}} / Phone: {{phone}}\nOptional:\n"
-    )["id"]
-    artifact = ops.fill(
-        source,
-        [Patch(address="line:0/offset:0/slot:0", value="Alice", sources=[citation("Alice")])],
-        missing=[],
-    )["artifact_id"]
-    check = client.get(f"/api/workspaces/{ws}/artifacts/{artifact}/download-check").json()
-    assert check["placeholder_count"] == 1
-    assert check["placeholders"][0]["address"] == "line:0/offset:0/slot:1"
-    assert check["report"]["template_id"] == source
-
-
 def test_legacy_artifact_summary_is_backfilled_without_rewriting_evidence(app_workspace, tmp_path):
     client, store, ws, conversation, ops = app_workspace
-    path = tmp_path / "legacy.txt"
-    path.write_text("Name Alice\nPhone {{phone}}", encoding="utf-8")
+    book = Workbook()
+    book.active["A1"] = "Alice"
+    book.active["A2"] = "{{phone}}"
+    path = tmp_path / "legacy.xlsx"
+    book.save(path)
+    book.close()
     original_report = {
         "kind": "template_fill",
         "missing": [],
         "patches": [
             {
-                "address": "line:0/offset:0",
+                "address": "Sheet!A1",
                 "value": "Alice",
                 "sources": [citation("Alice").model_dump()],
             }
         ],
     }
-    store.save_artifact(ws, ops.task, "legacy", path, original_report, "legacy.txt")
+    store.save_artifact(ws, ops.task, "legacy", path, original_report, "legacy.xlsx")
     store.finish_task(ws, ops.task, "completed")
     history = client.get(f"/api/workspaces/{ws}/conversations/{conversation}").json()
     summary = history["tasks"][0]["artifacts"][0]["report"]
@@ -168,8 +155,15 @@ def test_legacy_artifact_summary_is_backfilled_without_rewriting_evidence(app_wo
 
 
 def test_large_placeholder_list_keeps_truthful_total_and_plain_blanks_are_ignored(tmp_path):
-    path = tmp_path / "many.txt"
-    path.write_text("\n" * 4 + "{{value}}\n" * (MAX_PLACEHOLDER_DETAILS + 3), encoding="utf-8")
+    book = Workbook()
+    sheet = book.active
+    for row in range(1, 5):
+        sheet.cell(row, 1, None)
+    for row in range(5, 5 + MAX_PLACEHOLDER_DETAILS + 3):
+        sheet.cell(row, 1, "{{value}}")
+    path = tmp_path / "many.xlsx"
+    book.save(path)
+    book.close()
     report = inspect_delivery(path, {})
     assert report["remaining_placeholder_count"] == MAX_PLACEHOLDER_DETAILS + 3
     assert len(report["remaining_placeholders"]) == MAX_PLACEHOLDER_DETAILS
@@ -187,17 +181,6 @@ def test_literal_equals_text_is_scanned_but_formula_expressions_are_not(tmp_path
     scan = inspect_delivery(path, {})
     assert scan["remaining_placeholder_count"] == 1
     assert scan["remaining_placeholders"][0]["address"] == "Sheet!A1"
-
-
-def test_text_whole_line_missing_target_counts_its_remaining_slot_once(tmp_path):
-    original, current = tmp_path / "original.txt", tmp_path / "current.txt"
-    original.write_text("Name {{name}} Phone {{phone}}", encoding="utf-8")
-    current.write_text("Name Alice Phone {{phone}}", encoding="utf-8")
-    scan = inspect_delivery(current, {
-        "patches": [{"address": "line:0/offset:0/slot:0", "value": "Alice"}],
-        "missing": ["Phone"], "missing_targets": {"Phone": [{"address": "line:0/offset:0"}]},
-    }, original=original)
-    assert scan["remaining_placeholder_count"] == scan["unresolved_count"] == 1
 
 
 def test_cross_paragraph_marker_never_claims_a_stable_word_slot(tmp_path):
@@ -249,7 +232,6 @@ def test_phase2_delivery_spans_inline_date_richtext_header_grid_and_theme_font(t
 
     from folio.documents.delivery import inspect_delivery
     from folio.documents.preview_grid import table_grids
-    from folio.documents.text import write_text_form
     from folio.documents.word_text import set_east_asia_font
     from folio.documents.xlsx_write import write_xlsx
 
@@ -290,26 +272,7 @@ def test_phase2_delivery_spans_inline_date_richtext_header_grid_and_theme_font(t
     grids = table_grids(orig_docx)
     assert any(grid["id"].startswith("header:0/table:0") for grid in grids)
 
-    # 2) Inline date in .txt omits 00:00:00 and rejects Unicode line separator \u2028.
-    orig_txt = tmp_path / "form.txt"
-    out_txt = tmp_path / "form_out.txt"
-    orig_txt.write_text("日期：{{d}}\n", encoding="utf-8")
-    write_text_form(
-        orig_txt,
-        out_txt,
-        [{"address": "line:0/offset:0", "value": "2026-05-01", "data_type": "date"}],
-        original=orig_txt,
-    )
-    assert out_txt.read_text(encoding="utf-8") == "日期：2026-05-01\n"
-    with pytest.raises(ValueError, match="单行"):
-        write_text_form(
-            orig_txt,
-            out_txt,
-            [{"address": "line:0/offset:0", "value": "a\u2028b"}],
-            original=orig_txt,
-        )
-
-    # 3) CellRichText clearing styled block to plain string passes readback.
+    # 2) CellRichText clearing styled block to plain string passes readback.
     orig_xlsx = tmp_path / "rich.xlsx"
     out_xlsx = tmp_path / "rich_out.xlsx"
     wb = Workbook()

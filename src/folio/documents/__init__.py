@@ -5,7 +5,7 @@ from folio.documents.docx_read import docx_slots, docx_structure, read_docx
 from folio.documents.markdown_read import markdown_structure, read_markdown
 from folio.documents.pdf_read import read_pdf
 from folio.documents.tables import generate_summary_table as generate_summary_table
-from folio.documents.text import read_text, text_form_structure
+from folio.documents.text import read_text
 from folio.documents.word_text import set_east_asia_font as set_east_asia_font
 from folio.documents.xlsx_read import xlsx_structure
 
@@ -70,6 +70,4 @@ def form_structure(
         }
     if path.suffix == ".md":
         return markdown_structure(path)
-    if path.suffix == ".txt":
-        return {"text_slots": text_form_structure(path)}
     return {}

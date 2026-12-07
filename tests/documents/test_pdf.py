@@ -63,7 +63,7 @@ def test_pdf_upload_search_cite_and_preview(tmp_path):
         tools.cite([citation])
         with pytest.raises(ValueError, match="原文不匹配"):
             tools.cite([citation.model_copy(update={"quote": "Unit price: 25"})])
-        with pytest.raises(ValueError, match="可填写"):
+        with pytest.raises(ValueError, match="仅支持"):
             tools.fill(doc["id"], [Patch(address=address, value=25, sources=[citation])])
 
         download = client.get(url + "/download")

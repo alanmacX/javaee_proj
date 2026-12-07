@@ -38,4 +38,3 @@ def test_markdown_structure_parsing_and_metadata(tmp_path):
     structure = form_structure(md_path)
     assert len(structure["headings"]) == 2
     assert structure["tables"] == [{"table": 0, "headers": ["竞赛", "奖项", "时间"], "rows": 2}]
-    assert len(structure["text_slots"]) >= 1

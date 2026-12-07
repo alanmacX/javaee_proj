@@ -14,8 +14,7 @@ from folio.services.provider import ProviderSettings
 from folio.services.task_completion import recover_abandoned_task
 from folio.services.titles import ConversationTitles
 from folio.storage.checkpoints import recover_turns
-from folio.storage.cleanup import drain_cleanup
-from folio.storage.migrations import recover_document_imports
+from folio.storage.cleanup import drain_cleanup, recover_document_imports
 from folio.store import Store
 
 logger = logging.getLogger(__name__)
