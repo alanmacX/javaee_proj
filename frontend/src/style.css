@@ -820,6 +820,53 @@ small {
   padding: var(--space-2) var(--space-3);
   border: var(--stroke-width) solid var(--stroke-divider);
 }
+.markdown-preview {
+  padding: var(--space-2) var(--space-1);
+}
+.markdown-preview h2 {
+  font-size: var(--font-title-small);
+  font-weight: var(--weight-semibold);
+  padding-bottom: var(--space-2);
+  border-bottom: var(--stroke-width) solid var(--stroke-divider);
+}
+.markdown-preview h3 {
+  font-size: var(--font-heading);
+  font-weight: var(--weight-semibold);
+}
+.markdown-preview h4,
+.markdown-preview h5,
+.markdown-preview h6 {
+  font-size: var(--font-control);
+  font-weight: var(--weight-medium);
+  margin: var(--space-4) 0 var(--space-2);
+}
+.markdown-preview blockquote {
+  margin: var(--space-3) 0;
+  padding: var(--space-2) var(--space-4);
+  border-left: var(--stroke-focus) solid var(--color-accent);
+  background: var(--material-content);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  color: var(--color-label-secondary);
+}
+.markdown-preview hr {
+  border: none;
+  border-top: var(--stroke-width) solid var(--stroke-divider);
+  margin: var(--space-5) 0;
+}
+.markdown-table-scroll {
+  overflow-x: auto;
+  margin: var(--space-3) 0;
+}
+.markdown-table-scroll table {
+  display: table;
+  width: 100%;
+  border-collapse: collapse;
+}
+.markdown-table-scroll th {
+  background: var(--material-content);
+  font-weight: var(--weight-semibold);
+  text-align: left;
+}
 .working-message {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

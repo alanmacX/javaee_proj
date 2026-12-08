@@ -9,6 +9,7 @@ import { ArtifactVersions } from "./ArtifactEditControls";
 import { ArtifactDownloadButton } from "./ArtifactDownloads";
 import { ArtifactGrid } from "./ArtifactGrid";
 import { EvidenceReport } from "./EvidenceReport";
+import { MarkdownPreview } from "./MarkdownPreview";
 import { CiteBar, formatCiteText, type CiteSelection } from "./CiteBar";
 import { PreviewPagination } from "./PreviewPagination";
 import {
@@ -51,7 +52,7 @@ export function PreviewDialog({
 }: PreviewProps) {
   const titleId = useId();
   const [previewTab, setPreviewTab] = useState<
-    "original" | "content" | "evidence" | "grid" | null
+    "original" | "markdown" | "content" | "evidence" | "grid" | null
   >(null);
   const [pageOffset, setOffset] = useState<number | null>(null);
   const [missingFocus, setMissingFocus] = useState(
@@ -85,7 +86,13 @@ export function PreviewDialog({
   const name = preview?.name ?? version?.name ?? source?.name;
   const isPdf =
     target.kind === "document" && !!name?.toLowerCase().endsWith(".pdf");
-  const documentTab = isPdf && !target.address ? "original" : "content";
+  const isMarkdown = !!name?.toLowerCase().endsWith(".md");
+  const documentTab =
+    isPdf && !target.address
+      ? "original"
+      : isMarkdown && !target.address
+        ? "markdown"
+        : "content";
   const grids = target.kind === "artifact" ? preview?.grids : undefined;
   const hasGrid = !!grids?.length;
   const isEditableArtifact =
@@ -94,9 +101,20 @@ export function PreviewDialog({
     hasGrid || (isEditableArtifact && !!preview?.report?.missing?.length);
   const tab =
     previewTab ??
-    (hasGridView ? "grid" : preview?.report ? "evidence" : documentTab);
+    (hasGridView
+      ? "grid"
+      : isMarkdown && !target.address
+        ? "markdown"
+        : preview?.report
+          ? "evidence"
+          : documentTab);
   const showOriginal = isPdf && tab === "original";
+  const showMarkdown = isMarkdown && tab === "markdown";
   const showContent = tab === "content";
+  const markdownUrl =
+    target.kind === "artifact"
+      ? `${base}/artifacts/${target.id}/download`
+      : `${base}/documents/${target.id}/download`;
   const pdfPage = target.address?.match(/^page:(\d+)\/block:\d+$/)?.[1];
   const scroll = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -164,7 +182,7 @@ export function PreviewDialog({
               "任务未完成，已生成文件保留；继续处理前请核对内容"}
           </p>
         )}
-        {(isPdf || preview?.report || hasGridView) && (
+        {(isPdf || isMarkdown || preview?.report || hasGridView) && (
           <div className="preview-tabs" role="group" aria-label="视图切换">
             {hasGridView && (
               <button
@@ -186,6 +204,18 @@ export function PreviewDialog({
                 原件
               </button>
             )}
+            {isMarkdown && (
+              <button
+                aria-pressed={tab === "markdown"}
+                onClick={() => {
+                  if (edit && !edit.commitPending()) return;
+                  setPreviewTab("markdown");
+                }}
+                disabled={saving}
+              >
+                排版预览
+              </button>
+            )}
             <button
               aria-pressed={tab === "content"}
               onClick={() => {
@@ -194,7 +224,7 @@ export function PreviewDialog({
               }}
               disabled={saving}
             >
-              {isPdf ? "解析文本" : hasGrid ? "原文块" : "正文"}
+              {isPdf || isMarkdown ? "解析文本" : hasGrid ? "原文块" : "正文"}
             </button>
             {preview?.report && (
               <button
@@ -213,7 +243,7 @@ export function PreviewDialog({
         <div
           className="preview-scroll"
           ref={scroll}
-          aria-busy={loading && !showOriginal}
+          aria-busy={loading && !showOriginal && !showMarkdown}
         >
           {showOriginal ? (
             <iframe
@@ -222,6 +252,8 @@ export function PreviewDialog({
               src={`${base}/documents/${target.id}/download?inline=true${pdfPage ? `#page=${pdfPage}` : ""}`}
               tabIndex={0}
             />
+          ) : showMarkdown ? (
+            <MarkdownPreview url={markdownUrl} name={name} />
           ) : previewError ? (
             <p role="alert" className="inline-error">
               {previewError}
