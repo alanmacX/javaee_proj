@@ -1,6 +1,8 @@
 import sqlite3
+from collections import OrderedDict
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Lock
 
 INDEXES = (
     "CREATE INDEX IF NOT EXISTS documents_by_workspace ON documents(workspace) "
@@ -36,6 +38,8 @@ class Database:
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.db = self.root / "folio.sqlite"
+        self._blocks_cache: OrderedDict[tuple[str, str], dict] = OrderedDict()
+        self._blocks_cache_lock = Lock()
         with self.connect() as conn:
             conn.executescript("""
                 PRAGMA journal_mode=WAL;

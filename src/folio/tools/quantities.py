@@ -38,7 +38,7 @@ _ACCOUNT_PREFIX = re.compile(rf"(?<![A-Za-z0-9_])(?P<currency>{_CURRENCY})[ \t]*
 _UNCONSUMED_CURRENCY = re.compile(rf"(?<![A-Za-z0-9_]){_CURRENCY}[ \t]*$")
 _SUPERSCRIPT_OR_FRACTION = r"\u00B2\u00B3\u00B9\u2070-\u2079\u00BC-\u00BE\u2150-\u215E"
 _QUANTITY = re.compile(
-    rf"(?<![A-Za-z0-9_.,+\-^{_SUPERSCRIPT_OR_FRACTION}])"
+    rf"(?<![A-Za-z0-9_.+\-^{_SUPERSCRIPT_OR_FRACTION}])(?<!\d,)"
     r"(?:(?P<before>[+-])[ \t]*)?"
     rf"(?:(?P<currency>{_CURRENCY})[ \t]*)?"
     r"(?:(?P<after>[+-])[ \t]*)?"
@@ -48,7 +48,7 @@ _QUANTITY = re.compile(
 )
 _WIDTH_MAP = str.maketrans(
     {
-        **{code: chr(code - 0xFEE0) for code in range(0xFF01, 0xFF5F)},
+        **{code: chr(code - 0xFEE0) for code in range(0xFF01, 0xFF5F) if code != 0xFF0C},
         0x3000: " ",
         0x00A0: " ",
         0xFFE5: "¥",

@@ -100,6 +100,7 @@ class WriteOperations:
             ):
                 raise ValueError("续填须使用同一待填表格的已有填写产物")
 
+        sheet_cache = {}
         row_batches = [
             batch.model_copy(
                 update={
@@ -108,6 +109,7 @@ class WriteOperations:
                         self.workspace,
                         batch.source,
                         target_id=template_id,
+                        sheet_cache=sheet_cache,
                     ),
                 }
             )

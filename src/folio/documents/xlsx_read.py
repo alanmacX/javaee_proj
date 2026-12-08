@@ -7,7 +7,7 @@ from pathlib import Path
 from openpyxl import load_workbook
 from openpyxl.cell.read_only import ReadOnlyCell
 from openpyxl.cell.rich_text import CellRichText
-from openpyxl.utils import get_column_letter
+from openpyxl.utils import column_index_from_string, get_column_letter
 from openpyxl.worksheet._reader import WorkSheetParser
 from openpyxl.worksheet.cell_range import CellRange
 
@@ -34,7 +34,7 @@ def populated_rows(sheet):
     return rows
 
 
-def read_xlsx_rows(sheet, *, with_metadata=False):
+def read_xlsx_rows(sheet, *, with_metadata=False, min_row=None, max_row=None):
     book = sheet.parent
     rows = {}
     # Read the XML rows directly rather than padding to the declared worksheet bounds.
@@ -48,6 +48,10 @@ def read_xlsx_rows(sheet, *, with_metadata=False):
             timedelta_formats=book._timedelta_formats,
         )
         for row, cells in parser.parse():
+            if max_row is not None and row > max_row:
+                break
+            if min_row is not None and row < min_row:
+                continue
             values = {}
             for cell in cells:
                 if cell["value"] is None or cell["value"] == "":
@@ -255,3 +259,66 @@ def xlsx_structure(path: Path, append_starts=None, written_addresses=frozenset()
         return result
     finally:
         book.close()
+
+
+def xlsx_source_structure(blocks: list[dict]) -> list[dict]:
+    """Derive source Excel sheet structure directly from indexed blocks without openpyxl I/O."""
+    sheets: dict[str, dict] = {}
+    for offset, block in enumerate(blocks):
+        address = block["address"]
+        sheet, sep, coord = address.rpartition("!")
+        if not sep:
+            continue
+        info = sheets.get(sheet)
+        if info is None:
+            info = {
+                "sheet": sheet,
+                "used_rows": 0,
+                "used_columns": 0,
+                "header_row": None,
+                "row_index_base": 1,
+                "block_offset_start": offset,
+                "block_offset_end": offset,
+                "headers": [],
+                "_seen_rows": set(),
+            }
+            sheets[sheet] = info
+        info["block_offset_end"] = offset
+        if match := EXCEL_COMPACT_ROW_RE.fullmatch(coord):
+            row_num = int(match[1])
+            info["used_rows"] += 1
+            cells = block.get("cells") or []
+            if cells:
+                last_col = cells[-1]["address"].rpartition("!")[2]
+                col_letters = re.sub(r"\d+$", "", last_col)
+                if col_letters:
+                    info["used_columns"] = max(
+                        info["used_columns"], column_index_from_string(col_letters)
+                    )
+            if info["header_row"] is None:
+                info["header_row"] = row_num
+                info["headers"] = [
+                    {
+                        "column": re.sub(r"\d+$", "", c["address"].rpartition("!")[2]),
+                        "label": str(c.get("display_text", "")),
+                    }
+                    for c in cells
+                ]
+        elif cell_match := EXCEL_ADDR_RE.fullmatch(address):
+            row_num = int(cell_match["row"])
+            col_label = cell_match["col"].upper()
+            col_num = column_index_from_string(col_label)
+            info["used_columns"] = max(info["used_columns"], col_num)
+            info["_seen_rows"].add(row_num)
+            if info["header_row"] is None or row_num < info["header_row"]:
+                info["header_row"] = row_num
+                info["headers"] = []
+            if row_num == info["header_row"] and block.get("text"):
+                info["headers"].append({"column": col_label, "label": block["text"]})
+    result = []
+    for info in sheets.values():
+        seen = info.pop("_seen_rows")
+        if seen and not info["used_rows"]:
+            info["used_rows"] = len(seen)
+        result.append(info)
+    return result

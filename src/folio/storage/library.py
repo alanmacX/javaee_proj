@@ -74,7 +74,18 @@ class DocumentRecords:
             result.append(item)
         return result
 
+    def _invalidate_doc_cache(self, workspace: str, document: str):
+        with self._blocks_cache_lock:
+            self._blocks_cache.pop((workspace, document), None)
+
     def document(self, workspace: str, document: str, *, with_blocks: bool = True):
+        if with_blocks:
+            key = (workspace, document)
+            with self._blocks_cache_lock:
+                cached = self._blocks_cache.get(key)
+                if cached is not None:
+                    self._blocks_cache.move_to_end(key)
+                    return {**cached}
         columns = "*" if with_blocks else "id,workspace,name,role,path"
         with self.connect() as conn:
             row = conn.execute(
@@ -89,6 +100,12 @@ class DocumentRecords:
                 item["data_types"] = json.loads(item.get("data_types") or "[]")
             except json.JSONDecodeError:
                 item["data_types"] = []
+            with self._blocks_cache_lock:
+                self._blocks_cache[key] = item
+                self._blocks_cache.move_to_end(key)
+                while len(self._blocks_cache) > 8:
+                    self._blocks_cache.popitem(last=False)
+            return {**item}
         return item
 
     def archive_document(self, workspace: str, document: str):
@@ -124,6 +141,7 @@ class DocumentRecords:
                 "UPDATE conversations SET template_id=NULL WHERE workspace=? AND template_id=?",
                 (workspace, document),
             )
+        self._invalidate_doc_cache(workspace, document)
 
     def search_sources(
         self, workspace: str, terms: list[str], limit: int, *, include_memory_documents: bool = True
@@ -132,24 +150,43 @@ class DocumentRecords:
             return []
         scope = _fts_phrase(workspace)
         candidates = {}
+        query_sql = (
+            "SELECT b.id,d.id AS document_id,d.name,b.ordinal AS offset,b.address,b.text,"
+            "b.search_text "
+            "FROM search_fts JOIN search_blocks b ON b.id=search_fts.rowid "
+            "JOIN documents d ON d.id=b.document_id "
+            "WHERE search_fts MATCH ? AND d.workspace=? AND d.role='source' "
+            f"AND (? OR {_NOT_MEMORY_DOCUMENT}) LIMIT ?"
+        )
         with self.connect() as conn:
-            for term in terms:
-                phrase = _fts_phrase(_search_tokens(term))
+            # Prefer rows matching ALL terms together before falling back to single-term hits.
+            if 2 <= len(terms) <= 8:
+                conjunction = " AND ".join(
+                    f"tokens:{_fts_phrase(_search_tokens(term))}" for term in terms
+                )
                 rows = conn.execute(
-                    "SELECT b.id,d.id AS document_id,d.name,b.ordinal AS offset,b.address,b.text,"
-                    "b.search_text "
-                    "FROM search_fts JOIN search_blocks b ON b.id=search_fts.rowid "
-                    "JOIN documents d ON d.id=b.document_id "
-                    "WHERE search_fts MATCH ? AND d.workspace=? AND d.role='source' "
-                    f"AND (? OR {_NOT_MEMORY_DOCUMENT}) LIMIT ?",
+                    query_sql,
                     (
-                        f"scope:{scope} AND tokens:{phrase}",
+                        f"scope:{scope} AND {conjunction}",
                         workspace,
                         include_memory_documents,
                         limit * 2,
                     ),
                 )
                 candidates.update((row["id"], row) for row in rows)
+            if len(candidates) < limit:
+                for term in terms:
+                    phrase = _fts_phrase(_search_tokens(term))
+                    rows = conn.execute(
+                        query_sql,
+                        (
+                            f"scope:{scope} AND tokens:{phrase}",
+                            workspace,
+                            include_memory_documents,
+                            limit * 2,
+                        ),
+                    )
+                    candidates.update((row["id"], row) for row in rows)
         results = []
         for row in candidates.values():
             item = dict(row)
@@ -335,3 +372,4 @@ class DocumentRecords:
                     document_id,
                 ),
             )
+        self._invalidate_doc_cache(workspace, document_id)

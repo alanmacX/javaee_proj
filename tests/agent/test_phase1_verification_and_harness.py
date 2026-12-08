@@ -276,3 +276,44 @@ def test_iso_date_in_row_quote_does_not_create_numeric_ambiguity(tmp_path):
         )
     ])
     assert res["report"]["fields"][0]["value"] == 480
+
+
+def test_chinese_comma_does_not_hide_or_merge_adjacent_numbers(tmp_path):
+    _, _, ops = _ops(tmp_path, "同比增长 5.24%，1,779.05 万常住人口；去年50，今年100")
+    ok = ops.extract([
+        Patch(address="人口", value=1779.05, sources=[_cite("1,779.05 万常住人口")]),
+        Patch(address="今年", value=100, sources=[_cite("今年100")]),
+    ])
+    assert [f["value"] for f in ok["report"]["fields"]] == [1779.05, 100]
+    with pytest.raises(ValueError, match="数值与引用原文不匹配"):
+        ops.extract([Patch(address="误拼", value=50100, sources=[_cite("去年50，今年100")])])
+
+
+def test_search_sources_prioritizes_multi_term_conjunction_and_caches_source_structure(tmp_path):
+    store = Store(tmp_path)
+    ws = store.create_workspace("Perf")["id"]
+    lines = ["序号 | 城市 | 时间"]
+    for i in range(60):
+        lines.append(f"{i} | 德州市 | 2025-11-24 08:00")
+    for i in range(60):
+        lines.append(f"{60 + i} | 济南市 | 2025-11-25 09:00")
+    lines.append("999 | 德州市 | 2025-11-25 09:00")
+    store.add_document(ws, "air.txt", "source", "\n".join(lines).encode("utf-8"))
+    hits = store.search_sources(ws, ["德州市", "2025-11-25 09:00"], limit=10)
+    assert any("999 | 德州市 | 2025-11-25 09:00" in h["text"] for h in hits)
+
+    wb = Workbook()
+    sheet = wb.active
+    sheet.title = "Metrics"
+    sheet.append(["City", "Value"])
+    sheet.append(["Dezhou", 29])
+    raw = io.BytesIO()
+    wb.save(raw)
+    wb.close()
+    doc = store.add_document(ws, "metrics.xlsx", "source", raw.getvalue())
+    task = store.create_task(ws, "Read", None)["id"]
+    read_res = DocumentTools(store, ws, task).read(doc["id"], include_structure=True)
+    assert read_res["structure"]["sheets"][0]["sheet"] == "Metrics"
+    assert read_res["structure"]["sheets"][0]["used_rows"] == 2
+    store.update_document_classification(ws, doc["id"], "监测表", ["表格结构"], "摘要")
+    assert store.document(ws, doc["id"])["doc_type"] == "监测表"

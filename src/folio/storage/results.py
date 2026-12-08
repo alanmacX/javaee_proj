@@ -259,6 +259,8 @@ class ResultRecords:
                 "WHERE workspace=? AND id=?",
                 (json.dumps(items, ensure_ascii=False), workspace, job_id),
             )
+        for item in items:
+            self._invalidate_doc_cache(workspace, item["document_id"])
 
     def artifact_summaries(self, workspace: str, task_ids: list[str]):
         if not task_ids:
