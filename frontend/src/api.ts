@@ -209,6 +209,7 @@ export type AgentEvent = {
     };
     error_info?: ActivityError;
     duration_ms?: number;
+    hit_count?: number;
     written_count?: number;
     attempt?: number;
     retry_of?: string;

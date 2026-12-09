@@ -31,6 +31,16 @@ from folio.documents.word_text import replace_span, span_runs
 _TABLE_CELL = re.compile(r"table:(\d+)/row:(\d+)/cell:(\d+)")
 
 
+def _assert_writable_word_target(item, address, *, generated=False):
+    if not isinstance(item, Paragraph):
+        if is_table_header(item._tc.getparent()) or (
+            generated and address.startswith("table:0/row:0/")
+        ):
+            raise ValueError("位置属于受保护的表头，禁止覆盖")
+    if item._element.xpath(".//w:fldSimple | .//w:fldChar | .//w:instrText"):
+        raise ValueError("位置包含 Word 公式或域，禁止覆盖")
+
+
 def batch_patches(doc, batches):
     patches = []
     for batch in batches:
@@ -209,12 +219,7 @@ class _DocxRevisions:
         if isinstance(item, Paragraph):
             if prior is None and address not in self.originals:
                 raise ValueError("位置属于未填写的正文、页眉或页脚，禁止覆盖")
-        elif is_table_header(item._tc.getparent()) or (
-            self.generated and address.startswith("table:0/row:0/")
-        ):
-            raise ValueError("位置属于受保护的表头，禁止覆盖")
-        if item._element.xpath(".//w:fldSimple | .//w:fldChar | .//w:instrText"):
-            raise ValueError("位置包含 Word 公式或域，禁止覆盖")
+        _assert_writable_word_target(item, address, generated=self.generated)
 
         original = self.originals.get(address)
         if prior is not None:
@@ -338,6 +343,7 @@ def write_docx(
         item = targets[address]
         try:
             if revisions is None:
+                _assert_writable_word_target(item, address, generated=generated)
                 original_item = originals.get(address, item)
                 original_paragraph, original_span = _paragraph_slot(
                     original_item, patch.get("placeholder", ""), patch.get("slot_index")

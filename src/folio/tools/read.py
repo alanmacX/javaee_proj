@@ -4,13 +4,34 @@ from typing import Literal
 
 from folio.documents import form_structure
 from folio.documents.artifact_read import artifact_blocks
-from folio.documents.text import text_form_structure
+from folio.documents.xlsx_read import xlsx_source_structure
 from folio.errors import NotFoundError
 from folio.tools.search import search_sources
 
 
 def clamp_read_limit(limit: int) -> int:
     return max(1, min(100, limit))
+
+
+def _trim_block_for_read(block: dict) -> dict:
+    """Keep compact Excel row payloads concise while preserving formatted/formula cell metadata."""
+    cells = block.get("cells")
+    if not cells:
+        return block
+    notable = [
+        cell
+        for cell in cells
+        if cell.get("format_notice")
+        or cell.get("formula_notice")
+        or cell.get("cell_type") in {"f", "array_result"}
+        or (
+            cell.get("raw_value") is not None
+            and str(cell["raw_value"]) != cell.get("display_text", "")
+        )
+    ]
+    if notable:
+        return {"address": block["address"], "text": block["text"], "cells": notable}
+    return {"address": block["address"], "text": block["text"]}
 
 
 def _artifact_structure(store, workspace, path, report):
@@ -31,7 +52,7 @@ def _artifact_structure(store, workspace, path, report):
                     if template_path.is_file():
                         original = template_path
                         allow_append = True
-    structure = form_structure(
+    return form_structure(
         path,
         append_starts=(report.get("validation") or {}).get("append_start"),
         original=original,
@@ -39,14 +60,6 @@ def _artifact_structure(store, workspace, path, report):
         allow_append=allow_append,
         slot_patches=report.get("patches", ()),
     )
-    if path.suffix in {".txt", ".md"} and report.get("kind") == "template_fill":
-        template = store.document(workspace, report["template_id"], with_blocks=False)
-        # Slot indexes belong to the original line, even after preceding slots disappear.
-        structure["text_slots"] = [
-            slot for slot in text_form_structure(Path(template["path"]), limit=1000)
-            if slot["address"] not in written
-        ][:40]
-    return structure
 
 
 class ReadOperations:
@@ -84,6 +97,8 @@ class ReadOperations:
                 result["report_totals"] = counts
             return {"id": document_id, "offset": offset, **result}
         doc = self.store.document(self.workspace, document_id)
+        path = Path(doc["path"])
+        page = [_trim_block_for_read(block) for block in doc["blocks"][offset : offset + limit]]
         result = {
             "id": doc["id"],
             "name": doc["name"],
@@ -92,10 +107,13 @@ class ReadOperations:
             "summary": doc.get("summary", ""),
             "total": len(doc["blocks"]),
             "offset": offset,
-            "blocks": doc["blocks"][offset : offset + limit],
+            "blocks": page,
         }
         if include_structure:
-            result["structure"] = form_structure(Path(doc["path"]))
+            if doc["role"] == "source" and path.suffix.lower() == ".xlsx":
+                result["structure"] = {"sheets": xlsx_source_structure(doc["blocks"])}
+            else:
+                result["structure"] = form_structure(path)
         return result
 
     def search(self, queries: list[str], limit: int = 20):

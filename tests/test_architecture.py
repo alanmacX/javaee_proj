@@ -7,7 +7,16 @@ FORBIDDEN_DEPENDENCIES = {
     "documents": {"routers", "services", "storage", "store", "tools"},
     "storage": {"routers", "services", "tools"},
     "tools": {"routers", "services"},
+    "services": {"routers"},
+    "routers": {"storage", "tools"},
 }
+WORKSPACE_SCOPED_STORAGE_FILES = (
+    "conversations.py",
+    "library.py",
+    "results.py",
+    "tasks.py",
+)
+GLOBAL_STORAGE_METHODS = frozenset({"has_active_tasks", "interrupt_pending_jobs"})
 
 
 def _imported_modules(node: ast.AST, package: str) -> list[str]:
@@ -21,7 +30,7 @@ def _imported_modules(node: ast.AST, package: str) -> list[str]:
     return []
 
 
-def test_lower_layers_do_not_import_forbidden_layers():
+def test_layers_respect_dependency_direction():
     violations = []
     for layer, forbidden in FORBIDDEN_DEPENDENCIES.items():
         for path in sorted((SOURCE / layer).rglob("*.py")):
@@ -33,4 +42,36 @@ def test_lower_layers_do_not_import_forbidden_layers():
                     if module.startswith("folio.") and module.split(".")[1] in forbidden:
                         violations.append(f"{relative_path}:{node.lineno} imports {module}")
 
+    assert not violations, "\n".join(violations)
+
+
+def test_store_facade_contains_no_sql_implementation():
+    tree = ast.parse((SOURCE / "store.py").read_text(encoding="utf-8"), filename="store.py")
+    methods = [
+        node.name
+        for cls in tree.body
+        if isinstance(cls, ast.ClassDef) and cls.name == "Store"
+        for node in cls.body
+        if isinstance(node, ast.FunctionDef)
+    ]
+    assert not methods, f"store.py must stay a pure facade, found methods: {methods}"
+
+
+def test_workspace_scoped_storage_methods_require_workspace_parameter():
+    violations = []
+    for filename in WORKSPACE_SCOPED_STORAGE_FILES:
+        path = SOURCE / "storage" / filename
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for cls in tree.body:
+            if not isinstance(cls, ast.ClassDef):
+                continue
+            for node in cls.body:
+                if not isinstance(node, ast.FunctionDef):
+                    continue
+                if node.name.startswith("_") or node.name in GLOBAL_STORAGE_METHODS:
+                    continue
+                args = [arg.arg for arg in node.args.args]
+                if len(args) < 2 or args[1] != "workspace":
+                    signature = f"{cls.name}.{node.name}({', '.join(args)})"
+                    violations.append(f"storage/{filename}:{node.lineno} {signature}")
     assert not violations, "\n".join(violations)

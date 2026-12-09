@@ -56,6 +56,7 @@ export function WorkspaceSidebar({
       role={narrowScreen ? "dialog" : undefined}
       aria-modal={narrowScreen || undefined}
       aria-hidden={!narrowScreen && sidebarCollapsed ? true : undefined}
+      inert={!narrowScreen && sidebarCollapsed ? true : undefined}
       aria-label="对话"
     >
       <div className="sidebar-heading">

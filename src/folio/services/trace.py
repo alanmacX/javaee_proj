@@ -35,6 +35,8 @@ def event_references(store, workspace, events):
                 ref["available"] = bool(resource) and (
                     "path" not in resource or Path(resource["path"]).is_file()
                 )
+                if resource and "name" in resource:
+                    ref.setdefault("label", resource["name"])
                 refs.append(ref)
             payload["refs"] = refs
         result.append({**event, "payload": payload})

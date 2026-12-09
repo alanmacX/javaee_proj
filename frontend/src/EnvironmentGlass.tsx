@@ -11,6 +11,15 @@ export function EnvironmentGlass({ environment }: { environment: string }) {
     const node = canvas.current!;
     const root = document.documentElement;
     const reduced = matchMedia("(prefers-reduced-transparency: reduce)");
+    if (reduced.matches) {
+      delete root.dataset.optics;
+      node.hidden = true;
+      const onPreferenceChange = () => {
+        if (!reduced.matches) setGeneration((value) => value + 1);
+      };
+      reduced.addEventListener("change", onPreferenceChange);
+      return () => reduced.removeEventListener("change", onPreferenceChange);
+    }
     const gl = node.getContext("webgl", {
       alpha: true,
       antialias: false,
@@ -23,12 +32,18 @@ export function EnvironmentGlass({ environment }: { environment: string }) {
       ready = false,
       frame = 0;
     const shaders: WebGLShader[] = [];
-    const program = gl.createProgram()!;
+    const program = gl.createProgram();
+    if (!program) return;
     for (const [type, source] of [
       [gl.VERTEX_SHADER, vertex],
       [gl.FRAGMENT_SHADER, fragment],
     ] as const) {
-      const shader = gl.createShader(type)!;
+      const shader = gl.createShader(type);
+      if (!shader) {
+        gl.deleteProgram(program);
+        for (const previous of shaders) gl.deleteShader(previous);
+        return;
+      }
       gl.shaderSource(shader, source);
       gl.compileShader(shader);
       if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
@@ -51,7 +66,12 @@ export function EnvironmentGlass({ environment }: { environment: string }) {
     // Premultiplied source-over also composes the ornament over the window beneath it.
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    const buffer = gl.createBuffer()!;
+    const buffer = gl.createBuffer();
+    if (!buffer) {
+      for (const shader of shaders) gl.deleteShader(shader);
+      gl.deleteProgram(program);
+      return;
+    }
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(
       gl.ARRAY_BUFFER,
@@ -73,7 +93,13 @@ export function EnvironmentGlass({ environment }: { environment: string }) {
         "surfaceRole",
       ].map((name) => [name, gl.getUniformLocation(program, name)]),
     );
-    const texture = gl.createTexture()!;
+    const texture = gl.createTexture();
+    if (!texture) {
+      for (const shader of shaders) gl.deleteShader(shader);
+      gl.deleteBuffer(buffer);
+      gl.deleteProgram(program);
+      return;
+    }
     let imageWidth = 1,
       imageHeight = 1;
     let renderCount = 0;
@@ -186,17 +212,27 @@ export function EnvironmentGlass({ environment }: { environment: string }) {
         const context = foreground.getContext("2d");
         if (!context) continue;
         context.clearRect(0, 0, targetWidth, targetHeight);
-        context.drawImage(
-          node,
-          (rect.x - padding) * ratio,
-          (rect.y - padding) * ratio,
-          cssWidth * ratio,
-          cssHeight * ratio,
-          0,
-          0,
-          targetWidth,
-          targetHeight,
-        );
+        const rawSx = Math.round((rect.x - padding) * ratio);
+        const rawSy = Math.round((rect.y - padding) * ratio);
+        const sx = Math.max(0, rawSx);
+        const sy = Math.max(0, rawSy);
+        const sxEnd = Math.min(node.width, rawSx + targetWidth);
+        const syEnd = Math.min(node.height, rawSy + targetHeight);
+        const sw = sxEnd - sx;
+        const sh = syEnd - sy;
+        if (sw > 0 && sh > 0) {
+          context.drawImage(
+            node,
+            sx,
+            sy,
+            sw,
+            sh,
+            sx - rawSx,
+            sy - rawSy,
+            sw,
+            sh,
+          );
+        }
         surfaceCount++;
       }
       // The shared rear canvas retains only the main window, not duplicate ornaments.
@@ -211,32 +247,43 @@ export function EnvironmentGlass({ environment }: { environment: string }) {
     }
     const observed = new Set<Element>();
     const resize = new ResizeObserver(schedule);
-    function syncSurfaces() {
+    function syncSurfaces(initial = false) {
       const current = new Set(
         document.querySelectorAll(".app, .rail, .compose-row"),
       );
+      let changed = initial;
       for (const element of observed)
         if (!current.has(element)) {
           resize.unobserve(element);
           observed.delete(element);
+          changed = true;
         }
       for (const element of current)
         if (!observed.has(element)) {
           resize.observe(element);
           observed.add(element);
+          changed = true;
         }
-      schedule();
+      if (changed) schedule();
     }
-    const changes = new MutationObserver(syncSurfaces);
+    const changes = new MutationObserver(() => syncSurfaces(false));
     changes.observe(document.body, { childList: true, subtree: true });
     const appearance = new MutationObserver(schedule);
     appearance.observe(root, {
       attributes: true,
       attributeFilter: ["data-theme"],
     });
-    syncSurfaces();
+    syncSurfaces(true);
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (
+        event.target instanceof Element &&
+        event.target.matches(".app, .rail, .compose-row")
+      ) {
+        schedule();
+      }
+    };
     window.addEventListener("resize", schedule);
-    window.addEventListener("transitionend", schedule);
+    window.addEventListener("transitionend", onTransitionEnd);
     reduced.addEventListener("change", schedule);
     const lost = (event: Event) => {
       event.preventDefault();
@@ -284,7 +331,7 @@ export function EnvironmentGlass({ environment }: { environment: string }) {
       appearance.disconnect();
       resize.disconnect();
       window.removeEventListener("resize", schedule);
-      window.removeEventListener("transitionend", schedule);
+      window.removeEventListener("transitionend", onTransitionEnd);
       reduced.removeEventListener("change", schedule);
       node.removeEventListener("webglcontextlost", lost);
       node.removeEventListener("webglcontextrestored", restored);

@@ -25,7 +25,6 @@ from folio.documents.slots import (
     slot_span,
     writable,
 )
-from folio.documents.xlsx_cache import preserve_formula_caches
 from folio.documents.xlsx_read import (
     EXCEL_ADDR_RE,
     EXCEL_COLUMNS,
@@ -120,7 +119,11 @@ def _replace_rich(text, start, end, value):
                 updated.text = content
                 parts.append(updated)
         offset = stop
-    return CellRichText(parts) if inserted else CellRichText(value)
+    if not inserted:
+        return value
+    if not parts or all(isinstance(part, str) for part in parts):
+        return "".join(parts)
+    return CellRichText(parts)
 
 
 def _set_value(cell, patch, span, rich_template=None):
@@ -128,15 +131,16 @@ def _set_value(cell, patch, span, rich_template=None):
     address = patch["address"]
     start, end = span
     value = typed_value(patch["value"], patch.get("data_type"), address)
+    inline_text = str(patch["value"]) if isinstance(value, datetime) else str(value)
     if rich_template is not None:
         start, end = slot_span(
             str(rich_template), patch.get("placeholder", ""), patch.get("slot_index")
         )
-        value = _replace_rich(rich_template, start, end, str(value))
+        value = _replace_rich(rich_template, start, end, inline_text)
     elif isinstance(cell.value, CellRichText):
-        value = _replace_rich(cell.value, start, end, str(value))
+        value = _replace_rich(cell.value, start, end, inline_text)
     elif (start, end) != (0, len(original)):
-        value = original[:start] + str(value) + original[end:]
+        value = original[:start] + inline_text + original[end:]
     cell.value = value
     if isinstance(value, str):
         cell.data_type = "s"
@@ -174,7 +178,12 @@ def _effective_style(sheet, cell, row, col):
     if dimension is not None and dimension._style is not None:
         return dimension._style
     for dimension in sheet.column_dimensions.values():
-        if dimension.min <= col <= dimension.max and dimension._style is not None:
+        if (
+            dimension.min is not None
+            and dimension.max is not None
+            and dimension.min <= col <= dimension.max
+            and dimension._style is not None
+        ):
             return dimension._style
     return None
 
@@ -395,7 +404,9 @@ def _write_cells(book, patches, layouts, template, prior_patches):
         protected_ranges[sheet.title] = formula_ranges(sheet)
         if sheet.title in layouts:
             header, labels = layouts[sheet.title]
-            if rows.get(header) != labels or sheet.merged_cells.ranges:
+            if rows.get(header) != labels or any(
+                region.max_row >= header for region in sheet.merged_cells.ranges
+            ):
                 raise ValueError(f"追加工作表的表头或合并布局与原模板不一致：{sheet.title}")
     expected = {}
     appended = defaultdict(set)
@@ -513,8 +524,6 @@ def write_xlsx(
         book.calculation.fullCalcOnLoad = True
         book.calculation.forceFullCalc = True
         book.save(target)
-
-    preserve_formula_caches(source, target, expected)
 
     verified = load_workbook(target, rich_text=True)
     try:

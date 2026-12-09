@@ -159,35 +159,46 @@ class TaskRecords:
         return item
 
     def set_task(
-        self, task: str, status: str, result=None, error=None, duration_ms: int | None = None
+        self,
+        workspace: str,
+        task: str,
+        status: str,
+        result=None,
+        error=None,
+        duration_ms: int | None = None,
     ):
         with self.connect() as conn:
             if duration_ms is not None:
                 conn.execute(
-                    "UPDATE tasks SET status=?,result=?,error=?,duration_ms=? WHERE id=?",
+                    "UPDATE tasks SET status=?,result=?,error=?,duration_ms=? "
+                    "WHERE workspace=? AND id=?",
                     (
                         status,
                         json.dumps(result, ensure_ascii=False) if result is not None else None,
                         error,
                         duration_ms,
+                        workspace,
                         task,
                     ),
                 )
             else:
                 conn.execute(
-                    "UPDATE tasks SET status=?,result=?,error=? WHERE id=?",
+                    "UPDATE tasks SET status=?,result=?,error=? WHERE workspace=? AND id=?",
                     (
                         status,
                         json.dumps(result, ensure_ascii=False) if result is not None else None,
                         error,
+                        workspace,
                         task,
                     ),
                 )
 
-    def start_task(self, task: str):
+    def start_task(self, workspace: str, task: str):
         with self.connect() as conn:
             changed = conn.execute(
-                "UPDATE tasks SET status='running' WHERE id=? AND status='queued'", (task,)
+                "UPDATE tasks SET status='running' "
+                "WHERE workspace=? AND id=? AND status='queued'",
+                (workspace, task),
             ).rowcount
             if changed:
                 self._add_status_event(conn, task, {"status": "running"})
@@ -322,14 +333,16 @@ class TaskRecords:
             (task, json.dumps(payload, ensure_ascii=False)),
         )
 
-    def event(self, task: str, kind: str, payload):
+    def event(self, workspace: str, task: str, kind: str, payload):
         with self.connect() as conn:
             conn.execute(
-                "INSERT INTO events (task,kind,payload) VALUES (?,?,?)",
+                "INSERT INTO events (task,kind,payload) "
+                "SELECT id,?,? FROM tasks WHERE workspace=? AND id=?",
                 (
-                    task,
                     kind,
                     json.dumps(payload, ensure_ascii=False, default=str),
+                    workspace,
+                    task,
                 ),
             )
 
@@ -355,13 +368,13 @@ class TaskRecords:
                     slots = ",".join("?" for _ in batch)
                     if kind == "artifact":
                         statement = (
-                            "SELECT a.id,a.path FROM artifacts a JOIN tasks t "
+                            "SELECT a.id,a.path,a.name FROM artifacts a JOIN tasks t "
                             "ON t.workspace=a.workspace AND t.id=a.task "
                             f"WHERE a.workspace=? AND a.id IN ({slots}) "
                             "AND t.status!='recovery_failed'"
                         )
                     else:
-                        fields = "id" if kind == "task_input" else "id,path"
+                        fields = "id" if kind == "task_input" else "id,path,name"
                         statement = (
                             f"SELECT {fields} FROM {table} WHERE workspace=? AND id IN ({slots})"
                         )
@@ -369,11 +382,12 @@ class TaskRecords:
                         resources[kind, row["id"]] = dict(row)
         return resources
 
-    def events(self, task: str, after: int = 0):
+    def events(self, workspace: str, task: str, after: int = 0):
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM events WHERE task=? AND seq>? ORDER BY seq LIMIT 200",
-                (task, after),
+                "SELECT e.* FROM events e JOIN tasks t ON t.id=e.task "
+                "WHERE t.workspace=? AND e.task=? AND e.seq>? ORDER BY e.seq LIMIT 200",
+                (workspace, task, after),
             ).fetchall()
         return [{**dict(r), "payload": json.loads(r["payload"])} for r in rows]
 

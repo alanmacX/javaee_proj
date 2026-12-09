@@ -14,8 +14,7 @@ from folio.services.provider import ProviderSettings
 from folio.services.task_completion import recover_abandoned_task
 from folio.services.titles import ConversationTitles
 from folio.storage.checkpoints import recover_turns
-from folio.storage.cleanup import drain_cleanup
-from folio.storage.migrations import recover_document_imports
+from folio.storage.cleanup import drain_cleanup, recover_document_imports
 from folio.store import Store
 
 logger = logging.getLogger(__name__)
@@ -37,7 +36,8 @@ def _data_directory_lock(root):
         try:
             lock.execute("BEGIN EXCLUSIVE")
         except sqlite3.OperationalError as exc:
-            if exc.sqlite_errorcode not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+            if code not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
                 raise
             raise RuntimeError("该数据目录已有 Folio 服务运行，请使用单个 API 进程") from None
         yield
@@ -47,7 +47,16 @@ class TaskCancellation:
     def __init__(self):
         self.requested = Event()
         self.lock = Lock()
-        self.completing = False
+        self.phase = "queued"
+
+    @property
+    def completing(self) -> bool:
+        return self.phase == "completing"
+
+    @completing.setter
+    def completing(self, value: bool) -> None:
+        if value:
+            self.phase = "completing"
 
     def check(self):
         if self.requested.is_set():
@@ -75,6 +84,7 @@ class Runtime:
         self._task_jobs: dict[tuple[str, str], tuple[TaskCancellation, Future]] = {}
         self._task_jobs_lock = Lock()
         self._task_slots: dict[tuple[str, str], _QueueSlot] = {}
+        self._shutdown = Event()
 
     @asynccontextmanager
     async def lifespan(self, app):
@@ -101,7 +111,15 @@ class Runtime:
             ):
                 self._executor = executor
                 self.titles = ConversationTitles(self.store, self.provider, self.model, titles)
-                yield
+                try:
+                    yield
+                finally:
+                    self._shutdown.set()
+                    with self._task_jobs_lock:
+                        active_jobs = list(self._task_jobs.values())
+                    for cancellation, future in active_jobs:
+                        cancellation.requested.set()
+                        future.cancel()
 
     def enqueue(self, create_job, run_job, *, cancellation: TaskCancellation | None = None):
         slots = self._slots
@@ -126,13 +144,18 @@ class Runtime:
 
         def release_slot(finished):
             try:
-                if cancellation is not None:
-                    if not finished.cancelled() and finished.exception() is not None:
+                if not finished.cancelled() and finished.exception() is not None:
+                    if cancellation is not None:
                         logger.error(
                             "Task worker completion failed workspace=%s task_id=%s error_type=%s",
                             *key, type(finished.exception()).__name__,
                         )
                         recover_abandoned_task(self.store, *key)
+                    else:
+                        logger.error(
+                            "Background worker failed error_type=%s",
+                            type(finished.exception()).__name__,
+                        )
             finally:
                 if cancellation is not None:
                     with self._task_jobs_lock:
@@ -174,15 +197,24 @@ class Runtime:
             job = self._task_jobs.get((workspace, task_id))
         if job is None:
             return
+        if self.store.task(workspace, task_id)["status"] not in {"queued", "running"}:
+            return
         cancellation, future = job
+        cancel_queued = False
+        # Never perform SQLite or disk I/O while holding cancellation.lock.
         with cancellation.lock:
-            status = self.store.task(workspace, task_id)["status"]
-            if status not in {"queued", "running"}:
-                return
-            if cancellation.completing:
+            if cancellation.phase == "completing":
                 raise ConversationBusy("任务已进入提交或恢复阶段，无法取消，请等待完成或重试恢复")
-            if status == "queued":
-                self.store.finish_task(workspace, task_id, "cancelled")
+            if cancellation.phase == "cancelled_before_start":
+                return
             cancellation.requested.set()
-        if status == "queued":
+            if cancellation.phase == "queued":
+                cancellation.phase = "cancelled_before_start"
+                cancel_queued = True
+        if cancel_queued:
             future.cancel()
+            try:
+                if self.store.task(workspace, task_id)["status"] == "queued":
+                    self.store.finish_task(workspace, task_id, "cancelled")
+            except NotFoundError:
+                return

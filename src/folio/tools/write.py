@@ -12,29 +12,23 @@ from folio.documents.delivery import DELIVERY_FORMATS, inspect_delivery
 from folio.documents.docx_edit import edit_docx
 from folio.documents.docx_write import write_docx
 from folio.documents.metadata import scalar_type
-from folio.documents.missing import reconcile_missing
-from folio.documents.missing_arguments import missing_arguments, reconcile_notices
-from folio.documents.missing_resolution import citation_key
-from folio.documents.text import edit_text, write_text_form
+from folio.documents.missing import (
+    citation_key,
+    parse_missing_items,
+    reconcile_missing,
+    reconcile_notices,
+)
+from folio.documents.text import edit_text
 from folio.documents.xlsx_write import write_xlsx
 from folio.store import uid
 from folio.tools.evidence import evidence_call, verify_citations
-from folio.tools.models import MissingItem, MissingTarget, Patch, RowBatch, SummaryRow
+from folio.tools.models import MissingItem, Patch, RowBatch, SummaryRow
 from folio.tools.source_rows import read_source_rows
 from folio.tools.values import verify_patch
-
-_FILLABLE_FORMATS = TEMPLATE_FORMATS | {".md", ".txt"}
 
 
 def _display_name(title: str):
     return re.sub(r'[\\/:*?"<>|]', "_", title.strip())[:60]
-
-
-def _target_payload(targets):
-    return None if targets is None else {
-        key: [item.model_dump() if isinstance(item, MissingTarget) else item for item in items]
-        for key, items in targets.items()
-    }
 
 
 class WriteOperations:
@@ -72,29 +66,24 @@ class WriteOperations:
         self,
         template_id: str,
         patches: Sequence[Patch] = (),
-        missing: list[str] | None = None,
         notices: list[str] | None = None,
         *,
         batches: Sequence[RowBatch] = (),
         base_artifact_id: str | None = None,
-        missing_targets: dict[str, list[MissingTarget]] | None = None,
         missing_items: Sequence[MissingItem] | None = None,
     ):
         if not patches and not batches:
             raise ValueError("请提供至少一个填写位置或行批次")
-        missing, target_payload, conflicts, argument_paths = missing_arguments(
-            missing, _target_payload(missing_targets),
+        missing, target_payload, conflicts, argument_paths = parse_missing_items(
             None if missing_items is None else [
                 item.model_dump(exclude_none=True) if hasattr(item, "model_dump") else item
                 for item in missing_items
-            ],
+            ]
         )
         document = self.store.document(self.workspace, template_id, with_blocks=False)
         original = Path(document["path"])
-        if document["role"] == "archived" or original.suffix not in _FILLABLE_FORMATS:
-            raise ValueError("表单须为工作区中可填写的文件")
-        if batches and original.suffix not in TEMPLATE_FORMATS:
-            raise ValueError("行批次仅支持 Excel 或 Word 表格")
+        if document["role"] == "archived" or original.suffix not in TEMPLATE_FORMATS:
+            raise ValueError("待填表格仅支持工作区中可用的 .docx、.xlsx 文件")
         if any((batch.sheet is not None) != (original.suffix == ".xlsx") for batch in batches):
             raise ValueError("行批次目标类型与表单格式不一致")
 
@@ -111,6 +100,7 @@ class WriteOperations:
             ):
                 raise ValueError("续填须使用同一待填表格的已有填写产物")
 
+        sheet_cache = {}
         row_batches = [
             batch.model_copy(
                 update={
@@ -119,6 +109,7 @@ class WriteOperations:
                         self.workspace,
                         batch.source,
                         target_id=template_id,
+                        sheet_cache=sheet_cache,
                     ),
                 }
             )
@@ -130,7 +121,10 @@ class WriteOperations:
             (
                 citation
                 for entry in chain(patches, *(batch.rows for batch in row_batches))
-                for citation in entry.sources
+                for citation in chain(
+                    entry.sources,
+                    *(getattr(entry, "cell_sources", {}) or {}).values(),
+                )
             ),
             target_id=template_id,
         )
@@ -145,7 +139,6 @@ class WriteOperations:
                         continue
                     kind = batch.column_types.get(header) or scalar_type(value)
                     sources = row.cell_sources.get(index, row.sources)
-                    self.cite(sources, target_id=template_id)
                     verify_patch(
                         Patch(
                             address=f"column:{index}", value=value, data_type=kind,
@@ -159,20 +152,23 @@ class WriteOperations:
             citation_key(source.model_dump()): source._verified_text
             for entry in chain(patches, *(batch.rows for batch in row_batches))
             for source in chain(
-                entry.sources, *(getattr(entry, "cell_sources", {}) or {}).values()
+                entry.sources,
+                *(getattr(entry, "cell_sources", {}) or {}).values(),
+                *(
+                    chain(inp.sources, inp.unit_sources)
+                    for inp in (
+                        getattr(getattr(entry, "derivation", None), "inputs", None) or ()
+                    )
+                ),
             )
         }
         artifact, output = self.output_path(original.suffix)
         previous = prior.get("patches", [])
         try:
-            if original.suffix in TEMPLATE_FORMATS:
-                writer = write_xlsx if original.suffix == ".xlsx" else write_docx
-                written, validation = writer(
-                    source, output, entries, plans, original=original, prior_patches=previous,
-                )
-            else:
-                write_text_form(source, output, entries, original=original, prior_patches=previous)
-                written, validation = entries, None
+            writer = write_xlsx if original.suffix == ".xlsx" else write_docx
+            written, validation = writer(
+                source, output, entries, plans, original=original, prior_patches=previous,
+            )
 
             for patch in written:
                 if not patch.get("data_type"):
@@ -224,28 +220,28 @@ class WriteOperations:
         format: Literal["xlsx", "docx"] = "xlsx",
         sheet_name: str = "汇总表",
         notes: str = "",
-        missing: list[str] | None = None,
         *,
-        missing_targets: dict[str, list[MissingTarget]] | None = None,
         missing_items: Sequence[MissingItem] | None = None,
     ):
         clean_title = title.strip() or "数据汇总表"
-        missing, target_payload, conflicts, argument_paths = missing_arguments(
-            missing, _target_payload(missing_targets),
+        missing, target_payload, conflicts, argument_paths = parse_missing_items(
             None if missing_items is None else [
                 item.model_dump(exclude_none=True) if hasattr(item, "model_dump") else item
                 for item in missing_items
-            ],
+            ]
         )
         if not columns or not rows:
             raise ValueError("请提供表头列名与至少一行数据")
         if any(len(row.values) != len(columns) for row in rows):
             raise ValueError("每行数据必须与列数一致")
-        self.cite(citation for row in rows for citation in row.sources)
+        self.cite(
+            citation
+            for row in rows
+            for citation in chain(row.sources, *row.cell_sources.values())
+        )
         for row in rows:
             for index, value in enumerate(row.values):
                 sources = row.cell_sources.get(index, row.sources)
-                self.cite(sources)
                 verify_patch(
                     Patch(
                         address=f"column:{index}", value=value, sources=sources,
@@ -435,25 +431,7 @@ class WriteOperations:
 
     def remember(self, label: str, value: str):
         task = self.store.task(self.workspace, self.task)
-        request = task["request"]
-        # The composer appends quoted document text after this marker.
-        instruction = request.partition("[批注引用 · ")[0].strip()
-        instruction = re.sub(
-            r'「[^」]*」|“[^”]*”|‘[^’]*’|"[^"]*"|`[^`]*`|(?m:^>[^\n]*)',
-            "…",
-            instruction,
-        )
-        command = (
-            r"(?:请\s*)?(?:帮我\s*)?(?:记住|记下来|记一下|保存常用信息|(?:please\s+)?remember\b)"
-        )
-        # An affirmative command can also follow the fact as a separate, final clause.
-        trailing = (
-            rf"[,，。.!！;；\n]\s*{command}\s*"
-            r"[^,，。.!！;；?？\n]*[。.!！\s]*$"
-        )
-        if not task.get("allow_memory") and not (
-            re.match(command, instruction, re.I) or re.search(trailing, instruction, re.I)
-        ):
+        if not task.get("allow_memory"):
             raise ValueError("请在发送指令时勾选「允许保存常用信息」，确认后可保存本轮告知的信息")
         label, value = label.strip(), value.strip()
         if not label or not value or len(label) > 80 or len(value) > 4000:

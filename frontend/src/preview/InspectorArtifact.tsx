@@ -135,7 +135,10 @@ export function InspectorArtifact({
             </button>
             <button
               aria-pressed={showBlocks}
-              onClick={() => setShowBlocks(true)}
+              onClick={() => {
+                if (edit && !edit.commitPending()) return;
+                setShowBlocks(true);
+              }}
               disabled={saving}
             >
               原文块

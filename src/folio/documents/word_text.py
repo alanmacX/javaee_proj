@@ -21,7 +21,19 @@ def span_runs(paragraph, start: int, end: int):
     for run in runs:
         value = run.text
         stop = offset + len(value)
-        if start == end == offset and not value and empty_run is None:
+        if (
+            start == end == offset
+            and not value
+            and empty_run is None
+            and all(
+                child.tag in allowed
+                and (
+                    child.tag != qn("w:br")
+                    or child.get(qn("w:type")) in (None, "textWrapping")
+                )
+                for child in run._element
+            )
+        ):
             empty_run = (run, 0, 0)
         if stop > start and offset < end or (start == end and not matched and stop >= start):
             left, right = max(0, start - offset), max(0, end - offset)
@@ -72,6 +84,8 @@ def set_east_asia_font(run, font_name: str):
     if rfonts is None:
         rfonts = OxmlElement("w:rFonts")
         rpr.insert(0, rfonts)
+    for theme_attr in ("w:asciiTheme", "w:hAnsiTheme", "w:eastAsiaTheme", "w:cstheme"):
+        rfonts.attrib.pop(qn(theme_attr), None)
     rfonts.set(qn("w:ascii"), font_name)
     rfonts.set(qn("w:hAnsi"), font_name)
     rfonts.set(qn("w:eastAsia"), font_name)

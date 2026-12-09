@@ -164,6 +164,7 @@ export function Composer({
                   e.key === "Enter" &&
                   !e.shiftKey &&
                   !e.nativeEvent.isComposing &&
+                  e.keyCode !== 229 &&
                   window.innerWidth > 700
                 ) {
                   e.preventDefault();

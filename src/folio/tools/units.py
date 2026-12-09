@@ -1,17 +1,34 @@
 """Verify explicit unit algebra without guessing aliases or conversion factors."""
 
 import re
-import unicodedata
 
-_TERM = re.compile(r"(1|[^\W\d][\w%]*|%)(?:\^([+-]?\d+))?", re.UNICODE)
+from folio.tools.quantities import _ISO_CURRENCIES, _SYMBOL, normalize_quantity_text
+
+_UNIT_ATOM = rf"(?:[A-Z]{{1,3}}[ \t]*{_SYMBOL}|{_SYMBOL}|[^\W\d][\w%]*|%)"
+_TERM = re.compile(rf"(1|{_UNIT_ATOM})(?:\^([+-]?\d+))?", re.UNICODE)
 _ATTACHED_UNIT = re.compile(
-    r"[ \t]*((?:[^\W\d][\w%]*|%)(?:\^[+-]?\d+)?"
-    r"(?:[ \t]*[*/][ \t]*(?:[^\W\d][\w%]*|1)(?:\^[+-]?\d+)?)*)", re.UNICODE
+    rf"[ \t]*({_UNIT_ATOM}(?:\^[+-]?\d+)?"
+    rf"(?:[ \t]*[*/][ \t]*(?:{_UNIT_ATOM}|1)(?:\^[+-]?\d+)?)*)",
+    re.UNICODE,
 )
+_TRAILING_OP_UNIT = re.compile(
+    rf"[ \t]*([*/][ \t]*(?:{_UNIT_ATOM}|1)(?:\^[+-]?\d+)?"
+    rf"(?:[ \t]*[*/][ \t]*(?:{_UNIT_ATOM}|1)(?:\^[+-]?\d+)?)*)",
+    re.UNICODE,
+)
+_SUPERSCRIPT_UNIT_RE = re.compile(r"([^\W\d])([¹²³])", re.UNICODE)
+_SUPERSCRIPT_DIGITS = {"¹": "^1", "²": "^2", "³": "^3"}
+
+
+def _normalize_unit_text(text: str) -> str:
+    text = normalize_quantity_text(text)
+    return _SUPERSCRIPT_UNIT_RE.sub(
+        lambda m: f"{m[1]}{_SUPERSCRIPT_DIGITS[m[2]]}", text
+    )
 
 
 def unit_factors(unit):
-    text = unicodedata.normalize("NFKC", unit).strip()
+    text = _normalize_unit_text(unit).strip()
     parts = re.split(r"([*/])", text)
     factors = {}
     sign = 1
@@ -19,17 +36,12 @@ def unit_factors(unit):
         if index % 2:
             sign = 1 if part == "*" else -1
             continue
-        match = _TERM.fullmatch(part.strip())
-        if match is None and part.strip():
-            symbol = part.strip()
-            if unicodedata.category(symbol[-1]) == "Sc" and (
-                len(symbol) == 1 or symbol[:-1].isascii() and symbol[:-1].isupper()
-            ):
-                factors[symbol] = factors.get(symbol, 0) + sign
-                continue
+        item = part.strip()
+        match = _TERM.fullmatch(item)
         if match is None:
             raise ValueError("单位无法核验，请使用明确单位及 *、/、^ 表达；无量纲写 1")
-        symbol, exponent = match[1], int(match[2] or 1) * sign
+        symbol = "".join(match[1].split())
+        exponent = int(match[2] or 1) * sign
         if abs(exponent) > 100:
             raise ValueError("单位指数超出可核验范围")
         if symbol != "1":
@@ -57,17 +69,33 @@ def verify_input_unit(entry, occurrences):
     declared = unit_factors(entry.unit)
     attached = []
     for occurrence in occurrences:
+        tail = _normalize_unit_text(occurrence.text[occurrence.end:])
         if occurrence.currency:
-            attached.append(unit_factors(occurrence.currency))
+            if rate := _TRAILING_OP_UNIT.match(tail):
+                attached.append(unit_factors(f"{occurrence.currency}{rate[1]}"))
+            else:
+                attached.append(unit_factors(occurrence.currency))
         if occurrence.currency_after:
             attached.append(unit_factors(occurrence.currency_after))
-        if match := _ATTACHED_UNIT.match(occurrence.text, occurrence.end):
-            # A prefix currency is already authoritative. Only an additional currency code
-            # can contradict it here; ordinary prose following the amount is not its unit.
-            if not (occurrence.currency or occurrence.currency_after) or re.fullmatch(
-                r"[A-Z]{3}", match[1]
-            ):
-                attached.append(unit_factors(match[1]))
+        if match := _ATTACHED_UNIT.match(tail):
+            token = match[1]
+            if occurrence.currency or occurrence.currency_after:
+                if token in _ISO_CURRENCIES:
+                    attached.append(unit_factors(token))
+            elif not declared:
+                attached.append(unit_factors(token))
+            else:
+                parsed = unit_factors(token)
+                if parsed == declared:
+                    attached.append(parsed)
+                elif len(declared) == 1:
+                    (symbol, exponent), = declared.items()
+                    if exponent == 1 and not symbol.isascii() and token.startswith(symbol):
+                        attached.append(declared)
+                    else:
+                        attached.append(parsed)
+                else:
+                    attached.append(parsed)
     if any(unit != declared for unit in attached):
         raise ValueError("输入单位与数值原文相邻的单位不一致；请提供准确单位或列入待补项")
     if not declared:
@@ -76,8 +104,8 @@ def verify_input_unit(entry, occurrences):
         return
     # Units in a header or a separate declaration need their own verified citation.
     for source in [*entry.sources, *entry.unit_sources]:
-        text = unicodedata.normalize("NFKC", source._verified_text or "")
-        quote = unicodedata.normalize("NFKC", source.quote)
+        text = _normalize_unit_text(source._verified_text or "")
+        quote = _normalize_unit_text(source.quote)
         spans = [(match.start(), match.end()) for match in re.finditer(re.escape(quote), text)]
         for token in _ATTACHED_UNIT.finditer(text):
             if unit_factors(token[1]) == declared and any(

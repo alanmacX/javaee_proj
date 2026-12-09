@@ -28,6 +28,7 @@ def record_tool(ops, actor, name, fn, *args, summary="", completed_summary=None,
     else:
         call["attempt"] = 1
     ops.store.event(
+        ops.workspace,
         ops.task,
         "tool_start",
         {**call, "status": "running", **({"summary": f"计划：{summary}"} if summary else {})},
@@ -42,6 +43,7 @@ def record_tool(ops, actor, name, fn, *args, summary="", completed_summary=None,
             "call_id": call["call_id"],
         }
         ops.store.event(
+            ops.workspace,
             ops.task,
             "tool_error",
             {
@@ -57,6 +59,7 @@ def record_tool(ops, actor, name, fn, *args, summary="", completed_summary=None,
         raise ToolException(result) from None
     except Exception:
         ops.store.event(
+            ops.workspace,
             ops.task,
             "tool_error",
             {
@@ -69,9 +72,9 @@ def record_tool(ops, actor, name, fn, *args, summary="", completed_summary=None,
         raise
     if completed_summary:
         call["summary"] = completed_summary(result)
-    metadata = result_metadata(ops, name, result)
-    metadata["refs"] = [*call.get("refs", []), *metadata.get("refs", [])]
+    metadata = result_metadata(ops, name, result, call["refs"])
     ops.store.event(
+        ops.workspace,
         ops.task,
         "tool_end",
         {
@@ -102,6 +105,7 @@ def validation_error(ops, actor, name, error):
     }
     call = {"name": name, "actor": actor, "call_id": uid()}
     ops.store.event(
+        ops.workspace,
         ops.task,
         "tool_error",
         {**call, "status": "error", "error_info": info, "error": info["message"], "duration_ms": 0},

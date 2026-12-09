@@ -5,7 +5,6 @@ import re
 from datetime import date, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 
-XLSX_METADATA_VERSION = 2
 _NUMERIC = re.compile(r"(?P<left>[^0#.,%]*)(?P<whole>0+|#,##0)(?P<places>\.0+)?"
                       r"(?P<percent>%)?(?P<right>[^0#.,%]*)")
 _DATE_FORMATS = {
