@@ -40,24 +40,24 @@ void main(){
     +texture2D(frosted,sceneUV(hit-vec2(0.,10.))).rgb)*.25;
   environment=mix(environment,diffuse,edgeScatter*.6);
   float luminance=dot(environment,vec3(.2126,.7152,.0722));
-  // Adapt luminance for readable labels while keeping spatial warmth and top-lit depth.
+  // Apple visionOS glass: thin, airy translucent material with vibrancy and gentle luminance lift.
   vec3 chroma=environment-vec3(luminance);
-  float studioLight=mix(.032,-.022,clamp(p.y/max(viewport.y,1.),0.,1.))*(1.-surfaceRole*.5);
-  float materialLuminance=mix(.46+.42*luminance,.098+.40*luminance,dark)+studioLight;
-  vec3 color=clamp(vec3(materialLuminance)+chroma*1.08,vec3(.035),vec3(.94));
+  float materialLuminance=mix(.48+.38*luminance,.09+.34*luminance,dark);
+  float vibrancy=mix(1.16,1.06,dark);
+  vec3 color=clamp(vec3(materialLuminance)+chroma*vibrancy,vec3(.03),vec3(.95));
   // Broad, low-contrast environment reflection on the curved frosted perimeter.
   // Its color comes from the room; there is no white rim or displaced rear plate.
   vec3 roomLight=texture2D(frosted,sceneUV(vec2(viewport.x*.12,viewport.y*.32))).rgb;
   float facingLight=max(dot(gradient,normalize(vec2(-.65,-.76))),0.);
   float facingShade=max(dot(gradient,normalize(vec2(.65,.76))),0.);
   vec3 reflection=mix(roomLight,environment,.35);
-  color=mix(color,reflection,curvedEdge*(.10+.06*facingLight));
+  color=mix(color,reflection,curvedEdge*(.12+.08*facingLight));
   // Diffuse, rounded sidewall exists in the resting state as well as on hover.
-  color*=1.+curvedEdge*(facingLight*.03-facingShade*.055);
-  color=mix(color,vec3(materialLuminance)+chroma*.85,surfaceRole*.10);
-  // A softly rolled lip, confined within the arc, carries the finest edge cue.
-  float lip=1.-smoothstep(.15,.9,inside);
-  color=mix(color,reflection,lip*facingLight*.065);
+  color*=1.+curvedEdge*(facingLight*.045-facingShade*.05);
+  color=mix(color,vec3(materialLuminance)+chroma*vibrancy*.92,surfaceRole*.10);
+  // Subtle directional specular lip along the top-left curved glass perimeter.
+  float lip=1.-smoothstep(.15,1.1,inside);
+  color=mix(color,vec3(1.),lip*facingLight*mix(.26,.16,dark));
   float coverage=1.-smoothstep(-.65,.65,d);
   float shadowVisible=shadowAlpha*(1.-coverage);
   gl_FragColor=vec4(color*coverage+shadowColor*shadowVisible,coverage+shadowVisible);
