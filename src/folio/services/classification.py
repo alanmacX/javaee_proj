@@ -102,7 +102,7 @@ def run_classification(
             if doc["id"] in selected
         ]
         if model is None and settings.api_key:
-            model = utility_model(settings, timeout=25, max_tokens=256)
+            model = utility_model(settings, timeout=25, max_tokens=1536)
         elif model is None:
             logger.warning(
                 "分类回退为结构识别（ModelNotConfigured）: workspace=%s job_id=%s",

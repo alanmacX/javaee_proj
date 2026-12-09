@@ -3,10 +3,11 @@ import re
 from asyncio import to_thread
 from dataclasses import replace
 from html import unescape
+from threading import Lock
 from urllib.parse import unquote
 
 from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from folio.tools import DocumentTools
 
@@ -18,8 +19,10 @@ SYSTEM_PROMPT = """你是 Folio，用户的本地个人文档助手。用简练�
   才调用 remember_user_fact（未授权时提醒用户勾选“允许保存常用信息”）。
 
 【读取与查证】
+- 若上下文已给出 selected_form_structure 或 selected_form_preview，首轮无需重复读取同一模板，
+  直接并发检索所需源资料；互不依赖的 search_sources / read_document 请在同一轮并发调用以减少往返。
 - 用 search_sources 先定位相关片段的 document_id 与 offset，再用 read_document 按区间读取。
-  读取待填表格时传 include_structure=true；读取生成文件时传 kind="artifact"。
+  读取未预注入结构的待填表格时传 include_structure=true；读取生成文件时传 kind="artifact"。
 - 多条件筛选大表时，把多个关键词一起放入单次 search_sources（如 ["城市名", "时间"]）可优先命中
   同时满足条件的行，避免大步二分盲翻；核对相邻行时一次读 limit=50~100，勿反复逐行读 limit=1。
 - 从 Excel 源表搬运连续多行时，优先用 batches[].source（SourceRange）按起止行号与列字母一次搬运。
@@ -82,6 +85,52 @@ class CancellationGuard(AgentMiddleware):
     def wrap_tool_call(self, request, handler):
         self.check_cancelled()
         return handler(request)
+
+
+class LoopGuardMiddleware(AgentMiddleware):
+    """Prevent repetitive identical consecutive tool calls from spinning."""
+
+    def __init__(self, max_repeats: int = 2):
+        self.max_repeats = max_repeats
+        self._lock = Lock()
+        self._last_sig: str | None = None
+        self._repeat_count = 0
+
+    def _signature(self, request) -> str:
+        name = request.tool_call.get("name", "")
+        args = json.dumps(request.tool_call.get("args", {}), sort_keys=True, ensure_ascii=False)
+        return f"{name}:{args}"
+
+    def _check_loop(self, request) -> ToolMessage | None:
+        sig = self._signature(request)
+        with self._lock:
+            if sig == self._last_sig:
+                self._repeat_count += 1
+            else:
+                self._last_sig = sig
+                self._repeat_count = 1
+            if self._repeat_count > self.max_repeats:
+                name = request.tool_call.get("name", "")
+                return ToolMessage(
+                    content=(
+                        f"已连续 {self._repeat_count} 次使用相同参数调用 {name}。"
+                        "请停止重复尝试，直接基于已获取的结果推进下一步、更换查询条件，"
+                        "或将无法确认的内容留空列入 missing_items 后结束本轮。"
+                    ),
+                    tool_call_id=request.tool_call.get("id", ""),
+                    name=name,
+                )
+        return None
+
+    def wrap_tool_call(self, request, handler):
+        if blocked := self._check_loop(request):
+            return blocked
+        return handler(request)
+
+    async def awrap_tool_call(self, request, handler):
+        if blocked := self._check_loop(request):
+            return blocked
+        return await handler(request)
 
 
 class FileDeliveryGuard(AgentMiddleware):

@@ -1,12 +1,24 @@
+import copy
 import json
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from folio.documents import form_structure
+from folio.documents import TEMPLATE_FORMATS, form_structure
 from folio.documents.artifact_read import artifact_blocks
 from folio.documents.xlsx_read import xlsx_source_structure
 from folio.errors import NotFoundError
 from folio.tools.search import search_sources
+
+
+@lru_cache(maxsize=64)
+def _cached_form_structure(path_str: str, mtime_ns: int, size: int) -> dict:
+    return form_structure(Path(path_str))
+
+
+def _form_structure_cached(path: Path) -> dict:
+    stat = path.stat()
+    return copy.deepcopy(_cached_form_structure(str(path), stat.st_mtime_ns, stat.st_size))
 
 
 def clamp_read_limit(limit: int) -> int:
@@ -113,7 +125,7 @@ class ReadOperations:
             if doc["role"] == "source" and path.suffix.lower() == ".xlsx":
                 result["structure"] = {"sheets": xlsx_source_structure(doc["blocks"])}
             else:
-                result["structure"] = form_structure(path)
+                result["structure"] = _form_structure_cached(path)
         return result
 
     def search(self, queries: list[str], limit: int = 20):
@@ -126,6 +138,18 @@ class ReadOperations:
             context["remaining_documents"] = len(documents) - 50
         if template_id:
             context["selected_form_id"] = template_id
+            try:
+                doc = self.store.document(self.workspace, template_id)
+            except NotFoundError:
+                doc = None
+            if doc is not None and doc["role"] != "archived":
+                path = Path(doc["path"])
+                if path.suffix.lower() in TEMPLATE_FORMATS and path.is_file():
+                    context["selected_form_structure"] = _form_structure_cached(path)
+                    if len(doc["blocks"]) <= 40:
+                        context["selected_form_preview"] = [
+                            _trim_block_for_read(block) for block in doc["blocks"]
+                        ]
         if conversation_id:
             context["recent_outputs"] = self.store.recent_artifacts(self.workspace, conversation_id)
         return context

@@ -70,7 +70,7 @@ def _fallback_search(
         if summary["role"] != "source":
             continue
         doc = store.document(workspace, summary["id"])
-        row_ctx = _row_context_map(doc["blocks"])
+        row_ctx = _row_context_map(doc["blocks"]) if len(doc["blocks"]) <= 2000 else {}
         doc_name_low = doc["name"].casefold()
         for offset, block in enumerate(doc["blocks"]):
             raw_text = block["text"]

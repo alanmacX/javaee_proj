@@ -23,6 +23,7 @@ from folio.agent_policy import (
     SYSTEM_PROMPT,
     CancellationGuard,
     FileDeliveryGuard,
+    LoopGuardMiddleware,
 )
 from folio.config import Settings
 from folio.openai_chat import OpenAICompatibleChat
@@ -146,8 +147,18 @@ def build_agent(
 ):
     # Upstream handles the agent loop, tool dispatch, context compaction and checkpoints.
     _ensure_harness_profile()
+    live_runtime = model is None
     if model is None:
         model = _task_model(settings)
+    subagent_model = (
+        utility_model(
+            settings,
+            timeout=settings.model_timeout,
+            max_tokens=min(settings.max_output_tokens, 4096),
+        )
+        if live_runtime
+        else model
+    )
     cancellation = [CancellationGuard(check_cancelled)] if check_cancelled else []
     evidence_tools = [
         t
@@ -159,7 +170,7 @@ def build_agent(
             "name": "evidence-reader",
             "description": "定向核对多份个人资料之间的具体事实冲突，返回逐字引用和位置。",
             "runnable": create_agent(
-                model=model,
+                model=subagent_model,
                 tools=evidence_tools,
                 middleware=cancellation,
                 system_prompt=(
@@ -177,7 +188,7 @@ def build_agent(
         doc["id"] == template_id and doc["role"] == "template"
         for doc in tools.store.documents(tools.workspace)
     ):
-        specialists.append(_template_reviewer(tools, model, template_id, cancellation))
+        specialists.append(_template_reviewer(tools, subagent_model, template_id, cancellation))
     # Deep Agents requires this middleware for its state schema. Register no model file tools.
     backend = StateBackend()
     filesystem = FilesystemMiddleware(
@@ -208,6 +219,7 @@ def build_agent(
             filesystem,
             subagent_middleware,
             _DisabledTodoListMiddleware(),
+            LoopGuardMiddleware(),
             FileDeliveryGuard(tools),
         ],
         checkpointer=checkpointer,
@@ -217,7 +229,7 @@ def build_agent(
 
 def draft_conversation_title(settings: Settings, instruction: str, model=None):
     if model is None:
-        model = utility_model(settings, timeout=8, max_tokens=64)
+        model = utility_model(settings, timeout=12, max_tokens=512)
     response = model.invoke(
         [
             SystemMessage(

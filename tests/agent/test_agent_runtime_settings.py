@@ -133,3 +133,66 @@ def test_deepseek_tool_roundtrip_preserves_reasoning(streaming):
     # Prior-turn reasoning_content must not be replayed across turns; current turn is replayed.
     assert "reasoning_content" not in requests[1]["messages"][2]
     assert requests[1]["messages"][4]["reasoning_content"] == "lookup reasoning"
+
+
+def test_task_context_preinjects_template_structure_and_caches(tmp_path):
+    from openpyxl import Workbook
+
+    from folio.store import Store
+    from folio.tools import DocumentTools
+    from folio.tools.read import _cached_form_structure
+
+    _cached_form_structure.cache_clear()
+    store = Store(tmp_path)
+    ws = store.create_workspace("Test")["id"]
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "报名表"
+    sheet.append(["姓名", "学号"])
+    sheet.append(["", ""])
+    tpl_path = tmp_path / "form.xlsx"
+    book.save(tpl_path)
+    book.close()
+    doc = store.add_document(ws, "报名表.xlsx", "template", tpl_path.read_bytes())
+    tools = DocumentTools(store, ws, "t1")
+
+    ctx = tools.task_context(doc["id"], None)
+    assert "selected_form_structure" in ctx
+    assert ctx["selected_form_structure"]["sheets"][0]["sheet"] == "报名表"
+    assert "selected_form_preview" in ctx
+
+    hits_before = _cached_form_structure.cache_info().hits
+    tools.read(doc["id"], include_structure=True)
+    assert _cached_form_structure.cache_info().hits == hits_before + 1
+
+
+def test_loop_guard_blocks_third_consecutive_identical_call():
+    from types import SimpleNamespace
+
+    from langchain_core.messages import ToolMessage
+
+    from folio.agent_policy import LoopGuardMiddleware
+
+    guard = LoopGuardMiddleware(max_repeats=2)
+    calls = 0
+
+    def handler(req):
+        nonlocal calls
+        calls += 1
+        return ToolMessage(content="ok", tool_call_id=req.tool_call["id"])
+
+    req = SimpleNamespace(
+        tool_call={"id": "c1", "name": "search_sources", "args": {"queries": ["x"]}}
+    )
+    assert guard.wrap_tool_call(req, handler).content == "ok"
+    assert guard.wrap_tool_call(req, handler).content == "ok"
+    blocked = guard.wrap_tool_call(req, handler)
+    assert "已连续 3 次" in blocked.content
+    assert calls == 2
+
+    # Different call resets counter
+    req2 = SimpleNamespace(
+        tool_call={"id": "c2", "name": "search_sources", "args": {"queries": ["y"]}}
+    )
+    assert guard.wrap_tool_call(req2, handler).content == "ok"
+    assert calls == 3
