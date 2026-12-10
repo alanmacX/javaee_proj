@@ -315,7 +315,7 @@
   --dialog-field-top-space: 9px;
   --dialog-field-inset: 12px 13px;
   --elevation-dialog-field: inset 0 1px 3px rgba(15, 29, 51, 0.075);
-  --layout-preview-max-height: min(820px, 90dvh);
+  --layout-preview-max-height: min(820px, 90vh);
   --mask-material-edge:
     linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   --stroke-material-edge: 0.5px;
@@ -329,7 +329,7 @@
   --layout-sheet-preview-compact: 720px;
   --layout-sheet-inspector: 360px;
   --layout-sheet-inspector-preview: 520px;
-  --layout-sheet-height: min(760px, calc(100dvh - 48px));
+  --layout-sheet-height: min(760px, calc(100vh - 48px));
   --radius-sheet: 28px;
   --material-sheet-solid: rgb(232, 232, 229);
   --material-sheet-toolbar: rgba(255, 255, 255, 0.07);
@@ -342,14 +342,23 @@
   --layout-sheet-cell-min: 140px;
   --layout-artifact-grid-column: var(--space-24);
   --layout-artifact-grid-label: var(--space-46);
-  --layout-artifact-grid-height: min(420px, 48dvh);
-  --layout-artifact-grid-sources: min(160px, 26dvh);
+  --layout-artifact-grid-height: min(420px, 48vh);
+  --layout-artifact-grid-sources: min(160px, 26vh);
   --artifact-grid-value-lines: 3;
   --layout-artifact-preview-height: min(640px, var(--layout-sheet-height));
   --material-artifact-grid-header: #e7e9ec;
   --material-artifact-grid-pending: rgb(72 106 150 / 0.12);
   --motion-sheet-enter: folio-sheet-in 180ms cubic-bezier(0.2, 0.7, 0.2, 1);
   --transform-sheet-enter: translateY(4px);
+}
+
+@supports (height: 100dvh) {
+  :root {
+    --layout-preview-max-height: min(820px, 90dvh);
+    --layout-sheet-height: min(760px, calc(100dvh - 48px));
+    --layout-artifact-grid-height: min(420px, 48dvh);
+    --layout-artifact-grid-sources: min(160px, 26dvh);
+  }
 }
 
 :root[data-theme="dark"] {

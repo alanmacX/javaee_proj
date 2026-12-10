@@ -112,6 +112,7 @@ small {
   background: transparent;
 }
 .app {
+  height: 100vh;
   height: 100dvh;
   min-height: var(--layout-min-height);
   display: flex;
@@ -3137,6 +3138,7 @@ body {
   .preview-dialog,
   .inspector {
     width: 100%;
+    max-height: calc(100vh - var(--space-6));
     max-height: calc(100dvh - var(--space-6));
     border-radius: var(--radius-2xl);
   }
@@ -3147,10 +3149,12 @@ body {
   }
   .preview-dialog,
   .inspector {
+    max-height: calc(100vh - var(--space-12));
     max-height: calc(100dvh - var(--space-12));
     height: auto;
   }
   .inspector {
+    height: min(var(--layout-sheet-height), 85vh);
     height: min(var(--layout-sheet-height), 85dvh);
   }
   .dialog-heading,
@@ -3236,6 +3240,7 @@ body {
   margin: 0;
   width: min(var(--layout-panel), 100%);
   height: var(--layout-sheet-height);
+  max-height: calc(100vh - var(--space-6));
   max-height: calc(100dvh - var(--space-6));
   border: var(--stroke-width) solid var(--stroke-sheet);
   border-radius: var(--radius-sheet);
