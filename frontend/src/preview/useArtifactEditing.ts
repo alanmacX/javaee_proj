@@ -252,7 +252,9 @@ export function useArtifactEditing(
     target.kind === "artifact" &&
     !!preview &&
     supportsArtifactEditing(preview.name) &&
-    (!latestId || latestId === target.id);
+    (version?.is_leaf !== undefined
+      ? version.is_leaf
+      : !latestId || latestId === target.id);
   const draft = store.drafts.get(target.id) ?? emptyDraft;
   const saving = store.savingIds.has(target.id);
   const error = store.errors.get(target.id) ?? "";

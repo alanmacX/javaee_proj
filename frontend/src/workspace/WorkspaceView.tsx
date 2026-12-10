@@ -484,12 +484,18 @@ export function WorkspaceView({
         preview={preview}
         scope={scope}
         docs={resources.docs}
+        memories={resources.memories}
+        templates={resources.templates}
         artifactReview={artifactReview}
         artifactDrafts={artifactDrafts}
         continueArtifact={continueArtifact}
         onUseTemplate={(id) => {
           selectTemplate(id, true);
           returnToComposer();
+        }}
+        onMemoriesSaved={(count) => {
+          void resources.refresh();
+          setNotice(`已保存 ${count} 条常用信息`);
         }}
         onCite={(citeText) => {
           conversation.setDraft((current) =>

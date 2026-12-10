@@ -1,0 +1,190 @@
+from io import BytesIO
+
+import pytest
+from fastapi.testclient import TestClient
+from openpyxl import Workbook
+
+from folio.api import create_app
+from folio.config import Settings
+from folio.tools import DocumentTools
+
+
+@pytest.fixture
+def workspace_client(tmp_path):
+    app = create_app(Settings(data_dir=tmp_path, api_key=""))
+    with TestClient(app) as client:
+        store = app.state.store
+        workspace = store.create_workspace("版本与记忆测试")["id"]
+        yield client, store, workspace
+
+
+def _xlsx_bytes(wb: Workbook) -> bytes:
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def _tool(store, workspace, task_id, name):
+    return next(
+        tool for tool in DocumentTools(store, workspace, task_id).as_tools() if tool.name == name
+    )
+
+
+def test_cross_task_version_lineage_and_branched_leaf_edits(workspace_client):
+    client, store, workspace = workspace_client
+    wb = Workbook()
+    sheet = wb.active
+    sheet.title = "登记"
+    sheet.append(["项目名称", "{{项目名称}}"])
+    sheet.append(["负责人", "{{负责人}}"])
+    sheet.append(["日期", "{{日期}}"])
+    template = store.add_document(workspace, "登记表.xlsx", "template", _xlsx_bytes(wb))
+    source = store.add_document(
+        workspace,
+        "立项说明.txt",
+        "source",
+        "项目名称：智能表格助手\n负责人：张同学\n日期：2026-05-20".encode("utf-8"),
+    )
+    sources = [
+        {
+            "document_id": source["id"],
+            "address": "line:0/offset:0",
+            "quote": "项目名称：智能表格助手",
+        }
+    ]
+
+    task1 = store.create_task(workspace, "先填项目名称", template["id"])["id"]
+    v1_res = _tool(store, workspace, task1, "fill_template").invoke(
+        {
+            "template_id": template["id"],
+            "patches": [{"address": "登记!B1", "value": "智能表格助手", "sources": sources}],
+            "missing_items": [{"description": "负责人缺失", "targets": [{"address": "登记!B2"}]}],
+        }
+    )
+    assert "error" not in v1_res
+    store.finish_task(workspace, task1, "completed")
+    v1_id = v1_res["artifact_id"]
+
+    # First branch from v1: in-task manual edit -> v2
+    v2_resp = client.post(
+        f"/api/workspaces/{workspace}/artifacts/{v1_id}/edit",
+        json={
+            "edits": [{"address": "登记!B2", "value": "张同学"}],
+            "resolved_missing": ["负责人缺失"],
+        },
+    )
+    assert v2_resp.status_code == 201, v2_resp.text
+    v2_id = v2_resp.json()["id"]
+
+    # Second branch from v1: cross-task continuation -> v3 (fills date, retains missing owner)
+    task2 = store.create_task(
+        workspace, "基于初版补齐日期", template["id"], base_artifact_id=v1_id
+    )["id"]
+    v3_res = _tool(store, workspace, task2, "fill_template").invoke(
+        {
+            "template_id": template["id"],
+            "base_artifact_id": v1_id,
+            "patches": [{"address": "登记!B3", "value": "2026-05-20", "sources": sources}],
+            "missing_items": [{"description": "负责人缺失", "targets": [{"address": "登记!B2"}]}],
+        }
+    )
+    assert "error" not in v3_res, v3_res
+    store.finish_task(workspace, task2, "completed")
+    v3_id = v3_res["artifact_id"]
+
+    preview = client.get(f"/api/workspaces/{workspace}/artifacts/{v3_id}").json()
+    versions = preview["versions"]
+    assert [(v["version"], v["id"], v["link_type"], v["is_leaf"]) for v in versions] == [
+        (1, v1_id, "initial", False),
+        (2, v2_id, "edit", True),
+        (3, v3_id, "continue", True),
+    ]
+    by_id = {v["id"]: v for v in versions}
+    assert by_id[v1_id]["parent_id"] is None
+    assert by_id[v1_id]["filled_count"] == 1
+    assert by_id[v1_id]["missing_count"] == 1
+
+    assert by_id[v2_id]["parent_id"] == v1_id
+    assert by_id[v2_id]["manual_count"] == 1
+    assert by_id[v2_id]["filled_count"] == 2
+    assert by_id[v2_id]["delta_filled"] == 1
+    assert by_id[v2_id]["missing_count"] == 0
+
+    assert by_id[v3_id]["parent_id"] == v1_id
+    assert by_id[v3_id]["filled_count"] == 2
+    assert by_id[v3_id]["delta_filled"] == 1
+    assert by_id[v3_id]["request_summary"] == "基于初版补齐日期"
+
+    # Non-leaf v1 is locked against edits, while branched leaf v2 remains editable.
+    assert (
+        client.post(
+            f"/api/workspaces/{workspace}/artifacts/{v1_id}/edit",
+            json={"edits": [{"address": "登记!B1", "value": "改名"}], "resolved_missing": []},
+        ).status_code
+        == 409
+    )
+    v2_leaf_edit = client.post(
+        f"/api/workspaces/{workspace}/artifacts/{v2_id}/edit",
+        json={"edits": [{"address": "登记!B3", "value": "2026-05-21"}], "resolved_missing": []},
+    )
+    assert v2_leaf_edit.status_code == 201, v2_leaf_edit.text
+    assert len(v2_leaf_edit.json()["versions"]) == 4
+
+
+def test_memory_candidates_extract_unique_fields_and_skip_multi_row_lists(workspace_client):
+    client, store, workspace = workspace_client
+    wb = Workbook()
+    info = wb.active
+    info.title = "基本信息"
+    info.append(["项目名称", "{{项目名称}}"])
+    info.append(["负责人", ""])
+    info.append(["备注", ""])
+    roster = wb.create_sheet("成员表")
+    roster.append(["成员姓名", "角色"])
+    roster.append(["", ""])
+    roster.append(["", ""])
+
+    template = store.add_document(workspace, "申报表.xlsx", "template", _xlsx_bytes(wb))
+    source = store.add_document(
+        workspace,
+        "成员说明.txt",
+        "source",
+        "项目名称：文档理解平台\n负责人：王同学\n成员：张同学、李同学".encode("utf-8"),
+    )
+    sources = [
+        {
+            "document_id": source["id"],
+            "address": "line:0/offset:0",
+            "quote": "项目名称：文档理解平台",
+        }
+    ]
+    task = store.create_task(workspace, "填写申报表", template["id"])["id"]
+    filled = _tool(store, workspace, task, "fill_template").invoke(
+        {
+            "template_id": template["id"],
+            "patches": [
+                {"address": "基本信息!B1", "value": "文档理解平台", "sources": sources},
+                {"address": "基本信息!B2", "value": "王同学", "sources": sources},
+                {"address": "基本信息!B3", "value": "——", "sources": sources},
+                {"address": "成员表!A2", "value": "张同学", "sources": sources},
+                {"address": "成员表!A3", "value": "李同学", "sources": sources},
+            ],
+            "missing_items": [],
+        }
+    )
+    assert "error" not in filled
+    store.finish_task(workspace, task, "completed")
+
+    preview = client.get(f"/api/workspaces/{workspace}/artifacts/{filled['artifact_id']}").json()
+    candidates = preview.get("memory_candidates", [])
+    assert [(item["label"], item["value"]) for item in candidates] == [
+        ("项目名称", "文档理解平台"),
+        ("负责人", "王同学"),
+    ]
+    # Verify candidate can be persisted into workspace memories cleanly.
+    for item in candidates:
+        put_resp = client.put(
+            f"/api/workspaces/{workspace}/memories",
+            json={"label": item["label"], "value": item["value"]},
+        )
+        assert put_resp.status_code == 200

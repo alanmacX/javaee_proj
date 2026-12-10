@@ -35,6 +35,31 @@ def _artifact_metadata(row):
     return {**item, **partial_artifact_metadata(status)}
 
 
+def _version_entry(row) -> dict:
+    report = json.loads(row["report"] or "{}")
+    parent_id = report.get("parent_artifact_id")
+    base_id = report.get("base_artifact_id")
+    patches = report.get("patches") or report.get("fields") or []
+    valid_patches = [p for p in patches if isinstance(p, dict)]
+    link_type = "edit" if parent_id else ("continue" if base_id else "initial")
+    request_text = (row["request"] or "").strip()
+    summary = request_text[:40] + ("…" if len(request_text) > 40 else "")
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "task_id": row["task"],
+        "parent_id": parent_id or base_id or None,
+        "link_type": link_type,
+        "kind": report.get("kind") or "",
+        "created_at": row["created_at"],
+        "filled_count": len(valid_patches),
+        "manual_count": sum(1 for p in valid_patches if p.get("source") == "人工修订"),
+        "missing_count": len(report.get("missing") or []),
+        "resolved_count": len(report.get("resolved_this_run") or []),
+        "request_summary": summary if link_type != "edit" else "",
+    }
+
+
 def _searchable_report_summary(report_json: str) -> str:
     report = json.loads(report_json)
     parts = []
@@ -379,19 +404,35 @@ class ResultRecords:
     def artifact_versions(self, workspace: str, task: str, artifact: str):
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT id, name, json_extract(report,'$.parent_artifact_id') AS parent "
-                "FROM artifacts WHERE workspace=? AND task=?",
-                (workspace, task),
+                "SELECT a.id, a.task, a.name, a.report, t.created_at, t.request "
+                "FROM artifacts a JOIN tasks t "
+                "ON t.workspace=a.workspace AND t.id=a.task "
+                "WHERE a.workspace=? AND t.status!='recovery_failed' ORDER BY a.rowid",
+                (workspace,),
             ).fetchall()
-        by_id = {row["id"]: row for row in rows}
-        by_parent = {row["parent"]: row["id"] for row in rows if row["parent"]}
-        current = artifact
-        if current not in by_id:
+        nodes = [_version_entry(row) for row in rows]
+        by_id = {node["id"]: node for node in nodes}
+        target = by_id.get(artifact)
+        if target is None or target["task_id"] != task:
             raise NotFoundError("未找到生成的文件")
-        while by_id[current]["parent"] in by_id:
-            current = by_id[current]["parent"]
-        versions = []
-        while current is not None:
-            versions.append({"id": current, "name": by_id[current]["name"]})
-            current = by_parent.get(current)
-        return versions
+        for node in nodes:
+            if node["parent_id"] not in by_id:
+                node["parent_id"] = None
+        root = artifact
+        seen = {root}
+        while (parent := by_id[root]["parent_id"]) and parent not in seen:
+            seen.add(parent)
+            root = parent
+        children: dict[str, list[str]] = {}
+        for node in nodes:
+            if node["parent_id"]:
+                children.setdefault(node["parent_id"], []).append(node["id"])
+        lineage_ids = {root}
+        queue = [root]
+        while queue:
+            cur = queue.pop(0)
+            for child_id in children.get(cur, ()):
+                if child_id not in lineage_ids:
+                    lineage_ids.add(child_id)
+                    queue.append(child_id)
+        return [node for node in nodes if node["id"] in lineage_ids]

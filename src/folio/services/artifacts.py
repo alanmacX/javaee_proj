@@ -15,6 +15,7 @@ from folio.documents.preview_grid import table_grids
 from folio.documents.xlsx_write import write_xlsx, xlsx_editable_cells
 from folio.errors import ArtifactSuperseded, NotFoundError
 from folio.services.delivery import ensure_delivery_summaries, inspect_artifact
+from folio.services.memory_candidates import extract_memory_candidates
 from folio.store import Store, uid
 
 _INVALID_CELL_TEXT = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
@@ -26,10 +27,24 @@ def _download_url(workspace, artifact_id):
 
 def _version_list(store, workspace, task, artifact_id):
     versions = store.artifact_versions(workspace, task, artifact_id)
-    return [
-        {**entry, "download_url": _download_url(workspace, entry["id"]), "version": number}
-        for number, entry in enumerate(versions, 1)
-    ]
+    by_id = {entry["id"]: entry for entry in versions}
+    parent_ids = {entry["parent_id"] for entry in versions if entry.get("parent_id")}
+    enriched = []
+    for number, entry in enumerate(versions, 1):
+        parent = by_id.get(entry.get("parent_id"))
+        delta_filled = (
+            entry["filled_count"] - parent["filled_count"]
+            if parent is not None
+            else entry["filled_count"]
+        )
+        enriched.append({
+            **entry,
+            "download_url": _download_url(workspace, entry["id"]),
+            "version": number,
+            "is_leaf": entry["id"] not in parent_ids,
+            "delta_filled": delta_filled,
+        })
+    return enriched
 
 
 def _original_template(store, workspace, report, path):
@@ -154,8 +169,11 @@ def read_artifact(store: Store, workspace: str, artifact_id: str, offset: int, l
         preview["grids"] = grids
         if missing:
             preview["missing_addresses"] = missing
-    if path.suffix.lower() in TEMPLATE_FORMATS:
-        preview["versions"] = _version_list(store, workspace, artifact["task"], artifact_id)
+    if candidates := extract_memory_candidates(report, grids):
+        preview["memory_candidates"] = candidates
+    versions = _version_list(store, workspace, artifact["task"], artifact_id)
+    if path.suffix.lower() in TEMPLATE_FORMATS or len(versions) > 1:
+        preview["versions"] = versions
     return preview
 
 
@@ -168,7 +186,8 @@ def edit_artifact(store: Store, workspace: str, artifact_id: str, edits, resolve
         raise ValueError("人工修订仅支持 Excel 和 Word 生成文件")
     if not edits and not resolved_missing:
         raise ValueError("请提供修改位置或已补充的待补项")
-    if store.artifact_versions(workspace, task, artifact_id)[-1]["id"] != artifact_id:
+    versions = store.artifact_versions(workspace, task, artifact_id)
+    if any(item.get("parent_id") == artifact_id for item in versions):
         raise ArtifactSuperseded("该生成文件已有新版本，请在最新版本上修改")
     report = json.loads(artifact["report"])
     missing = report.get("missing") or []

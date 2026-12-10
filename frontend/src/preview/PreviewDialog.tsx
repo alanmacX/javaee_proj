@@ -1,6 +1,6 @@
 import { ArrowLeft, ArrowUp, Download, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import type { Doc } from "../api";
+import type { Doc, Memory } from "../api";
 import { DocumentContent } from "../DocumentContent";
 import { Sheet } from "../Sheet";
 import { Loading } from "../workspace/WorkspaceFeedback";
@@ -10,6 +10,7 @@ import { ArtifactDownloadButton } from "./ArtifactDownloads";
 import { ArtifactGrid } from "./ArtifactGrid";
 import { EvidenceReport } from "./EvidenceReport";
 import { MarkdownPreview } from "./MarkdownPreview";
+import { MemorySuggestions } from "./MemorySuggestions";
 import { CiteBar, formatCiteText, type CiteSelection } from "./CiteBar";
 import { PreviewPagination } from "./PreviewPagination";
 import {
@@ -25,6 +26,8 @@ type PreviewProps = {
   scope: WorkspaceScope;
   target: Target;
   docs: Doc[];
+  memories: Memory[];
+  templates: Doc[];
   hasBack: boolean;
   goBack: () => void;
   closePreview: () => void;
@@ -33,6 +36,7 @@ type PreviewProps = {
   artifactDrafts: ArtifactDrafts;
   continueArtifact: (artifact: Supplement) => void;
   onUseTemplate: (id: string) => void;
+  onMemoriesSaved: (count: number) => void;
   onCite?: (text: string) => void;
 };
 
@@ -40,6 +44,8 @@ export function PreviewDialog({
   scope,
   target: initialTarget,
   docs,
+  memories,
+  templates,
   hasBack,
   goBack,
   closePreview,
@@ -48,6 +54,7 @@ export function PreviewDialog({
   artifactDrafts,
   continueArtifact,
   onUseTemplate,
+  onMemoriesSaved,
   onCite,
 }: PreviewProps) {
   const titleId = useId();
@@ -175,6 +182,17 @@ export function PreviewDialog({
             setMissingFocus(0);
             selectVersion(id);
           }}
+          onContinue={
+            target.kind === "artifact" && preview?.report && name
+              ? () =>
+                  continueArtifact({
+                    id: target.id,
+                    name,
+                    report: preview.report!,
+                    conversation_id: target.conversation_id,
+                  })
+              : undefined
+          }
         />
         {preview?.report?.partial && (
           <p className="sheet-context" role="status">
@@ -331,6 +349,19 @@ export function PreviewDialog({
                     {isPdf ? "无可提取文本" : "无内容"}
                   </p>
                 ))}
+              {target.kind === "artifact" &&
+                (tab === "grid" || tab === "evidence") &&
+                !!preview.memory_candidates?.length && (
+                  <MemorySuggestions
+                    scope={scope}
+                    candidates={preview.memory_candidates}
+                    memories={memories}
+                    templates={templates}
+                    currentTemplateId={preview.report?.template_id}
+                    onSaved={onMemoriesSaved}
+                    onUseTemplate={onUseTemplate}
+                  />
+                )}
             </>
           )}
         </div>

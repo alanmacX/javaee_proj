@@ -13,10 +13,13 @@ type Props = Pick<
   ComponentProps<typeof PreviewDialog>,
   | "scope"
   | "docs"
+  | "memories"
+  | "templates"
   | "artifactReview"
   | "artifactDrafts"
   | "continueArtifact"
   | "onUseTemplate"
+  | "onMemoriesSaved"
   | "onCite"
 > & {
   removal: ReturnType<typeof useConversation>["removal"];

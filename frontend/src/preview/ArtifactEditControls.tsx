@@ -13,39 +13,29 @@ import {
   artifactSlotLabel,
   type ArtifactEditing,
 } from "./useArtifactEditing";
+import { ArtifactVersionTimeline } from "./ArtifactVersionTimeline";
 
 export function ArtifactVersions({
   versions,
   activeId,
   saving,
   onSelect,
+  onContinue,
 }: {
   versions: ArtifactVersion[];
   activeId: string;
   saving: boolean;
   onSelect: (id: string) => void;
+  onContinue?: () => void;
 }) {
-  if (versions.length < 2) return null;
   return (
-    <div className="artifact-version-header">
-      <div
-        className="artifact-grid-segments"
-        role="group"
-        aria-label="版本切换"
-      >
-        {versions.map(({ id, version }) => (
-          <button
-            key={id}
-            type="button"
-            aria-pressed={id === activeId}
-            disabled={saving}
-            onClick={() => onSelect(id)}
-          >
-            v{version}
-          </button>
-        ))}
-      </div>
-    </div>
+    <ArtifactVersionTimeline
+      versions={versions}
+      activeId={activeId}
+      saving={saving}
+      onSelect={onSelect}
+      onContinue={onContinue}
+    />
   );
 }
 

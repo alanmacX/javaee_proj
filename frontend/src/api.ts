@@ -68,6 +68,24 @@ export type Artifact = {
 };
 export type ArtifactVersion = Pick<Artifact, "id" | "name" | "download_url"> & {
   version: number;
+  task_id?: string;
+  parent_id?: string | null;
+  link_type?: "initial" | "continue" | "edit";
+  kind?: string;
+  created_at?: string;
+  filled_count?: number;
+  manual_count?: number;
+  missing_count?: number;
+  resolved_count?: number;
+  delta_filled?: number;
+  is_leaf?: boolean;
+  request_summary?: string;
+};
+export type MemoryCandidate = {
+  label: string;
+  value: string;
+  address: string;
+  source_type?: string;
 };
 export type TaskStatus =
   | "queued"
@@ -292,6 +310,7 @@ export type Preview = {
   report?: Artifact["report"];
   grids?: ArtifactGridData[];
   versions?: ArtifactVersion[];
+  memory_candidates?: MemoryCandidate[];
   missing_addresses?: Record<string, string>;
   missing_targets?: Record<
     string,
