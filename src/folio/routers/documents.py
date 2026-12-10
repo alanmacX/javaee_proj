@@ -9,7 +9,7 @@ from starlette.concurrency import run_in_threadpool
 from folio.documents import SUPPORTED
 from folio.routers.dependencies import RuntimeDep
 from folio.services.classification import submit_classification as enqueue_classification
-from folio.services.documents import read_document_page, upload_document
+from folio.services.documents import read_document_page, set_document_role, upload_document
 from folio.services.runtime import JobQueueFull
 
 router = APIRouter(prefix="/api/workspaces/{workspace}")
@@ -17,6 +17,10 @@ router = APIRouter(prefix="/api/workspaces/{workspace}")
 
 class ClassifyInput(BaseModel):
     document_ids: list[str] | None = None
+
+
+class RoleUpdateInput(BaseModel):
+    role: Literal["source", "template"]
 
 
 @router.get("/documents")
@@ -71,6 +75,13 @@ def download_document(workspace: str, document_id: str, runtime: RuntimeDep, inl
             headers={"X-Content-Type-Options": "nosniff"},
         )
     return FileResponse(document["path"], filename=document["name"])
+
+
+@router.patch("/documents/{document_id}")
+def update_document_role(
+    workspace: str, document_id: str, body: RoleUpdateInput, runtime: RuntimeDep
+):
+    return set_document_role(runtime.store, workspace, document_id, body.role)
 
 
 @router.delete("/documents/{document_id}")

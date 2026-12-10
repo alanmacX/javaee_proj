@@ -1,6 +1,6 @@
 import { Check } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Conversation, Provider } from "../api";
+import { json, type Conversation, type Provider } from "../api";
 import { ConversationPage } from "../conversation/ConversationPage";
 import { useConversation } from "../conversation/useConversation";
 import { LibraryPage } from "../library/LibraryPage";
@@ -26,9 +26,10 @@ import { ErrorBanner, Loading, UploadFeedback } from "./WorkspaceFeedback";
 import { WorkspaceHeader } from "./WorkspaceHeader";
 import { WorkspaceSidebar } from "./WorkspaceSidebar";
 import type { useNavigation } from "./useNavigation";
-import type {
-  useWorkspaceDirectory,
-  WorkspaceScope,
+import {
+  workspaceRequest,
+  type useWorkspaceDirectory,
+  type WorkspaceScope,
 } from "./useWorkspaceDirectory";
 import { useWorkspaceResources } from "./useWorkspaceResources";
 import { useWorkspaceSearchResults } from "./useWorkspaceSearchResults";
@@ -153,8 +154,29 @@ export function WorkspaceView({
   }
 
   function selectTemplate(id: string, startDraft = true) {
-    const next = resources.templates.find((template) => template.id === id);
+    const next =
+      resources.templates.find((template) => template.id === id) ??
+      resources.docs.find((doc) => doc.id === id);
     conversation.applyTemplate(id, next?.name, startDraft);
+  }
+
+  async function fillDocumentAsTemplate(id: string) {
+    const doc = resources.docs.find((item) => item.id === id);
+    if (doc && doc.role !== "template") {
+      try {
+        await workspaceRequest(
+          scope,
+          `/documents/${id}`,
+          json("PATCH", { role: "template" }),
+        );
+        await resources.refresh();
+      } catch (error) {
+        fail(error);
+        return;
+      }
+    }
+    selectTemplate(id, true);
+    returnToComposer();
   }
 
   const supplement = useSupplement(
@@ -433,12 +455,10 @@ export function WorkspaceView({
             active={!!conversation.active}
             openPreview={openPreview}
             onFillTemplate={(id) => {
-              selectTemplate(id, true);
-              returnToComposer();
+              void fillDocumentAsTemplate(id);
             }}
             requestRemoval={library.removal.requestRemoval}
             seedCampusSamples={library.seedCampusSamples}
-            pickTemplate={library.pickTemplate}
             pickSource={library.pickSource}
           />
         ) : (
@@ -490,8 +510,7 @@ export function WorkspaceView({
         artifactDrafts={artifactDrafts}
         continueArtifact={continueArtifact}
         onUseTemplate={(id) => {
-          selectTemplate(id, true);
-          returnToComposer();
+          void fillDocumentAsTemplate(id);
         }}
         onMemoriesSaved={(count) => {
           void resources.refresh();

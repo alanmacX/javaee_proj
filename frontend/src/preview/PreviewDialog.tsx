@@ -402,14 +402,7 @@ export function PreviewDialog({
               />
             )}
           </div>
-          {source?.role === "template" ? (
-            <button
-              className="primary"
-              onClick={() => onUseTemplate(target.id)}
-            >
-              填写此表 <ArrowUp size="var(--icon-md)" />
-            </button>
-          ) : target.kind === "artifact" ? (
+          {target.kind === "artifact" ? (
             <ArtifactDownloadButton
               id={target.id}
               name={name ?? "生成文件"}
@@ -420,13 +413,23 @@ export function PreviewDialog({
               }
             />
           ) : (
-            <a
-              className="secondary"
-              href={`${base}/documents/${target.id}/download`}
-            >
-              <Download size="var(--icon-md)" />
-              下载原文件
-            </a>
+            <div className="heading-actions">
+              <a
+                className="secondary"
+                href={`${base}/documents/${target.id}/download`}
+              >
+                <Download size="var(--icon-md)" />
+                下载原文件
+              </a>
+              {!!name && /\.(docx|xlsx)$/i.test(name) && (
+                <button
+                  className="primary"
+                  onClick={() => onUseTemplate(target.id)}
+                >
+                  填写此表 <ArrowUp size="var(--icon-md)" />
+                </button>
+              )}
+            </div>
           )}
         </div>
       </section>

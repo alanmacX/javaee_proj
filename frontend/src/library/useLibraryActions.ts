@@ -98,37 +98,57 @@ export function useLibraryActions({
             break;
           }
         }
-        if (scope.signal.aborted) return;
-        if (progress[index].status === "done") continue;
-        const operationId = progress[index].operationId;
-        progress[index] = { file: item.file, operationId, status: "uploading" };
-        publish();
-        const body = new FormData();
-        body.append("file", item.file);
-        body.append("role", role);
-        body.append("operation_id", operationId);
-        try {
-          const doc = await workspaceRequest<Doc>(scope, "/documents", {
-            method: "POST",
-            body,
-          });
-          if (scope.signal.aborted) return;
-          progress[index] = { file: item.file, operationId, status: "done" };
-          if (role === "template") onTemplateUpload(doc);
-        } catch (error) {
-          if (scope.signal.aborted) return;
-          progress[index] = {
-            file: item.file,
-            operationId,
-            status: "failed",
-            error: error instanceof Error ? error.message : "上传失败",
-          };
-        }
-        publish();
       }
+      if (scope.signal.aborted) return;
+      const CONCURRENCY = 3;
+      let cursor = 0;
+      async function uploadNext() {
+        while (!scope.signal.aborted) {
+          const index = cursor;
+          cursor += 1;
+          if (index >= progress.length) return;
+          const item = progress[index];
+          if (item.status === "done") continue;
+          const operationId = item.operationId;
+          progress[index] = { file: item.file, operationId, status: "uploading" };
+          publish();
+          const body = new FormData();
+          body.append("file", item.file);
+          body.append("role", role);
+          body.append("operation_id", operationId);
+          try {
+            const doc = await workspaceRequest<Doc>(scope, "/documents", {
+              method: "POST",
+              body,
+            });
+            if (scope.signal.aborted) return;
+            progress[index] = { file: item.file, operationId, status: "done" };
+            if (role === "template") onTemplateUpload(doc);
+            void refresh().catch(fail);
+          } catch (error) {
+            if (scope.signal.aborted) return;
+            progress[index] = {
+              file: item.file,
+              operationId,
+              status: "failed",
+              error: error instanceof Error ? error.message : "上传失败",
+            };
+          }
+          publish();
+        }
+      }
+      await Promise.all(
+        Array.from(
+          { length: Math.min(CONCURRENCY, progress.length) },
+          () => uploadNext(),
+        ),
+      );
+      if (scope.signal.aborted) return;
       if (progress.every((item) => item.status === "done")) {
         setNotice(
-          `已添加 ${progress.length} 份${role === "template" ? "待填表格" : "资料"}`,
+          role === "template"
+            ? `已添加 ${progress.length} 份待填表格`
+            : `已上传 ${progress.length} 个文件`,
         );
         setBatch(null);
       } else publish();

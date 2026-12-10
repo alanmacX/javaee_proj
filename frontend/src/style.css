@@ -1540,6 +1540,10 @@ small {
   overflow: auto;
   list-style: none;
 }
+.upload-feedback-summary {
+  margin-bottom: var(--space-1);
+  font-weight: var(--weight-semibold);
+}
 .upload-feedback .heading-actions {
   margin-top: var(--space-2);
 }

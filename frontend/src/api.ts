@@ -322,7 +322,10 @@ export type Preview = {
 export async function api<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, options);
   if (!response.ok) {
-    let message = `请求失败 (${response.status})`;
+    let message =
+      response.status === 524 || response.status === 504
+        ? "上传或处理超时（文件较大或网络较慢），请重试"
+        : `请求失败 (${response.status})`;
     try {
       const data = await response.json();
       message = typeof data.detail === "string" ? data.detail : message;

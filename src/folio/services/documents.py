@@ -53,3 +53,7 @@ def read_document_page(
         raise ValueError("offset 须大于或等于 0")
     limit = max(1, min(100, limit))
     return DocumentTools(store, workspace, "").read(document_id, offset, limit)
+
+
+def set_document_role(store: Store, workspace: str, document_id: str, role: str) -> dict:
+    return store.update_document_role(workspace, document_id, role)

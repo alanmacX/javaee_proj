@@ -188,3 +188,27 @@ def test_memory_candidates_extract_unique_fields_and_skip_multi_row_lists(worksp
             json={"label": item["label"], "value": item["value"]},
         )
         assert put_resp.status_code == 200
+
+
+def test_patch_document_role_promotes_spreadsheet_and_rejects_pdf(workspace_client):
+    client, store, workspace = workspace_client
+    wb = Workbook()
+    wb.active.append(["字段", "内容"])
+    spreadsheet = store.add_document(workspace, "普通表格.xlsx", "source", _xlsx_bytes(wb))
+    pdf_doc = store.add_document(
+        workspace, "附件.txt", "source", "只读资料内容".encode("utf-8")
+    )
+
+    ok = client.patch(
+        f"/api/workspaces/{workspace}/documents/{spreadsheet['id']}",
+        json={"role": "template"},
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["role"] == "template"
+
+    bad = client.patch(
+        f"/api/workspaces/{workspace}/documents/{pdf_doc['id']}",
+        json={"role": "template"},
+    )
+    assert bad.status_code == 422
+

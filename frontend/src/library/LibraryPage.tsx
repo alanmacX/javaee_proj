@@ -22,9 +22,7 @@ import {
 import type { LibraryRemoval } from "./useLibraryActions";
 
 const filters = [
-  ["all", "全部"],
-  ["source", "资料"],
-  ["template", "待填表格"],
+  ["all", "全部文件"],
   ["extractions", "提取记录"],
 ] as const;
 type DocFilter = (typeof filters)[number][0];
@@ -44,7 +42,6 @@ type LibraryProps = {
   openPreview: OpenPreview;
   requestRemoval: (target: LibraryRemoval) => void;
   seedCampusSamples: () => void;
-  pickTemplate: () => void;
   pickSource: () => void;
   onUpload: (files: FileList, role: Doc["role"]) => void;
   onClassify: () => void;
@@ -67,7 +64,6 @@ export function LibraryPage({
   openPreview,
   requestRemoval,
   seedCampusSamples,
-  pickTemplate,
   pickSource,
   onUpload,
   onClassify,
@@ -79,11 +75,7 @@ export function LibraryPage({
   const [draggingFiles, setDraggingFiles] = useState(false);
   const fileDragDepth = useRef(0);
   const query = docQuery.trim().toLowerCase();
-  const visibleDocs = docs.filter(
-    (d) =>
-      !memoryDocuments.has(d.id) &&
-      (docFilter === "all" || d.role === docFilter),
-  );
+  const visibleDocs = docs.filter((d) => !memoryDocuments.has(d.id));
   const filteredDocs = visibleDocs
     .map((doc) => ({ doc, ...documentCategory(doc) }))
     .filter(({ doc, category, summary }) =>
@@ -109,7 +101,7 @@ export function LibraryPage({
   const hasDocuments = sources.length + templates.length > 0;
   const uploadBlocked = uploading || seeding;
   const canDrop = !showingExtractions && !uploadBlocked;
-  const dropRole = docFilter === "template" ? "template" : "source";
+  const dropRole = "source" as const;
 
   function dragEnter(event: DragEvent<HTMLElement>) {
     if (event.dataTransfer.types.includes("Files")) fileDragDepth.current += 1;
@@ -165,36 +157,19 @@ export function LibraryPage({
             )
           ) : (
             <>
-              {docFilter !== "template" && (
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={uploadBlocked}
-                  onClick={pickSource}
-                >
-                  {uploading ? (
-                    <LoaderCircle size="var(--icon-md)" className="spin" />
-                  ) : (
-                    <Upload size="var(--icon-md)" />
-                  )}
-                  上传资料
-                </button>
-              )}
-              {docFilter !== "source" && (
-                <button
-                  type="button"
-                  className={docFilter === "template" ? "primary" : "secondary"}
-                  disabled={uploadBlocked}
-                  onClick={pickTemplate}
-                >
-                  {docFilter === "template" && uploading ? (
-                    <LoaderCircle size="var(--icon-md)" className="spin" />
-                  ) : (
-                    <Upload size="var(--icon-md)" />
-                  )}
-                  上传待填表格
-                </button>
-              )}
+              <button
+                type="button"
+                className="primary"
+                disabled={uploadBlocked}
+                onClick={pickSource}
+              >
+                {uploading ? (
+                  <LoaderCircle size="var(--icon-md)" className="spin" />
+                ) : (
+                  <Upload size="var(--icon-md)" />
+                )}
+                上传文件
+              </button>
               {!hasDocuments && (
                 <button
                   type="button"
@@ -359,12 +334,14 @@ export function LibraryPage({
                   <DocBadge name={doc.name} size="sm" />
                   <span className="file-row-meta">
                     <strong>{doc.name}</strong>
-                    <small
-                      className="library-document-role"
-                      data-role={doc.role}
-                    >
-                      {documentRoleLabels[doc.role]}
-                    </small>
+                    {doc.role === "template" && (
+                      <small
+                        className="library-document-role"
+                        data-role={doc.role}
+                      >
+                        {documentRoleLabels[doc.role]}
+                      </small>
+                    )}
                   </span>
                 </button>
                 {hasCategories && (
@@ -377,7 +354,7 @@ export function LibraryPage({
                   </span>
                 )}
                 <div className="library-file-actions">
-                  {doc.role === "template" && (
+                  {/\.(docx|xlsx)$/i.test(doc.name) && (
                     <button
                       type="button"
                       className="library-fill-action"
@@ -415,13 +392,7 @@ export function LibraryPage({
             ))}
             {!filteredDocs.length && (
               <div className="table-empty">
-                {visibleDocs.length
-                  ? "无匹配文件"
-                  : docFilter === "template"
-                    ? "暂无待填表格"
-                    : docFilter === "source"
-                      ? "暂无资料"
-                      : "暂无文件"}
+                {visibleDocs.length ? "无匹配文件" : "暂无文件"}
               </div>
             )}
           </div>
@@ -429,7 +400,7 @@ export function LibraryPage({
             <div className="library-drop-glass" role="status">
               <div>
                 <Upload size="var(--icon-lg)" aria-hidden="true" />
-                松手上传为{documentRoleLabels[dropRole]}
+                松手上传文件
               </div>
             </div>
           )}

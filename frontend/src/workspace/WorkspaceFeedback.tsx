@@ -19,8 +19,15 @@ export function UploadFeedback({
   retry: () => void;
   dismiss: () => void;
 }) {
+  const doneCount = items.filter((item) => item.status === "done").length;
+  const failedCount = items.filter((item) => item.status === "failed").length;
   return (
     <section className="upload-feedback" aria-label="文件上传结果">
+      <p className="upload-feedback-summary">
+        {uploading
+          ? `正在上传（已完成 ${doneCount} / ${items.length}）`
+          : `上传结束：成功 ${doneCount} 个，失败 ${failedCount} 个`}
+      </p>
       <ul aria-live="polite">
         {items.map(({ file, status, error }, index) => (
           <li key={index}>

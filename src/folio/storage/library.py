@@ -373,3 +373,41 @@ class DocumentRecords:
                 ),
             )
         self._invalidate_doc_cache(workspace, document_id)
+
+    def update_document_role(self, workspace: str, document_id: str, role: str) -> dict:
+        from folio.documents import TEMPLATE_FORMATS
+
+        self.workspace(workspace)
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT id,name,role,blocks,doc_type,data_types,summary "
+                "FROM documents WHERE workspace=? AND id=? AND role!='archived'",
+                (workspace, document_id),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError("未找到该文件")
+            if role == "template" and Path(row["name"]).suffix.lower() not in TEMPLATE_FORMATS:
+                raise ValueError("仅 .docx 和 .xlsx 文件可设为待填表格")
+            if row["role"] != role:
+                conn.execute(
+                    "UPDATE documents SET role=? WHERE workspace=? AND id=?",
+                    (role, workspace, document_id),
+                )
+                if role == "source" and not conn.execute(
+                    "SELECT 1 FROM search_blocks WHERE document_id=? LIMIT 1",
+                    (document_id,),
+                ).fetchone():
+                    index_source(conn, workspace, document_id, json.loads(row["blocks"]))
+        self._invalidate_doc_cache(workspace, document_id)
+        try:
+            data_types = json.loads(row["data_types"] or "[]")
+        except json.JSONDecodeError:
+            data_types = []
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "role": role,
+            "doc_type": row["doc_type"],
+            "data_types": data_types,
+            "summary": row["summary"],
+        }
