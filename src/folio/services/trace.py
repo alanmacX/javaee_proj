@@ -14,7 +14,10 @@ def event_references(store, workspace, events):
     resources = store.trace_reference_resources(workspace, groups)
     result = []
     for event in events:
-        payload = dict(event["payload"])
+        payload = (
+            {} if event["kind"] in {"memory_suggestion", "memory_decision"}
+            else dict(event["payload"])
+        )
         if "refs" in payload:
             refs = []
             for original in payload["refs"]:

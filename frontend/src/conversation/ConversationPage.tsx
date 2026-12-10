@@ -9,6 +9,7 @@ import type { useWorkspaceResources } from "../workspace/useWorkspaceResources";
 import { Loading } from "../workspace/WorkspaceFeedback";
 import { Composer } from "./Composer";
 import { Desk } from "./Desk";
+import { FileWriteDialog } from "./TaskDecisions";
 import { Turns } from "./Turns";
 import type { useConversation } from "./useConversation";
 
@@ -57,14 +58,7 @@ export function ConversationPage({
     stop,
   } = conversation;
   const { templates, sources, memories } = resources;
-  const {
-    uploading,
-    seeding,
-    pickTemplate,
-    pickSource,
-    seedCampusSamples,
-    upload,
-  } = library;
+  const { uploading, seeding, pickSource, seedCampusSamples, upload } = library;
   const hasTasks = tasks.length > 0;
 
   return (
@@ -86,6 +80,8 @@ export function ConversationPage({
             <Turns
               scope={scope}
               tasks={tasks}
+              documents={[...templates, ...sources]}
+              decide={conversation.decide}
               eventHistory={eventHistory}
               stoppingTaskId={stopping && active ? active.id : undefined}
               openPreview={openPreview}
@@ -117,12 +113,20 @@ export function ConversationPage({
             setPage={navigate}
             setMemoryEdit={setMemoryEdit}
             openPreview={openPreview}
-            pickTemplate={pickTemplate}
             pickSource={pickSource}
             seedCampusSamples={seedCampusSamples}
           />
         )}
       </div>
+      {active?.file_confirmation && (
+        <FileWriteDialog
+          key={active.file_confirmation.id}
+          confirmation={active.file_confirmation}
+          decide={(id, approved) =>
+            conversation.decide(active.id, "file", id, approved)
+          }
+        />
+      )}
       <Composer
         active={!!active}
         loadingTasks={loadingTasks}
@@ -134,15 +138,12 @@ export function ConversationPage({
           conversation.setBaseArtifact(null);
           conversation.setSupplementaryDocuments([]);
         }}
-        allowMemory={conversation.allowMemory}
-        setAllowMemory={conversation.setAllowMemory}
         draft={draft}
         sending={sending}
         uploading={uploading}
         composerRef={composerRef}
         selectTemplate={selectTemplate}
         setDraft={setDraft}
-        pickTemplate={pickTemplate}
         pickSource={pickSource}
         upload={upload}
         focusComposer={focusComposer}

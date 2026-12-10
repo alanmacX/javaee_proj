@@ -100,6 +100,9 @@ export function PreviewDialog({
       : isMarkdown && !target.address
         ? "markdown"
         : "content";
+  const original = docs.find(({ id }) =>
+    id === (preview?.report?.document_id ?? preview?.report?.template_id),
+  );
   const grids = target.kind === "artifact" ? preview?.grids : undefined;
   const hasGrid = !!grids?.length;
   const isEditableArtifact =
@@ -152,7 +155,7 @@ export function PreviewDialog({
               onClick={goBack}
               disabled={saving}
             >
-              <ArrowLeft size="var(--icon-md)" />
+              <ArrowLeft className="icon-md" />
             </button>
           )}
           <div>
@@ -167,11 +170,12 @@ export function PreviewDialog({
             onClick={closePreview}
             disabled={saving}
           >
-            <X size="var(--icon-md)" />
+            <X className="icon-md" />
           </button>
         </div>
         <ArtifactVersions
           versions={versions}
+          original={original && { name: original.name, open: () => openPreview({ kind: "document", id: original.id }, target) }}
           activeId={target.id}
           saving={saving}
           onSelect={(id) => {
@@ -418,7 +422,7 @@ export function PreviewDialog({
                 className="secondary"
                 href={`${base}/documents/${target.id}/download`}
               >
-                <Download size="var(--icon-md)" />
+                <Download className="icon-md" />
                 下载原文件
               </a>
               {!!name && /\.(docx|xlsx)$/i.test(name) && (
@@ -426,7 +430,7 @@ export function PreviewDialog({
                   className="primary"
                   onClick={() => onUseTemplate(target.id)}
                 >
-                  填写此表 <ArrowUp size="var(--icon-md)" />
+                  填写此表 <ArrowUp className="icon-md" />
                 </button>
               )}
             </div>

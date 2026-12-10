@@ -60,7 +60,7 @@ export function SpotlightTrigger({ onClick }: { onClick: () => void }) {
       title={`搜索工作区（${shortcut}）`}
       onClick={onClick}
     >
-      <Search size="var(--icon-sm)" aria-hidden="true" />
+      <Search className="icon-sm" aria-hidden="true" />
       <span>搜索</span>
       <kbd aria-hidden="true">{shortcut}</kbd>
     </button>
@@ -124,6 +124,8 @@ function SpotlightDialog({
   useLayoutEffect(() => {
     const element = dialog.current!;
     element.showModal();
+    // The workbench is below the native dialog, including on engines without backdrop blur.
+    document.documentElement.dataset.spotlightOpen = "true";
     input.current?.focus();
 
     // The native modal is above any open Sheet, which also handles these keys.
@@ -143,6 +145,7 @@ function SpotlightDialog({
     window.addEventListener("keydown", handleKeyDown, true);
     return () => {
       window.removeEventListener("keydown", handleKeyDown, true);
+      delete document.documentElement.dataset.spotlightOpen;
       element.close();
     };
   }, [onClose]);
@@ -200,7 +203,7 @@ function SpotlightDialog({
       <div className="spotlight-panel">
         <div className="spotlight-search">
           <label className="spotlight-field">
-            <Search size="var(--icon-lg)" aria-hidden="true" />
+            <Search className="icon-lg" aria-hidden="true" />
             <input
               ref={input}
               role="combobox"
@@ -233,7 +236,7 @@ function SpotlightDialog({
             onClick={dismiss}
             ref={closeButton}
           >
-            <X size="var(--icon-md)" />
+            <X className="icon-md" />
           </button>
         </div>
         {message && (

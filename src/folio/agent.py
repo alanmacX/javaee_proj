@@ -18,6 +18,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import ToolException, tool
 
+from folio.agent_interactions import FileWriteConfirmation
 from folio.agent_policy import (
     DELEGATION_DESCRIPTION,
     SYSTEM_PROMPT,
@@ -221,6 +222,7 @@ def build_agent(
             _DisabledTodoListMiddleware(),
             LoopGuardMiddleware(),
             FileDeliveryGuard(tools),
+            *([FileWriteConfirmation(tools)] if check_cancelled else []),
         ],
         checkpointer=checkpointer,
         name="folio",

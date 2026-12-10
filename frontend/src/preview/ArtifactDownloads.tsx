@@ -175,7 +175,7 @@ export function ArtifactDownloadProvider({
                 disabled={busy}
                 onClick={() => setPending(null)}
               >
-                <X size="var(--icon-md)" />
+                <X className="icon-md" />
               </button>
             </div>
             <div className="sheet-body">
@@ -298,7 +298,7 @@ export function ArtifactDownloadButton({
       title={action}
       onClick={() => flow.request({ id, name })}
     >
-      <Download size="var(--icon-md)" />
+      <Download className="icon-md" />
       {!iconOnly && action}
     </button>
   );

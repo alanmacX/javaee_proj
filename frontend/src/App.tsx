@@ -26,7 +26,11 @@ export default function App() {
   return (
     <div className={`app page-${navigation.page}`}>
       <div className="environment" aria-hidden="true" />
-      <EnvironmentGlass environment={appearance.environment} />
+      {document.documentElement.dataset.glassMode === "compat" ? (
+        <div className="compat-scene" aria-hidden="true" />
+      ) : (
+        <EnvironmentGlass environment={appearance.environment} />
+      )}
       <NavigationRail
         page={navigation.page}
         setPage={navigation.navigate}

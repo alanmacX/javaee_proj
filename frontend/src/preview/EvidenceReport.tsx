@@ -62,7 +62,7 @@ export function EvidenceReport({
         <div className="operation-list">
           {report.operations.map((op, idx) => (
             <div className="operation-item" key={idx}>
-              <Check size="var(--icon-sm)" />
+              <Check className="icon-sm" />
               <span>{op}</span>
             </div>
           ))}
@@ -107,13 +107,13 @@ export function EvidenceReport({
                   )
                 }
               >
-                <FileText size="var(--icon-sm)" />
+                <FileText className="icon-sm" />
                 <span>
                   {docs.find((d) => d.id === source.document_id)?.name ||
                     "资料"}
                   <q>{source.quote}</q>
                 </span>
-                <ChevronRight size="var(--icon-sm)" />
+                <ChevronRight className="icon-sm" />
               </button>
             ),
           )}
@@ -128,7 +128,7 @@ export function EvidenceReport({
               key={`${item.description}-${index}`}
             >
               <p>
-                <Check size="var(--icon-sm)" />
+                <Check className="icon-sm" />
                 {item.description}
               </p>
               <div className="activity-references">

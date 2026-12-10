@@ -1,10 +1,12 @@
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from time import monotonic
 
 from pypdf import PdfReader, apply_configuration
-from pypdf.errors import LimitReachedError
+from pypdf.errors import LimitReachedError, PdfReadError
 
 MAX_PDF_PAGES = 500
+MAX_PDF_PARSE_SECONDS = 15.0
 _MAX_STREAM_BYTES = 20 * 1024 * 1024
 _BLOCK_CHARS = 2_000
 
@@ -43,7 +45,7 @@ def read_pdf(path: Path, add: Callable[[str, str], None], max_text: int) -> None
                 run_length_maximum_output_length=_MAX_STREAM_BYTES,
                 brotli_maximum_output_length=_MAX_STREAM_BYTES,
                 stream_decoding_work_maximum_length=2 * _MAX_STREAM_BYTES,
-                stream_parsing_work_maximum_count=300_000,
+                stream_parsing_work_maximum_count=1_000_000,
             ),
             path.open("rb") as file,
         ):
@@ -55,9 +57,15 @@ def read_pdf(path: Path, add: Callable[[str, str], None], max_text: int) -> None
                     raise ValueError("请先移除 PDF 密码保护再上传")
                 if len(reader.pages) > MAX_PDF_PAGES:
                     raise ValueError(f"PDF 页数超过 {MAX_PDF_PAGES} 页上限")
+                started = monotonic()
                 for page_num, page in enumerate(reader.pages, 1):
+                    if monotonic() - started >= MAX_PDF_PARSE_SECONDS:
+                        break
                     visited = 0
-                    text = page.extract_text(visitor_text=count_text)
+                    try:
+                        text = page.extract_text(visitor_text=count_text)
+                    except (LimitReachedError, PdfReadError):
+                        continue
                     # The parser can swallow visitor exceptions inside embedded form objects.
                     if max(visited, len(text)) > remaining:
                         raise ValueError("PDF 字数超出解析上限")

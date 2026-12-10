@@ -78,7 +78,6 @@ export function useConversation({
     Artifact,
     "id" | "name"
   > | null>(null);
-  const [allowMemory, setAllowMemory] = useState(false);
   const [supplementaryDocuments, setSupplementaryDocuments] = useState<Doc[]>(
     [],
   );
@@ -296,7 +295,6 @@ export function useConversation({
     setTasks([]);
     setBaseArtifact(null);
     setSupplementaryDocuments([]);
-    setAllowMemory(false);
     setTemplateId(conversation?.template_id || "");
     setDraft("");
     clearError();
@@ -385,7 +383,6 @@ export function useConversation({
         supplementary_document_ids: supplementaryDocuments
           .map((doc) => doc.id)
           .sort(),
-        allow_memory: allowMemory,
       };
       const fingerprint = JSON.stringify(payload);
       if (pendingSend.current?.fingerprint !== fingerprint) {
@@ -423,7 +420,6 @@ export function useConversation({
       pendingSend.current = null;
       setBaseArtifact(null);
       setSupplementaryDocuments([]);
-      setAllowMemory(false);
       if (!running(task)) void refreshResources().catch(fail);
     } catch (error) {
       fail(error);
@@ -507,8 +503,34 @@ export function useConversation({
     setBaseArtifact,
     supplementaryDocuments,
     setSupplementaryDocuments,
-    allowMemory,
-    setAllowMemory,
+    async decide(taskId: string, kind: "file" | "memory", id: number, approved: boolean) {
+      const endpoint = `/tasks/${taskId}`;
+      let updated: Task;
+      try {
+        updated = await workspaceRequest<Task>(
+          scope,
+          `${endpoint}/${kind}-confirmation`,
+          json("POST", { id, approved }),
+        );
+      } catch (reason) {
+        if (kind === "file" && !scope.signal.aborted) {
+          const current = await workspaceRequest<Task>(scope, endpoint);
+          if (current.file_confirmation?.id !== id) {
+            updateTask(current);
+            return;
+          }
+        }
+        throw reason;
+      }
+      if (scope.signal.aborted) return;
+      if (kind === "file") updateTask(updated);
+      else {
+        setTasks((old) => old.map((task) => task.id === taskId
+          ? { ...task, memory_suggestions: task.memory_suggestions?.filter((item) => item.id !== id) }
+          : task));
+        if (approved) void refreshResources().catch(fail);
+      }
+    },
     eventHistory,
     setDraft,
     setTemplateId,

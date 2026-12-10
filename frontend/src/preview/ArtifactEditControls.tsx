@@ -21,12 +21,14 @@ export function ArtifactVersions({
   saving,
   onSelect,
   onContinue,
+  original,
 }: {
   versions: ArtifactVersion[];
   activeId: string;
   saving: boolean;
   onSelect: (id: string) => void;
   onContinue?: () => void;
+  original?: { name: string; open?: () => void };
 }) {
   return (
     <ArtifactVersionTimeline
@@ -35,6 +37,7 @@ export function ArtifactVersions({
       saving={saving}
       onSelect={onSelect}
       onContinue={onContinue}
+      original={original}
     />
   );
 }

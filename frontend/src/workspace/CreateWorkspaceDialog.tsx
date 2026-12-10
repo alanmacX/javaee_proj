@@ -34,7 +34,7 @@ export function CreateWorkspaceDialog({
             disabled={workspaceSaving}
             onClick={() => setWorkspaceCreating(null)}
           >
-            <X size="var(--icon-md)" />
+            <X className="icon-md" />
           </button>
         </div>
         <div className="sheet-body">
@@ -71,7 +71,7 @@ export function CreateWorkspaceDialog({
             disabled={workspaceSaving || !workspaceCreating.trim()}
           >
             {workspaceSaving && (
-              <LoaderCircle size="var(--icon-md)" className="spin" />
+              <LoaderCircle className="spin icon-md" />
             )}
             创建
           </button>

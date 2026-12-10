@@ -431,9 +431,11 @@ class WriteOperations:
 
     def remember(self, label: str, value: str):
         task = self.store.task(self.workspace, self.task)
-        if not task.get("allow_memory"):
-            raise ValueError("请在发送指令时勾选「允许保存常用信息」，确认后可保存本轮告知的信息")
         label, value = label.strip(), value.strip()
         if not label or not value or len(label) > 80 or len(value) > 4000:
             raise ValueError("标题或内容长度超出限制")
-        return self.store.remember(self.workspace, label, value)
+        if task.get("allow_memory"):
+            return self.store.remember(self.workspace, label, value)
+        if not self.suggest_memories:
+            raise ValueError("未授权保存本轮告知的信息")
+        return self.store.suggest_memory(self.workspace, self.task, label, value)

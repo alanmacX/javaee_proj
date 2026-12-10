@@ -85,7 +85,8 @@
 .version-rail::before {
   content: "";
   position: absolute;
-  inset-block: var(--space-4) 0;
+  top: var(--space-4);
+  bottom: 0;
   inline-size: var(--stroke-width);
   background: var(--stroke-divider);
 }
@@ -453,7 +454,8 @@
   font-size: var(--font-small);
 }
 
-.artifact-grid-table :is(th, td) {
+.artifact-grid-table th,
+.artifact-grid-table td {
   border-inline-end: var(--stroke-width) solid var(--stroke-divider);
   border-block-end: var(--stroke-width) solid var(--stroke-divider);
 }
@@ -472,7 +474,7 @@
 
 .artifact-grid-table thead th {
   min-inline-size: var(--layout-artifact-grid-column);
-  inset-block-start: 0;
+  top: 0;
   z-index: var(--z-content);
 }
 
@@ -480,7 +482,7 @@
 .artifact-grid-row-label {
   min-inline-size: var(--control-md);
   inline-size: var(--control-md);
-  inset-inline-start: 0;
+  left: 0;
   z-index: var(--z-surface);
 }
 
@@ -547,7 +549,10 @@ th.artifact-grid-cell {
 .artifact-grid-cell-button::after {
   content: "";
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
 }
 
 .artifact-grid-cell-button:active:not(:disabled) {

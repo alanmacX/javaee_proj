@@ -35,7 +35,7 @@ export function MemoriesPage({
             className="primary"
             onClick={() => setMemoryEdit({ label: "", value: "" })}
           >
-            <Plus size="var(--icon-md)" />
+            <Plus className="icon-md" />
             添加
           </button>
         </div>
@@ -61,7 +61,7 @@ export function MemoriesPage({
               <strong title={memory.label}>{memory.label}</strong>
               <p>{memory.value}</p>
               <span aria-hidden="true">
-                编辑 <ChevronRight size="var(--icon-sm)" />
+                编辑 <ChevronRight className="icon-sm" />
               </span>
             </button>
           ))}

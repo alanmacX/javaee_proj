@@ -72,6 +72,9 @@ export function WorkspaceView({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [inspector, setInspector] = useState(false);
+  const [inspectorDocked, setInspectorDocked] = useState(
+    () => window.matchMedia("(min-width: 1001px)").matches,
+  );
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("sources");
   const [inspectorArtifact, setInspectorArtifact] = useState<Target | null>(
     null,
@@ -222,9 +225,7 @@ export function WorkspaceView({
 
   useEffect(() => {
     const media = window.matchMedia("(min-width: 1001px)");
-    const resize = () => {
-      if (!media.matches) setInspector(false);
-    };
+    const resize = () => setInspectorDocked(media.matches);
     media.addEventListener("change", resize);
     return () => media.removeEventListener("change", resize);
   }, []);
@@ -250,12 +251,12 @@ export function WorkspaceView({
       modalOpen ||
       spotlight.open ||
       sidebarOpen ||
-      inspector
+      (inspector && !inspectorDocked)
     )
       return;
     handledFocus.current = focusRequest;
     composerRef.current.focus();
-  }, [focusRequest, page, modalOpen, spotlight.open, sidebarOpen, inspector]);
+  }, [focusRequest, page, modalOpen, spotlight.open, sidebarOpen, inspector, inspectorDocked]);
 
   function openConversation(session?: Conversation) {
     if (conversation.sending) return;
@@ -471,8 +472,9 @@ export function WorkspaceView({
         )}
       </main>
 
-      {page === "agent" && inspector && !modalOpen && (
+      {page === "agent" && inspector && (inspectorDocked || !modalOpen) && (
         <Inspector
+          docked={inspectorDocked}
           scope={scope}
           docs={resources.docs}
           sources={resources.sources}
@@ -492,7 +494,7 @@ export function WorkspaceView({
       )}
       {notice && (
         <div className="toast" role="status">
-          <Check size="var(--icon-md)" />
+          <Check className="icon-md" />
           {notice}
         </div>
       )}

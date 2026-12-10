@@ -9,7 +9,7 @@ from folio.services.artifacts import read_artifact as artifact_preview
 from folio.services.delivery import download_check
 from folio.services.runtime import JobQueueFull
 from folio.services.task_events import task_event_stream
-from folio.services.tasks import ModelNotConfigured
+from folio.services.tasks import ModelNotConfigured, resume_file_write
 from folio.services.tasks import submit_task as enqueue_task
 from folio.services.trace import event_references
 
@@ -25,6 +25,11 @@ class TaskInput(BaseModel):
     allow_memory: bool = False
     operation_id: str | None = Field(default=None, min_length=1, max_length=200)
     supplementary_document_ids: list[str] = Field(default_factory=list, max_length=100)
+
+
+class InteractionDecision(BaseModel):
+    id: int = Field(gt=0)
+    approved: StrictBool
 
 
 class ArtifactCellEdit(BaseModel):
@@ -67,6 +72,21 @@ def active_tasks(workspace: str, runtime: RuntimeDep):
 
 @router.get("/tasks/{task_id}")
 def get_task(workspace: str, task_id: str, runtime: RuntimeDep):
+    return task_detail(runtime.store, workspace, task_id)
+
+
+@router.post("/tasks/{task_id}/file-confirmation", status_code=202)
+def confirm_files(workspace: str, task_id: str, body: InteractionDecision, runtime: RuntimeDep):
+    try:
+        resume_file_write(runtime, workspace, task_id, body.id, body.approved)
+    except JobQueueFull as exc:
+        raise HTTPException(429, str(exc)) from exc
+    return task_detail(runtime.store, workspace, task_id)
+
+
+@router.post("/tasks/{task_id}/memory-confirmation")
+def confirm_memory(workspace: str, task_id: str, body: InteractionDecision, runtime: RuntimeDep):
+    runtime.decide_memory(workspace, task_id, body.id, body.approved)
     return task_detail(runtime.store, workspace, task_id)
 
 

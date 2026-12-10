@@ -50,7 +50,7 @@ export function MemoryDialog({
               disabled={memorySaving}
               onClick={() => setMemoryEdit(null)}
             >
-              <X size="var(--icon-md)" />
+              <X className="icon-md" />
             </button>
           </div>
           <div className="sheet-body">
@@ -101,7 +101,7 @@ export function MemoryDialog({
                   setConfirmingRemoval(true);
                 }}
               >
-                <Trash2 size="var(--icon-sm)" />
+                <Trash2 className="icon-sm" />
                 删除
               </button>
             )}
@@ -115,7 +115,7 @@ export function MemoryDialog({
             </button>
             <button className="primary" type="submit" disabled={memorySaving}>
               {memorySaving && (
-                <LoaderCircle size="var(--icon-md)" className="spin" />
+                <LoaderCircle className="spin icon-md" />
               )}
               保存
             </button>

@@ -52,7 +52,7 @@ export function WorkspaceSidebar({
   const [query, setQuery] = useState("");
   return (
     <aside
-      className={`sidebar ${!narrowScreen && sidebarCollapsed ? "collapsed" : ""}`}
+      className={`sidebar workspace-rail ${!narrowScreen && sidebarCollapsed ? "collapsed" : ""}`}
       role={narrowScreen ? "dialog" : undefined}
       aria-modal={narrowScreen || undefined}
       aria-hidden={!narrowScreen && sidebarCollapsed ? true : undefined}
@@ -69,7 +69,7 @@ export function WorkspaceSidebar({
               title="新建对话"
               onClick={newConversation}
             >
-              <Plus size="var(--icon-md)" />
+              <Plus className="icon-md" />
             </button>
           )}
           {narrowScreen ? (
@@ -78,7 +78,7 @@ export function WorkspaceSidebar({
               aria-label="收起侧栏"
               onClick={() => setSidebarOpen(false)}
             >
-              <X size="var(--icon-md)" />
+              <X className="icon-md" />
             </button>
           ) : (
             <button
@@ -87,14 +87,14 @@ export function WorkspaceSidebar({
               title="收起侧栏"
               onClick={() => setSidebarCollapsed(true)}
             >
-              <PanelLeftClose size="var(--icon-md)" />
+              <PanelLeftClose className="icon-md" />
             </button>
           )}
         </div>
       </div>
       {(conversations.length >= 4 || Boolean(query)) && (
         <label className="search">
-          <Search size="var(--icon-md)" />
+          <Search className="icon-md" />
           <input
             placeholder="搜索对话"
             value={query}
@@ -114,7 +114,7 @@ export function WorkspaceSidebar({
                 className={`conversation ${selected === c.id ? "selected" : ""}`}
                 onClick={() => chooseConversation(c)}
               >
-                <MessageSquare size="var(--icon-md)" />
+                <MessageSquare className="icon-md" />
                 <span>{c.title}</span>
               </button>
               <button
@@ -124,7 +124,7 @@ export function WorkspaceSidebar({
                 disabled={sending || (selected === c.id && !!active)}
                 onClick={() => requestRemoval(c)}
               >
-                <Trash2 size="var(--icon-sm)" />
+                <Trash2 className="icon-sm" />
               </button>
             </div>
           ))}
@@ -136,7 +136,7 @@ export function WorkspaceSidebar({
           )}
       </div>
       <div className="sidebar-bottom">
-        <BookOpen size="var(--icon-sm)" />
+        <BookOpen className="icon-sm" />
         <GlassSelect
           label="选择空间"
           value={workspace}

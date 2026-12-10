@@ -72,15 +72,15 @@ function docTone(name: string) {
 
 export function DocIcon({
   name,
-  size = "var(--icon-md)",
+  size = "md",
 }: {
   name: string;
-  size?: number | string;
+  size?: "sm" | "md";
 }) {
   return name.toLowerCase().endsWith(".xlsx") ? (
-    <FileSpreadsheet size={size} />
+    <FileSpreadsheet className={`icon-${size}`} />
   ) : (
-    <FileText size={size} />
+    <FileText className={`icon-${size}`} />
   );
 }
 
@@ -93,10 +93,7 @@ export function DocBadge({
 }) {
   return (
     <span className={`doc-badge doc-badge-${size} tone-${docTone(name)}`}>
-      <DocIcon
-        name={name}
-        size={size === "md" ? "var(--icon-md)" : "var(--icon-sm)"}
-      />
+      <DocIcon name={name} size={size} />
     </span>
   );
 }

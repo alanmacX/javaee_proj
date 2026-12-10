@@ -83,7 +83,7 @@ export function ArtifactCellReview({
           aria-label="关闭单元格审阅"
           onClick={onClose}
         >
-          <X size="var(--icon-sm)" />
+          <X className="icon-sm" />
         </button>
       </div>
       {fields.map((patch, index) => {
@@ -168,7 +168,7 @@ export function ArtifactCellReview({
                           aria-describedby={sourceLabelId}
                           onClick={() => onOpenSource(source)}
                         >
-                          查看原文 <ArrowUpRight size="var(--icon-sm)" />
+                          查看原文 <ArrowUpRight className="icon-sm" />
                         </button>
                       </figcaption>
                       <blockquote>{source.quote}</blockquote>
@@ -188,7 +188,7 @@ export function ArtifactCellReview({
         )}
         {reviewed ? (
           <span className="grid-review-checked">
-            <Check size="var(--icon-sm)" /> 已核对
+            <Check className="icon-sm" /> 已核对
           </span>
         ) : (
           <button
@@ -196,7 +196,7 @@ export function ArtifactCellReview({
             className="grid-review-action grid-review-mark"
             onClick={onMarkReviewed}
           >
-            <Check size="var(--icon-sm)" /> 标记已核对
+            <Check className="icon-sm" /> 标记已核对
           </button>
         )}
       </div>

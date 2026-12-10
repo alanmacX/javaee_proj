@@ -5,10 +5,11 @@ from time import perf_counter
 
 from langgraph.checkpoint.serde.types import ERROR
 from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.types import Command
 
 from folio.agent import build_agent
 from folio.config import Settings
-from folio.errors import NotFoundError
+from folio.errors import ConversationBusy, NotFoundError
 from folio.services.runtime import Runtime, TaskCancellation, TaskCancelled
 from folio.services.task_completion import (
     PREPARE_RETRY_SECONDS,
@@ -94,6 +95,28 @@ def submit_task(
     return task
 
 
+def resume_file_write(runtime, workspace, task_id, request_id, approved):
+    store = runtime.store
+    store.task(workspace, task_id)
+    cancellation = TaskCancellation()
+
+    def approve():
+        job = runtime._task_jobs.get((workspace, task_id))
+        if job and not job[1].done():
+            raise ConversationBusy("正在保存任务进度，请稍后确认")
+        return store.decide_files(workspace, task_id, request_id, approved)
+
+    with runtime.provider.task_snapshot() as settings:
+        return runtime.enqueue(
+            approve,
+            lambda _task, queued_at: run_task(
+                store, workspace, task_id, queued_at, settings, runtime.model, cancellation,
+                resume=True,
+            ),
+            cancellation=cancellation,
+        )
+
+
 class EmptyModelReply(RuntimeError):
     pass
 
@@ -121,12 +144,11 @@ def _friendly_task_error(exc: Exception) -> str:
     return "模型请求失败，请检查接口配置或查看终端日志"
 
 
-def _execute_task(store, task, settings, model, cancellation, connection):
+def _execute_task(store, task, settings, model, cancellation, connection, *, resume=False):
     cancellation.check()
     workspace, task_id = task["workspace"], task["id"]
-    tools = DocumentTools(store, workspace, task_id)
+    tools = DocumentTools(store, workspace, task_id, suggest_memories=True)
     context = tools.task_context(task["template_id"], task["conversation_id"])
-    context["allow_memory"] = bool(task.get("allow_memory"))
     if task.get("base_artifact_id"):
         context["selected_base_artifact_id"] = task["base_artifact_id"]
     context["supplementary_document_ids"] = task.get("supplementary_document_ids") or []
@@ -148,9 +170,12 @@ def _execute_task(store, task, settings, model, cancellation, connection):
         "recursion_limit": settings.max_steps,
     }
     cancellation.check()
+    entry = Command(resume=True) if resume else {
+        "messages": [{"role": "user", "content": task["request"]}]
+    }
     with closing(
         agent.stream(
-            {"messages": [{"role": "user", "content": task["request"]}]},
+            entry,
             config,
             stream_mode="updates",
             subgraphs=True,
@@ -178,7 +203,11 @@ def _execute_task(store, task, settings, model, cancellation, connection):
                                     "summary": "委派核对资料或待填表格",
                                 })
     cancellation.check()
-    final = agent.get_state(config).values["messages"][-1]
+    snapshot = agent.get_state(config)
+    if snapshot.interrupts:
+        store.event(workspace, task_id, "file_confirmation", snapshot.interrupts[0].value)
+        return None
+    final = snapshot.values["messages"][-1]
     if final.type == "ai" and (text := final.text.strip()):
         return {"message": text}
 
@@ -196,9 +225,12 @@ def run_task(
     settings: Settings,
     model,
     cancellation: TaskCancellation,
+    *,
+    resume: bool = False,
 ):
     started_at = perf_counter()
     result = failure = None
+    paused = False
     with ExitStack() as resources:
         try:
             with cancellation.lock:
@@ -206,23 +238,24 @@ def run_task(
                     return
                 cancellation.phase = "preparing"
             task = store.task(workspace, task_id)
-            if task["status"] != "queued":
+            if task["status"] != ("running" if resume else "queued"):
                 return
             cancellation.check()
             connection = resources.enter_context(closing(sqlite3.connect(
                 store.root / "checkpoints.sqlite", timeout=1, check_same_thread=False
             )))
             # No cancellation mutex is held while waiting for local storage.
-            retry_busy(
-                lambda: begin_turn(
-                    connection, store, workspace, task_id, task["conversation_id"] or task_id
-                ),
-                workspace, task_id, timeout=PREPARE_RETRY_SECONDS, check=cancellation.check,
-            )
+            if not resume:
+                retry_busy(
+                    lambda: begin_turn(
+                        connection, store, workspace, task_id, task["conversation_id"] or task_id
+                    ),
+                    workspace, task_id, timeout=PREPARE_RETRY_SECONDS, check=cancellation.check,
+                )
             with cancellation.lock:
                 cancellation.check()
                 cancellation.phase = "running"
-            if not store.start_task(workspace, task_id):
+            if not resume and not store.start_task(workspace, task_id):
                 raise TaskCancelled()
             # Raise checkpoint busy_timeout after cancellable prepare so long-running
             # LangGraph checkpoint writes do not fail on 1s lock contention.
@@ -241,7 +274,9 @@ def run_task(
                 model,
                 cancellation,
                 connection,
+                **({"resume": True} if resume else {}),
             )
+            paused = result is None
         except Exception as exc:
             failure = exc
 
@@ -255,6 +290,9 @@ def run_task(
             failure = exc
 
         with cancellation.lock:
+            if paused and failure is None and not cancellation.requested.is_set():
+                cancellation.phase = "paused"
+                return
             finished_at = perf_counter()
             cancellation.completing = True
             elapsed_ms = int((finished_at - started_at) * 1000)

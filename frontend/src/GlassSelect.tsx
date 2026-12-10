@@ -153,7 +153,7 @@ export function GlassSelect({
         }}
       >
         {!iconOnly && <span>{displayLabel}</span>}
-        <ChevronDown size="var(--icon-sm)" />
+        <ChevronDown className="icon-sm" />
       </button>
       {open &&
         createPortal(
@@ -222,7 +222,7 @@ export function GlassSelect({
                 }}
               >
                 <span>{option.label}</span>
-                {option.value === value && <Check size="var(--icon-md)" />}
+                {option.value === value && <Check className="icon-md" />}
               </div>
             ))}
           </div>,

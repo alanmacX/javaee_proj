@@ -43,6 +43,8 @@ export function ArtifactRow({
   else if (missing) summary += ` · 待补项 ${missing}`;
   if (artifact.report.resolved_this_run?.length)
     summary += ` · 本轮已解决 ${artifact.report.resolved_this_run.length} 项`;
+  if (artifact.report.kind === "document_edit" || artifact.report.kind === "template_fill")
+    summary += " · 查看版本记录";
   if (artifact.report.partial) summary = `部分生成 · ${summary}`;
   const fillDirectly = !!missing && supportsArtifactEditing(artifact.name);
 

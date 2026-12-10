@@ -151,7 +151,7 @@ export function LibraryPage({
           {showingExtractions ? (
             extractions.length > 0 && (
               <a className="primary" href={`${scope.base}/extractions/export`}>
-                <Download size="var(--icon-md)" />
+                <Download className="icon-md" />
                 导出 Excel
               </a>
             )
@@ -164,9 +164,9 @@ export function LibraryPage({
                 onClick={pickSource}
               >
                 {uploading ? (
-                  <LoaderCircle size="var(--icon-md)" className="spin" />
+                  <LoaderCircle className="spin icon-md" />
                 ) : (
-                  <Upload size="var(--icon-md)" />
+                  <Upload className="icon-md" />
                 )}
                 上传文件
               </button>
@@ -178,7 +178,7 @@ export function LibraryPage({
                   onClick={seedCampusSamples}
                 >
                   {seeding && (
-                    <LoaderCircle size="var(--icon-md)" className="spin" />
+                    <LoaderCircle className="spin icon-md" />
                   )}
                   {seeding ? "导入中…" : "导入示例"}
                 </button>
@@ -207,7 +207,7 @@ export function LibraryPage({
         <div className="library-tools">
           {(docQuery || listCount >= 6) && (
             <label className="search">
-              <ListFilter size="var(--icon-md)" aria-hidden="true" />
+              <ListFilter className="icon-md" aria-hidden="true" />
               <input
                 type="search"
                 placeholder="过滤当前列表…"
@@ -230,9 +230,9 @@ export function LibraryPage({
               onClick={onClassify}
             >
               {isClassifying ? (
-                <LoaderCircle size="var(--icon-sm)" className="spin" />
+                <LoaderCircle className="spin icon-sm" />
               ) : (
-                <Sparkles size="var(--icon-sm)" />
+                <Sparkles className="icon-sm" />
               )}
               {isClassifying ? "分类中…" : "智能分类"}
             </button>
@@ -277,7 +277,7 @@ export function LibraryPage({
                         })
                       }
                     >
-                      <FileText size="var(--icon-sm)" />
+                      <FileText className="icon-sm" />
                       <span>{rec.document_name}</span>
                     </button>
                   )}
@@ -293,7 +293,7 @@ export function LibraryPage({
                       })
                     }
                   >
-                    <Trash2 size="var(--icon-sm)" />
+                    <Trash2 className="icon-sm" />
                   </button>
                 </div>
               ))}
@@ -369,7 +369,7 @@ export function LibraryPage({
                     aria-label={`下载原件 ${doc.name}`}
                     title="下载原件"
                   >
-                    <Download size="var(--icon-sm)" />
+                    <Download className="icon-sm" />
                   </a>
                   <button
                     type="button"
@@ -385,7 +385,7 @@ export function LibraryPage({
                       })
                     }
                   >
-                    <Trash2 size="var(--icon-sm)" />
+                    <Trash2 className="icon-sm" />
                   </button>
                 </div>
               </div>
@@ -399,7 +399,7 @@ export function LibraryPage({
           {draggingFiles && canDrop && (
             <div className="library-drop-glass" role="status">
               <div>
-                <Upload size="var(--icon-lg)" aria-hidden="true" />
+                <Upload className="icon-lg" aria-hidden="true" />
                 松手上传文件
               </div>
             </div>

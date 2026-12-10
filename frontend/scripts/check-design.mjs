@@ -99,6 +99,8 @@ for (const file of files) {
   const component = fs.readFileSync(path.join(source, file), "utf8");
   if (/\b(?:size|strokeWidth)=\{\d/.test(component))
     errors.push(`${file}: use icon tokens, not numeric sizes/strokes`);
+  if (/\b(?:size|strokeWidth|width|height)\s*=\s*["']var\(--icon-/.test(component))
+    errors.push(`${file}: size SVG icons with CSS, not variable-valued SVG attributes`);
   const navigation =
     file === "App.tsx" || path.basename(file) === "NavigationRail.tsx";
   if (

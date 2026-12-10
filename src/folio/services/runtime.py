@@ -11,7 +11,7 @@ from folio.config import Settings
 from folio.errors import ConversationBusy, NotFoundError
 from folio.logging_config import business_logging
 from folio.services.provider import ProviderSettings
-from folio.services.task_completion import recover_abandoned_task
+from folio.services.task_completion import complete_task, recover_abandoned_task
 from folio.services.titles import ConversationTitles
 from folio.storage.checkpoints import recover_turns
 from folio.storage.cleanup import drain_cleanup, recover_document_imports
@@ -85,6 +85,7 @@ class Runtime:
         self._task_jobs_lock = Lock()
         self._task_slots: dict[tuple[str, str], _QueueSlot] = {}
         self._shutdown = Event()
+        self._memory_confirmation_lock = Lock()
 
     @asynccontextmanager
     async def lifespan(self, app):
@@ -159,8 +160,9 @@ class Runtime:
             finally:
                 if cancellation is not None:
                     with self._task_jobs_lock:
-                        self._task_jobs.pop(key, None)
-                        self._task_slots.pop(key, None)
+                        if self._task_jobs.get(key, (None, None))[1] is finished:
+                            self._task_jobs.pop(key, None)
+                            self._task_slots.pop(key, None)
                 ticket.release()
 
         future.add_done_callback(release_slot)
@@ -174,7 +176,7 @@ class Runtime:
                 active = self.store.task(workspace, task_id)["status"] in {"queued", "running"}
             except NotFoundError:
                 active = False
-            if not active:
+            if not active or self.store.pending_files(workspace, task_id):
                 ticket.release()
 
     def retry_task_recovery(self, workspace, task_id):
@@ -192,29 +194,46 @@ class Runtime:
             cancellation=cancellation,
         )
 
+    def decide_memory(self, workspace, task, request_id, approved):
+        with self._memory_confirmation_lock:
+            self.store.decide_memory(workspace, task, request_id, approved)
+
     def request_task_cancel(self, workspace: str, task_id: str):
+        queued = False
+        paused = None
         with self._task_jobs_lock:
             job = self._task_jobs.get((workspace, task_id))
-        if job is None:
-            return
-        if self.store.task(workspace, task_id)["status"] not in {"queued", "running"}:
-            return
-        cancellation, future = job
-        cancel_queued = False
-        # Never perform SQLite or disk I/O while holding cancellation.lock.
-        with cancellation.lock:
-            if cancellation.phase == "completing":
-                raise ConversationBusy("任务已进入提交或恢复阶段，无法取消，请等待完成或重试恢复")
-            if cancellation.phase == "cancelled_before_start":
+            task = self.store.task(workspace, task_id)
+            if task["status"] not in {"queued", "running"}:
                 return
-            cancellation.requested.set()
-            if cancellation.phase == "queued":
-                cancellation.phase = "cancelled_before_start"
-                cancel_queued = True
-        if cancel_queued:
+            if job is None or job[1].done():
+                paused = self.store.pending_files(workspace, task_id)
+            else:
+                cancellation, future = job
+                with cancellation.lock:
+                    phase = cancellation.phase
+                    if phase == "completing":
+                        raise ConversationBusy(
+                            "任务已进入提交或恢复阶段，无法取消，请等待完成或重试恢复"
+                        )
+                    if phase != "paused":
+                        cancellation.requested.set()
+                        queued = phase == "queued"
+                        if queued:
+                            cancellation.phase = "cancelled_before_start"
+                if phase == "paused":
+                    paused = self.store.pending_files(workspace, task_id)
+            if paused:
+                self.store.decide_files(workspace, task_id, paused["id"], False)
+        if paused:
+            complete_task(self.store, workspace, task_id, status="cancelled")
+        elif queued:
             future.cancel()
-            try:
-                if self.store.task(workspace, task_id)["status"] == "queued":
-                    self.store.finish_task(workspace, task_id, "cancelled")
-            except NotFoundError:
-                return
+            if task["status"] == "running":  # A resumed turn can be cancelled while queued.
+                complete_task(self.store, workspace, task_id, status="cancelled")
+            else:
+                try:
+                    if self.store.task(workspace, task_id)["status"] == "queued":
+                        self.store.finish_task(workspace, task_id, "cancelled")
+                except NotFoundError:
+                    return

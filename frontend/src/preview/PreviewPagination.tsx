@@ -21,7 +21,7 @@ export function PreviewPagination({
         disabled={loading || offset === 0}
         onClick={() => onPage(Math.max(0, offset - previewPageSize))}
       >
-        <ChevronLeft size="var(--icon-md)" />
+        <ChevronLeft className="icon-md" />
       </button>
       <span>
         {offset + 1}–{Math.min(offset + previewPageSize, total)} / {total}
@@ -32,7 +32,7 @@ export function PreviewPagination({
         disabled={loading || offset + previewPageSize >= total}
         onClick={() => onPage(offset + previewPageSize)}
       >
-        <ChevronRight size="var(--icon-md)" />
+        <ChevronRight className="icon-md" />
       </button>
     </>
   );

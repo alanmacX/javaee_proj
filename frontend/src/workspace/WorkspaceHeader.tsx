@@ -54,7 +54,7 @@ export function WorkspaceHeader({
         aria-label="展开对话列表"
         onClick={() => setSidebarOpen(true)}
       >
-        <Menu size="var(--icon-md)" />
+        <Menu className="icon-md" />
       </button>
       {!narrowScreen && sidebarCollapsed && (
         <button
@@ -63,7 +63,7 @@ export function WorkspaceHeader({
           title="展开侧栏"
           onClick={() => setSidebarCollapsed(false)}
         >
-          <PanelLeftOpen size="var(--icon-md)" />
+          <PanelLeftOpen className="icon-md" />
         </button>
       )}
       <div className="breadcrumb">
@@ -85,13 +85,14 @@ export function WorkspaceHeader({
           <button
             className="icon-button"
             aria-label={inspector ? "收起侧边面板" : "展开参考资料与结果"}
+            aria-expanded={inspector}
             title={inspector ? "收起侧边面板" : "资料与结果"}
             onClick={() => setInspector(!inspector)}
           >
             {inspector ? (
-              <PanelRightClose size="var(--icon-md)" />
+              <PanelRightClose className="icon-md" />
             ) : (
-              <PanelRightOpen size="var(--icon-md)" />
+              <PanelRightOpen className="icon-md" />
             )}
           </button>
         )}

@@ -47,6 +47,7 @@ export type Artifact = {
     kind?: string;
     title?: string;
     template_id?: string;
+    document_id?: string;
     patches?: Patch[];
     fields?: Patch[];
     missing?: string[];
@@ -75,6 +76,7 @@ export type ArtifactVersion = Pick<Artifact, "id" | "name" | "download_url"> & {
   created_at?: string;
   filled_count?: number;
   manual_count?: number;
+  operation_count?: number;
   missing_count?: number;
   resolved_count?: number;
   delta_filled?: number;
@@ -95,12 +97,16 @@ export type TaskStatus =
   | "interrupted"
   | "cancelled"
   | "recovery_failed";
+export type FileConfirmation = { id: number; files: { id: string; name: string }[] };
+export type MemorySuggestion = { id: number; label: string; value: string };
 export type Task = {
   id: string;
   conversation_id?: string | null;
   request: string;
   status: TaskStatus;
   result: { message: string; duration_ms?: number } | null;
+  file_confirmation?: FileConfirmation | null;
+  memory_suggestions?: MemorySuggestion[];
   error: string | null;
   artifacts: Artifact[];
   created_at: string;

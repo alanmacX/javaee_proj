@@ -55,6 +55,14 @@ async def task_event_stream(
                 if title != session["title"]:
                     title = session["title"]
                     yield message("title", {"id": conversation_id, "title": title})
+            if current["status"] == "running" and await run_in_threadpool(
+                store.pending_files, workspace, task_id
+            ):
+                result = await run_in_threadpool(task_detail, store, workspace, task_id)
+                if result.get("file_confirmation"):
+                    yield message("task", result)
+                    yield message("done", {})
+                    return
             if current["status"] not in {"queued", "running"}:
                 if not status_sent:
                     result = await run_in_threadpool(task_detail, store, workspace, task_id)

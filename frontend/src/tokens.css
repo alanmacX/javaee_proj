@@ -132,6 +132,7 @@
   --filter-ornament: blur(20px) saturate(110%);
   --filter-sheet: blur(32px) saturate(90%);
   --filter-scrim: blur(6px);
+  --filter-spotlight-scene: blur(12px);
   --focus-outline: var(--stroke-focus) solid var(--color-focus);
 
   /* Component geometry. These are deliberate sizing contracts, not ad-hoc spacing. */
@@ -166,6 +167,7 @@
   --layout-frame-inset: clamp(28px, 5vh, 64px);
   --layout-frame-leading: clamp(124px, 9vw, 176px);
   --layout-sidebar: 208px;
+  --layout-workspace-rail: var(--layout-sidebar);
   --layout-sidebar-wide: 224px;
   --layout-sidebar-compact: 184px;
   --layout-inspector: 288px;
@@ -293,9 +295,16 @@
   --material-context-action: rgba(255, 255, 255, 0.035);
   --composer-inset: 12px 28px 18px;
   --composer-row-inset: 7px;
+  --composer-control: var(--control-lg);
+  --composer-line-height: var(--space-5);
+  --composer-text-inset: calc((var(--composer-control) - var(--composer-line-height)) / 2);
   --filter-composer: blur(24px) saturate(125%);
   --material-composer: rgba(218, 218, 214, 0.6);
   --material-composer-field: rgba(52, 66, 87, 0.055);
+  --material-spotlight-results: rgba(246, 248, 251, 0.46);
+  --material-compat-frame: rgba(226, 230, 233, 0.44);
+  --material-compat-content: rgba(246, 248, 251, 0.12);
+  --filter-compat-scene: blur(26px) saturate(125%);
   --stroke-composer-field: 1px solid transparent;
   --composer-field-inset: 4px 7px;
   --elevation-composer-field: inset 0 1px 2px rgba(15, 29, 51, 0.065);
@@ -341,6 +350,9 @@
   --layout-worksheet-min: 440px;
   --layout-sheet-cell-min: 140px;
   --layout-artifact-grid-column: var(--space-24);
+  --viewport-height: 100vh;
+  --viewport-inspector-limit: 85vh;
+  --viewport-spotlight-offset: 22vh;
   --layout-artifact-grid-label: var(--space-46);
   --layout-artifact-grid-height: min(420px, 48vh);
   --layout-artifact-grid-sources: min(160px, 26vh);
@@ -354,6 +366,9 @@
 
 @supports (height: 100dvh) {
   :root {
+    --viewport-height: 100dvh;
+    --viewport-inspector-limit: 85dvh;
+    --viewport-spotlight-offset: 22dvh;
     --layout-preview-max-height: min(820px, 90dvh);
     --layout-sheet-height: min(760px, calc(100dvh - 48px));
     --layout-artifact-grid-height: min(420px, 48dvh);
@@ -364,6 +379,9 @@
 :root[data-theme="dark"] {
   --material-composer: rgba(95, 97, 100, 0.5);
   --material-composer-field: rgba(8, 19, 35, 0.14);
+  --material-spotlight-results: rgba(13, 19, 26, 0.32);
+  --material-compat-frame: rgba(23, 27, 34, 0.42);
+  --material-compat-content: rgba(21, 25, 32, 0.12);
   color-scheme: dark;
   --color-canvas: #2e3844;
   --color-label-primary: #f5f7fb;
@@ -559,6 +577,16 @@
     margin 260ms cubic-bezier(0.2, 0.8, 0.2, 1),
     opacity 180ms ease,
     transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --material-header-glass: rgba(255, 255, 255, 0.23);
+  --material-header-glass-hover: rgba(255, 255, 255, 0.43);
+  --material-header-glass-fallback: rgba(245, 248, 252, 0.88);
+  --stroke-header-glass: rgba(255, 255, 255, 0.38);
+  --elevation-header-glass: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 2px 9px rgba(22, 30, 45, 0.07);
+  --material-field-focus: rgba(27, 41, 61, 0.075);
+  --elevation-field-focus:
+    inset 0 2px 6px rgba(28, 46, 71, 0.24),
+    inset 0 0 0 1px rgba(58, 79, 111, 0.27),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.62);
   --material-sidebar-inset: rgba(34, 44, 58, 0.055);
   --material-platter: rgba(255, 255, 255, 0.5);
   --material-platter-hover: rgba(255, 255, 255, 0.68);
@@ -581,6 +609,16 @@
 }
 
 :root[data-theme="dark"] {
+  --material-header-glass: rgba(255, 255, 255, 0.06);
+  --material-header-glass-hover: rgba(255, 255, 255, 0.115);
+  --material-header-glass-fallback: rgba(40, 45, 53, 0.90);
+  --stroke-header-glass: rgba(255, 255, 255, 0.10);
+  --elevation-header-glass: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 9px rgba(0, 0, 0, 0.14);
+  --material-field-focus: rgba(5, 8, 14, 0.23);
+  --elevation-field-focus:
+    inset 0 2px 6px rgba(0, 0, 0, 0.58),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.30),
+    inset 0 -1px 0 rgba(224, 235, 255, 0.23);
   --material-sidebar-inset: rgba(10, 15, 24, 0.3);
   --material-platter: rgba(255, 255, 255, 0.11);
   --material-platter-hover: rgba(255, 255, 255, 0.16);
@@ -600,4 +638,14 @@
   --tint-doc-note-fg: #f7c278;
   --tint-doc-text-bg: rgba(152, 134, 255, 0.18);
   --tint-doc-text-fg: #c2b6ff;
+}
+
+@media (min-width: 1600px) {
+  :root { --layout-workspace-rail: var(--layout-sidebar-wide); }
+}
+@media (max-width: 1100px) {
+  :root { --layout-workspace-rail: var(--layout-sidebar-compact); }
+}
+@media (max-width: 700px) {
+  :root { --composer-control: var(--control-touch); }
 }

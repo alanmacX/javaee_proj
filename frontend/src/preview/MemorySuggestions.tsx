@@ -134,15 +134,15 @@ export function MemorySuggestions({
           aria-expanded={expanded}
           onClick={() => setExpanded((current) => !current)}
         >
-          <BookmarkPlus size="var(--icon-sm)" />
+          <BookmarkPlus className="icon-sm" />
           <span>
             可沉淀为常用信息 · {candidates.length} 项
             {savable.length === 0 ? "（已全部保存）" : ""}
           </span>
           {expanded ? (
-            <ChevronUp size="var(--icon-sm)" />
+            <ChevronUp className="icon-sm" />
           ) : (
-            <ChevronDown size="var(--icon-sm)" />
+            <ChevronDown className="icon-sm" />
           )}
         </button>
         {onUseTemplate && otherTemplates.length > 0 && (
@@ -154,7 +154,7 @@ export function MemorySuggestions({
                 onClick={() => onUseTemplate(otherTemplates[0].id)}
               >
                 <span>用常用信息填「{otherTemplates[0].name}」</span>
-                <ArrowUpRight size="var(--icon-sm)" />
+                <ArrowUpRight className="icon-sm" />
               </button>
             ) : (
               <>
@@ -175,7 +175,7 @@ export function MemorySuggestions({
                   onClick={() => activeTemplateId && onUseTemplate(activeTemplateId)}
                 >
                   <span>去填此表</span>
-                  <ArrowUpRight size="var(--icon-sm)" />
+                  <ArrowUpRight className="icon-sm" />
                 </button>
               </>
             )}
@@ -200,7 +200,7 @@ export function MemorySuggestions({
                   onClick={() => toggleLabel(candidate.label)}
                   title={`${candidate.label}：${candidate.value}`}
                 >
-                  {isSaved && <Check size="var(--icon-sm)" />}
+                  {isSaved && <Check className="icon-sm" />}
                   <span className="memory-chip-label">{candidate.label}</span>
                   <span className="memory-chip-value">{candidate.value}</span>
                   {status === "update" && (

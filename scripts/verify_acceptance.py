@@ -59,12 +59,22 @@ EXPECTED_EXTRACTIONS = {
 _NUMBER = re.compile(r"[-+]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:[eE][-+]?\d+)?")
 
 
-def wait_task(client: httpx.Client, base: str, task_id: str, timeout: int = 120) -> dict:
+def wait_task(
+    client: httpx.Client, base: str, task_id: str, timeout: int = 120, *, approved_targets=(),
+) -> dict:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         resp = client.get(f"{base}/tasks/{task_id}")
         resp.raise_for_status()
         task = resp.json()
+        if pending := task.get("file_confirmation"):
+            allowed = {file["id"] for file in pending["files"]} <= set(approved_targets)
+            reply = client.post(f"{base}/tasks/{task_id}/file-confirmation", json={
+                "id": pending["id"], "approved": allowed,
+            })
+            if reply.status_code != 409:
+                reply.raise_for_status()
+            require(allowed, "Agent 请求写入验收任务未指定的文件")
         if task["status"] in {"completed", "failed", "interrupted", "cancelled", "recovery_failed"}:
             return task
         time.sleep(0.8)
@@ -85,7 +95,9 @@ def response_json(response):
     return response.json()
 
 
-def completed_task(client, base, label, instruction, max_seconds, template_id=None):
+def completed_task(
+    client, base, label, instruction, max_seconds, template_id=None, *, edit_document_id=None,
+):
     started = time.monotonic()
     submitted = response_json(
         client.post(
@@ -97,7 +109,10 @@ def completed_task(client, base, label, instruction, max_seconds, template_id=No
             },
         )
     )
-    task = wait_task(client, base, submitted["id"], timeout=max_seconds + 30)
+    task = wait_task(
+        client, base, submitted["id"], timeout=max_seconds + 30,
+        approved_targets=[key for key in (template_id, edit_document_id) if key],
+    )
     elapsed = time.monotonic() - started
     require(task["status"] == "completed", f"{label}失败：状态 {task['status']}")
     require(task.get("artifacts"), f"{label}未生成文件")
@@ -468,6 +483,7 @@ def run_acceptance(client, out_dir, *, max_seconds=90, min_accuracy=0.8):
         f"将《{report_docx['name']}》中的“文档助手原型”替换为“Folio 个人文档工作台”，"
         "主标题设为黑体三号居中加粗，正文设为宋体小四、1.5倍行距、首行缩进2字符。",
         max_seconds,
+        edit_document_id=report_docx["id"],
     )
     artifact = artifact_of(edited, "document_edit", ".docx")
     require(artifact["report"].get("operations"), "编辑没有报告任何操作")

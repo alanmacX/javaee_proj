@@ -47,7 +47,7 @@ export function InstructionCitation({
         aria-expanded={open}
         onClick={() => setOpen((current) => !current)}
       >
-        <MessageSquare size="var(--icon-sm)" />
+        <MessageSquare className="icon-sm" />
         <span>
           {source.source_task_id
             ? `来源指令 · ${source.source_task_id}`

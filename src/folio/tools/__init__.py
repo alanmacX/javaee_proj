@@ -9,10 +9,11 @@ from folio.tools.write import WriteOperations
 
 
 class DocumentTools(ReadOperations, WriteOperations):
-    def __init__(self, store: Store, workspace: str, task: str):
+    def __init__(self, store: Store, workspace: str, task: str, *, suggest_memories=False):
         self.store = store
         self.workspace = workspace
         self.task = task
+        self.suggest_memories = suggest_memories
 
     def as_tools(self, actor: str = "folio"):
         return register_tools(self, actor)

@@ -33,6 +33,10 @@
 
 每轮提供可展开的“处理过程与依据”：运行中显示当前动作，完成后默认折叠；展开查看真实状态、失败重试、来源/输出位置、核验与解决结果。摘要不重复完整填写值。模型服务明确提供公开摘要时单列并标明来源，否则仅展示真实执行轨迹。
 
+## 演示浏览器
+
+前端构建兼容目标为 Chrome 80 及以上。不支持新版视口单位、Flex 间距、原生 `inert` 或完整光学效果时，工作台回退到基础布局、可用的弹层焦点管理与 CSS 材质。Chrome 110 以下对主工作台改用独立模糊背景图层保留磨砂，并禁用菜单等控件有合成兼容风险的背景采样滤镜和 WebGL 装饰；搜索弹层仍保留整页模糊。遇到显卡合成异常，也可在地址后加 `?glass=compat` 强制进入同一模式。在 `chrome://version` 可核对浏览器版本。
+
 ## 快速启动
 
 需要 Python 3.12+ 与 Node.js 20+。
@@ -51,9 +55,9 @@ uv run uvicorn folio.api:app --host 127.0.0.1 --port 8000
 
 1. 打开 [Folio 工作台](http://127.0.0.1:8000)，点击左侧导航 **设置 → 模型接口**，填写服务商地址（默认 `https://api.deepseek.com`）、API Key，可点击“获取模型列表”选择 `deepseek-chat` 并保存。密钥仅保存在本机 `data/provider.json`。
 2. 回到 **工作台**，点击 **载入校园演示资料**，一键导入四格式校园样本集（大创阶段报告 `.docx`、课程成绩与学时 `.xlsx`、竞赛获奖清单 `.md`、团队通讯录 `.txt`）及两份 Word/Excel 申报模板。
-3. 可直接选用模板填表，或点击下方三张引导卡片体验**生成多源汇总表**、**提取关键信息入库**与**指令化文档排版**。
-4. 本轮需要保存新告知的常用信息时，勾选发送区的“允许保存常用信息”。从搜索结果补全生成文件，会在上传补充资料前读取真实来源对话；无会话的 API 产物会创建独立派生对话，原任务保持不变。发送区显示所选底稿和补充资料，任务按文档 ID 绑定资料，不靠名称或序号区分。
-5. 上传待填表格或从资料库点击“去填表”时，空草稿会自动带入填写指令，已有自定义要求保留。全局搜索支持所有可见资料和待填表格的文件名，包括没有可提取正文的扫描 PDF。
+3. 可直接描述要处理的文件，也可从工作台或资料库指定模板；下方引导卡片可体验**生成多源汇总表**、**提取关键信息入库**与**指令化文档排版**。
+4. 已有常用信息会自动用于任务。Agent 发现可复用的新信息时，会在回复里展示候选；点击「保存」才会入库。从搜索结果补全生成文件，会在上传补充资料前读取真实来源对话；无会话的 API 产物会创建独立派生对话，原任务保持不变。发送区显示所选底稿和补充资料，任务按文档 ID 绑定资料，不靠名称或序号区分。
+5. Agent 第一次写入一份文件前，会在工作台列出需要授权的文件；本对话内已允许的文件不会再问。结果支持查看原件和生成版本。上传待填表格或从资料库点击“去填表”时，空草稿会自动带入填写指令，已有自定义要求保留。全局搜索支持所有可见资料和待填表格的文件名，包括没有可提取正文的扫描 PDF。
 6. 连续上传 A、B 两份表格时，未修改的自动草稿跟随最后选择，手写要求不会覆盖。
 
 ### 命令行演示与验收脚本
@@ -87,7 +91,9 @@ uv run python scripts/verify_acceptance.py --url http://127.0.0.1:8000
 | GET | `/api/workspaces/{w}/extractions/export` | 将已入库的提取数据导出为格式规范的 `.xlsx` 台账 |
 | GET / PUT / DELETE | `/api/workspaces/{w}/memories[/{id}]` | 管理跨对话生效的个人常用信息与填表偏好 |
 | GET / POST / DELETE | `/api/workspaces/{w}/conversations[/{id}]` | 详情默认返回最近 30 轮。用 `limit`（1–100）设置页大小，将上页的 `next_before` 传给 `before` 可读取更早轮次。每页含生成文件摘要，完整依据可在文件预览中查看 |
-| GET / POST | `/api/workspaces/{w}/tasks` | GET 读取在途任务；POST 支持 `operation_id` 幂等重试、`base_artifact_id` 底稿、`supplementary_document_ids` 补充资料及 `allow_memory` 本轮保存授权 |
+| GET / POST | `/api/workspaces/{w}/tasks` | GET 读取在途任务；POST 支持 `operation_id` 幂等重试、`base_artifact_id` 底稿及 `supplementary_document_ids` 补充资料 |
+| POST | `/api/workspaces/{w}/tasks/{id}/file-confirmation` | 提交 `file_confirmation.id` 与 `approved`，继续暂停的任务；允许范围限定为清单内文件及当前对话 |
+| POST | `/api/workspaces/{w}/tasks/{id}/memory-confirmation` | 提交 `memory_suggestions[].id` 与 `approved`，保存或忽略该候选 |
 | POST | `/api/workspaces/{w}/tasks/{id}/cancel` | 停止排队或运行中的任务，返回任务当前状态 |
 | POST | `/api/workspaces/{w}/tasks/{id}/recover` | 重试 `recovery_failed` 任务的持久收尾操作（返回 202）；不重新执行模型 |
 | GET | `/api/workspaces/{w}/tasks/{id}` | 查询任务状态、耗时（`duration_ms`）、回复与生成文件 |

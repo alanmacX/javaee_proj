@@ -53,6 +53,7 @@ def _version_entry(row) -> dict:
         "kind": report.get("kind") or "",
         "created_at": row["created_at"],
         "filled_count": len(valid_patches),
+        "operation_count": report.get("operation_count"),
         "manual_count": sum(1 for p in valid_patches if p.get("source") == "人工修订"),
         "missing_count": len(report.get("missing") or []),
         "resolved_count": len(report.get("resolved_this_run") or []),
@@ -296,6 +297,7 @@ class ResultRecords:
                 "SELECT a.task,a.id,a.name,t.status AS task_status,"
                 "json_extract(a.report,'$.kind') AS kind,"
                 "json_extract(a.report,'$.template_id') AS template_id,"
+                "json_extract(a.report,'$.document_id') AS document_id,"
                 "json_extract(a.report,'$.missing') AS missing,"
                 "json_extract(a.report,'$.notices') AS notices,"
                 "json_extract(a.report,'$.resolved_this_run') AS resolved_this_run,"
@@ -326,6 +328,7 @@ class ResultRecords:
                     **partial_artifact_metadata(row["task_status"]),
                     "kind": row["kind"],
                     "template_id": row["template_id"],
+                    "document_id": row["document_id"],
                     "missing": json.loads(row["missing"] or "[]"),
                     "notices": json.loads(row["notices"] or "[]"),
                     "field_count": row["field_count"],
@@ -402,6 +405,11 @@ class ResultRecords:
         )}
 
     def artifact_versions(self, workspace: str, task: str, artifact: str):
+        return self.artifact_version_groups(workspace, {artifact: task})[artifact]
+
+    def artifact_version_groups(self, workspace: str, targets: dict[str, str]):
+        if not targets:
+            return {}
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT a.id, a.task, a.name, a.report, t.created_at, t.request "
@@ -412,27 +420,30 @@ class ResultRecords:
             ).fetchall()
         nodes = [_version_entry(row) for row in rows]
         by_id = {node["id"]: node for node in nodes}
-        target = by_id.get(artifact)
-        if target is None or target["task_id"] != task:
-            raise NotFoundError("未找到生成的文件")
+        roots = {}
+        groups = {}
+
+        def root_of(key):
+            path = set()
+            while key not in roots:
+                path.add(key)
+                node = by_id[key]
+                parent = node["parent_id"]
+                if parent not in by_id or parent in path:
+                    if parent not in by_id:
+                        node["parent_id"] = None
+                    break
+                key = parent
+            root = roots.get(key, key)
+            roots.update(dict.fromkeys(path, root))
+            return root
+
         for node in nodes:
-            if node["parent_id"] not in by_id:
-                node["parent_id"] = None
-        root = artifact
-        seen = {root}
-        while (parent := by_id[root]["parent_id"]) and parent not in seen:
-            seen.add(parent)
-            root = parent
-        children: dict[str, list[str]] = {}
-        for node in nodes:
-            if node["parent_id"]:
-                children.setdefault(node["parent_id"], []).append(node["id"])
-        lineage_ids = {root}
-        queue = [root]
-        while queue:
-            cur = queue.pop(0)
-            for child_id in children.get(cur, ()):
-                if child_id not in lineage_ids:
-                    lineage_ids.add(child_id)
-                    queue.append(child_id)
-        return [node for node in nodes if node["id"] in lineage_ids]
+            groups.setdefault(root_of(node["id"]), []).append(node)
+        result = {}
+        for artifact, task in targets.items():
+            target = by_id.get(artifact)
+            if target is None or target["task_id"] != task:
+                raise NotFoundError("未找到生成的文件")
+            result[artifact] = groups[roots[artifact]]
+        return result

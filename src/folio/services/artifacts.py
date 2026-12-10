@@ -27,6 +27,10 @@ def _download_url(workspace, artifact_id):
 
 def _version_list(store, workspace, task, artifact_id):
     versions = store.artifact_versions(workspace, task, artifact_id)
+    return _enrich_versions(workspace, versions)
+
+
+def _enrich_versions(workspace, versions):
     by_id = {entry["id"]: entry for entry in versions}
     parent_ids = {entry["parent_id"] for entry in versions if entry.get("parent_id")}
     enriched = []
@@ -106,10 +110,30 @@ def _preview_edits(store, workspace, path, report, grids, previous, generated):
     return grids, missing
 
 
+def _attach_versions(store, workspace, tasks):
+    outputs = [
+        (artifact, task["id"]) for task in tasks if task["status"] == "completed"
+        for artifact in task["artifacts"]
+        if artifact["report"].get("kind") in {"document_edit", "template_fill"}
+    ]
+    groups = store.artifact_version_groups(workspace, {file["id"]: task for file, task in outputs})
+    for artifact, _task in outputs:
+        artifact["versions"] = _enrich_versions(workspace, groups[artifact["id"]])
+
+
+def _interactions(store, workspace, task):
+    if task["status"] == "running":
+        task["file_confirmation"] = store.pending_files(workspace, task["id"])
+    if task["status"] == "completed":
+        task["memory_suggestions"] = store.memory_suggestions(workspace, task["id"])
+
+
 def task_detail(store: Store, workspace: str, task_id: str):
     task = store.task(workspace, task_id)
+    _interactions(store, workspace, task)
     ensure_delivery_summaries(store, workspace, [task_id])
     task["artifacts"] = store.artifacts(workspace, task_id)
+    _attach_versions(store, workspace, [task])
     for artifact in task["artifacts"]:
         artifact["download_url"] = _download_url(workspace, artifact["id"])
     if task["result"] is not None:
@@ -130,6 +154,8 @@ def conversation_history(store: Store, workspace: str, conversation: str, limit:
         by_task[artifact.pop("task")].append(artifact)
     for task in tasks:
         task["artifacts"] = by_task[task["id"]]
+        _interactions(store, workspace, task)
+    _attach_versions(store, workspace, tasks)
     return {**session, "tasks": tasks, "next_before": cursor}
 
 
@@ -172,7 +198,7 @@ def read_artifact(store: Store, workspace: str, artifact_id: str, offset: int, l
     if candidates := extract_memory_candidates(report, grids):
         preview["memory_candidates"] = candidates
     versions = _version_list(store, workspace, artifact["task"], artifact_id)
-    if path.suffix.lower() in TEMPLATE_FORMATS or len(versions) > 1:
+    if report.get("kind") == "document_edit" or path.suffix.lower() in TEMPLATE_FORMATS:
         preview["versions"] = versions
     return preview
 

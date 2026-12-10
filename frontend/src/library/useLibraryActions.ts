@@ -31,6 +31,23 @@ export type UploadItem = {
 
 type UploadBatch = { role: Doc["role"]; items: UploadItem[] };
 
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
+function validateUploadFile(file: File, role: Doc["role"]): string | null {
+  const allowed =
+    role === "template"
+      ? /\.(docx|xlsx)$/i
+      : /\.(docx|xlsx|md|txt|pdf)$/i;
+  if (!allowed.test(file.name)) {
+    return role === "template"
+      ? "待填表格仅支持 .docx、.xlsx"
+      : "不支持的文件格式（仅支持 .docx、.xlsx、.md、.txt、.pdf）";
+  }
+  if (file.size === 0) return "文件为空，无法上传";
+  if (file.size > MAX_UPLOAD_BYTES) return "文件超过 50MB 上限";
+  return null;
+}
+
 async function sameFile(first: File, second: File) {
   if (first === second) return true;
   if (
@@ -64,6 +81,8 @@ export function useLibraryActions({
   const [uploading, setUploading] = useState(false);
   const [batch, setBatch] = useState<UploadBatch | null>(null);
   const uploadBusy = useRef(false);
+  const refreshInFlight = useRef(false);
+  const refreshQueued = useRef(false);
   const [seeding, setSeeding] = useState(false);
   const [removalTarget, setRemovalTarget] = useState<LibraryRemoval | null>(
     null,
@@ -74,6 +93,23 @@ export function useLibraryActions({
   const templateInput = useRef<HTMLInputElement>(null);
   const pickSource = () => sourceInput.current?.click();
   const pickTemplate = () => templateInput.current?.click();
+
+  async function flushRefresh() {
+    if (scope.signal.aborted) return;
+    if (refreshInFlight.current) {
+      refreshQueued.current = true;
+      return;
+    }
+    refreshInFlight.current = true;
+    try {
+      do {
+        refreshQueued.current = false;
+        await refresh().catch(fail);
+      } while (refreshQueued.current && !scope.signal.aborted);
+    } finally {
+      refreshInFlight.current = false;
+    }
+  }
 
   async function runBatch(
     { role, items }: UploadBatch,
@@ -109,6 +145,17 @@ export function useLibraryActions({
           if (index >= progress.length) return;
           const item = progress[index];
           if (item.status === "done") continue;
+          const validationError = validateUploadFile(item.file, role);
+          if (validationError) {
+            progress[index] = {
+              file: item.file,
+              operationId: item.operationId,
+              status: "failed",
+              error: validationError,
+            };
+            publish();
+            continue;
+          }
           const operationId = item.operationId;
           progress[index] = { file: item.file, operationId, status: "uploading" };
           publish();
@@ -124,7 +171,7 @@ export function useLibraryActions({
             if (scope.signal.aborted) return;
             progress[index] = { file: item.file, operationId, status: "done" };
             if (role === "template") onTemplateUpload(doc);
-            void refresh().catch(fail);
+            void flushRefresh();
           } catch (error) {
             if (scope.signal.aborted) return;
             progress[index] = {
@@ -153,7 +200,7 @@ export function useLibraryActions({
         setBatch(null);
       } else publish();
     } finally {
-      if (!scope.signal.aborted) await refresh().catch(fail);
+      if (!scope.signal.aborted) await flushRefresh();
       uploadBusy.current = false;
       if (!scope.signal.aborted) {
         setUploading(false);

@@ -55,12 +55,7 @@ export function NavigationRail({
             aria-label={label}
             aria-current={page === id ? "page" : undefined}
           >
-            <Icon
-              size="var(--icon-lg)"
-              strokeWidth={
-                page === id ? "var(--icon-stroke-active)" : "var(--icon-stroke)"
-              }
-            />
+            <Icon className="icon-lg icon-stroke" />
             <span>{label}</span>
           </button>
         ))}
@@ -74,14 +69,7 @@ export function NavigationRail({
         aria-label="设置"
         aria-current={page === "settings" ? "page" : undefined}
       >
-        <Settings
-          size="var(--icon-lg)"
-          strokeWidth={
-            page === "settings"
-              ? "var(--icon-stroke-active)"
-              : "var(--icon-stroke)"
-          }
-        />
+        <Settings className="icon-lg icon-stroke" />
         <span>设置</span>
       </button>
     </nav>

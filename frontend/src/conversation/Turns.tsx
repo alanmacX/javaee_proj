@@ -3,11 +3,13 @@ import { useEffect, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import type { Artifact, Task } from "../api";
+import type { Artifact, Doc, Task } from "../api";
+import { ArtifactVersionTimeline } from "../preview/ArtifactVersionTimeline";
 import { ArtifactRow } from "../preview/ArtifactRow";
 import { ArtifactAwareLink } from "../preview/ArtifactDownloads";
 import type { OpenPreview } from "../preview/usePreview";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
+import { MemoryDecisionCard } from "./TaskDecisions";
 import { TaskActivity } from "./TaskActivity";
 import { running, type TaskEventHistory } from "./taskEvents";
 
@@ -23,6 +25,7 @@ function taskStatusLabel(task: Task, stopping: boolean) {
   if (task.status === "recovery_failed") return "恢复失败";
   if (stopping) return "正在停止…";
   if (task.status === "queued") return "排队中";
+  if (task.file_confirmation) return "等待文件确认";
   if (task.status === "running") return "处理中";
   return formatDuration(task.duration_ms ?? task.result?.duration_ms);
 }
@@ -50,6 +53,7 @@ function Markdown({ children }: { children: string }) {
 type TurnsProps = {
   scope: WorkspaceScope;
   tasks: Task[];
+  documents: Doc[];
   eventHistory: Record<string, TaskEventHistory>;
   stoppingTaskId?: string;
   openPreview: OpenPreview;
@@ -58,11 +62,13 @@ type TurnsProps = {
   focusComposer: () => void;
   recoveringIds: string[];
   retryRecovery: (taskId: string) => void;
+  decide: (taskId: string, kind: "memory", id: number, approved: boolean) => Promise<void>;
 };
 
 export function Turns({
   scope,
   tasks,
+  documents,
   eventHistory,
   stoppingTaskId,
   openPreview,
@@ -71,6 +77,7 @@ export function Turns({
   focusComposer,
   recoveringIds,
   retryRecovery,
+  decide,
 }: TurnsProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const latestTask = tasks.at(-1);
@@ -104,13 +111,12 @@ export function Turns({
           <article className="turn" key={task.id}>
             <div className="user-message">{task.request}</div>
             <div className="assistant-header">
-              <BookOpen size="var(--icon-md)" />
+              <BookOpen className="icon-md" />
               <strong>Folio</strong>
               <span role="status">
-                {taskRunning && (
+                {taskRunning && !task.file_confirmation && (
                   <LoaderCircle
-                    size="var(--icon-sm)"
-                    className="spin"
+                    className="spin icon-sm"
                     aria-hidden="true"
                   />
                 )}
@@ -143,7 +149,7 @@ export function Turns({
             ) : taskRunning ? (
               streamedMessage || !stopping ? (
                 <div className="working-message">
-                  {streamedMessage || "正在处理…"}
+                  {streamedMessage || (task.file_confirmation ? "等待确认文件清单" : "正在处理…")}
                 </div>
               ) : null
             ) : task.status !== "cancelled" ? (
@@ -164,20 +170,41 @@ export function Turns({
                 </button>
               </div>
             ) : null}
-            {task.artifacts?.map((artifact) => (
-              <ArtifactRow
-                key={artifact.id}
-                artifact={artifact}
-                onPreview={(showMissing) =>
-                  openPreview({
-                    kind: "artifact",
-                    id: artifact.id,
-                    showMissing,
-                  })
-                }
-                onContinue={() => continueArtifact(artifact)}
+            {task.memory_suggestions?.map((item) => (
+              <MemoryDecisionCard
+                key={item.id}
+                item={item}
+                decide={(approved) => decide(task.id, "memory", item.id, approved)}
               />
             ))}
+            {task.artifacts?.map((artifact) => {
+              const original = documents.find(({ id }) =>
+                id === (artifact.report.document_id ?? artifact.report.template_id),
+              );
+              return (
+                <div key={artifact.id}>
+                  <ArtifactRow
+                    artifact={artifact}
+                    onPreview={(showMissing) => openPreview({
+                      kind: "artifact", id: artifact.id, showMissing,
+                    })}
+                    onContinue={() => continueArtifact(artifact)}
+                  />
+                  {artifact.versions && (
+                    <ArtifactVersionTimeline
+                      versions={artifact.versions}
+                      activeId={artifact.id}
+                      saving={false}
+                      onSelect={(id) => openPreview({ kind: "artifact", id })}
+                      original={original && {
+                        name: original.name,
+                        open: () => openPreview({ kind: "document", id: original.id }),
+                      }}
+                    />
+                  )}
+                </div>
+              );
+            })}
           </article>
         );
       })}

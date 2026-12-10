@@ -114,7 +114,7 @@ function Reference({
         {name}
         {reference.address && ` · ${addressLabel(reference.address)}`}
       </span>
-      <ChevronRight size="var(--icon-sm)" aria-hidden="true" />
+      <ChevronRight className="icon-sm" aria-hidden="true" />
     </button>
   );
 }
@@ -181,15 +181,15 @@ function StepDetails({
   const heading = (
     <>
       {failed ? (
-        <X size="var(--icon-sm)" aria-hidden="true" />
+        <X className="icon-sm" aria-hidden="true" />
       ) : step.outcome ? (
-        <Check size="var(--icon-sm)" role="img" aria-label="成功" />
+        <Check className="icon-sm" role="img" aria-label="成功" />
       ) : step.event.kind === "delegation" ? (
-        <BrainCircuit size="var(--icon-sm)" aria-hidden="true" />
+        <BrainCircuit className="icon-sm" aria-hidden="true" />
       ) : active ? (
-        <LoaderCircle size="var(--icon-sm)" className="spin" aria-hidden="true" />
+        <LoaderCircle className="spin icon-sm" aria-hidden="true" />
       ) : (
-        <Circle size="var(--icon-sm)" aria-hidden="true" />
+        <Circle className="icon-sm" aria-hidden="true" />
       )}
       <span className="activity-step-name">
         <strong>{actionName(step)}</strong>
@@ -223,8 +223,7 @@ function StepDetails({
       <summary className="activity-step-heading">
         {heading}
         <ChevronRight
-          className="activity-disclosure"
-          size="var(--icon-sm)"
+          className="activity-disclosure icon-sm"
           aria-hidden="true"
         />
       </summary>
@@ -405,9 +404,9 @@ export function TaskActivity({
     >
       <summary>
         {open ? (
-          <ChevronDown size="var(--icon-sm)" />
+          <ChevronDown className="icon-sm" />
         ) : (
-          <ChevronRight size="var(--icon-sm)" />
+          <ChevronRight className="icon-sm" />
         )}
         处理过程与依据
         {active ? (
@@ -456,7 +455,7 @@ export function TaskActivity({
         ))}
         {open && !active && !loaded && !error && (
           <div className="activity-row" role="status">
-            <LoaderCircle size="var(--icon-sm)" className="spin" />
+            <LoaderCircle className="spin icon-sm" />
             正在加载处理记录…
           </div>
         )}

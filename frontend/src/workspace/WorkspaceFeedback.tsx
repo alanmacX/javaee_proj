@@ -38,9 +38,11 @@ export function UploadFeedback({
       </ul>
       {!uploading && (
         <div className="heading-actions">
-          <button className="secondary" onClick={retry}>
-            重试失败文件
-          </button>
+          {failedCount > 0 && (
+            <button className="secondary" onClick={retry}>
+              重试失败文件
+            </button>
+          )}
           <button className="text-button" onClick={dismiss}>
             关闭
           </button>
@@ -62,7 +64,7 @@ export function ErrorBanner({
     <div className="error-banner" role="alert">
       <span>{error}</span>
       <button className="icon-button" aria-label="关闭提示" onClick={dismiss}>
-        <X size="var(--icon-md)" />
+        <X className="icon-md" />
       </button>
     </div>
   );
@@ -71,7 +73,7 @@ export function ErrorBanner({
 export function Loading() {
   return (
     <div className="loading" role="status">
-      <LoaderCircle className="spin" size="var(--icon-lg)" aria-hidden="true" />
+      <LoaderCircle className="spin icon-lg" aria-hidden="true" />
       加载中…
     </div>
   );

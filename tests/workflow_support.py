@@ -36,10 +36,15 @@ def call(name, args, number):
     return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": str(number)}])
 
 
-def wait_task(client, base, task_id):
+def wait_task(client, base, task_id, *, approve_files=True):
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         task = client.get(base + "/tasks/" + task_id).json()
+        if approve_files and (pending := task.get("file_confirmation")):
+            reply = client.post(f"{base}/tasks/{task_id}/file-confirmation", json={
+                "id": pending["id"], "approved": True,
+            })
+            assert reply.status_code in {202, 409}, reply.text
         if task["status"] in {"completed", "failed", "cancelled", "interrupted", "recovery_failed"}:
             return task
         time.sleep(0.02)

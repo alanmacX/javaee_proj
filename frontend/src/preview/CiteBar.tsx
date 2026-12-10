@@ -71,7 +71,7 @@ export function CiteBar({
           aria-label="取消选择"
           onClick={onClear}
         >
-          <X size="var(--icon-sm)" />
+          <X className="icon-sm" />
         </button>
       </div>
       <div className="cite-bar-input">
@@ -94,7 +94,7 @@ export function CiteBar({
           aria-label="批注说明"
         />
         <button type="button" className="primary cite-submit" onClick={submit}>
-          <MessageSquarePlus size="var(--icon-sm)" />
+          <MessageSquarePlus className="icon-sm" />
           批注引用
         </button>
       </div>

@@ -21,6 +21,11 @@ function formatShortTime(raw?: string): string {
 
 function versionStats(item: ArtifactVersion): string[] {
   const parts: string[] = [];
+  if (item.kind === "document_edit") {
+    return typeof item.operation_count === "number" && item.operation_count > 0
+      ? [`${item.operation_count} 处修改`]
+      : [];
+  }
   if (typeof item.filled_count === "number") {
     const delta =
       item.parent_id &&
@@ -47,15 +52,17 @@ export function ArtifactVersionTimeline({
   saving,
   onSelect,
   onContinue,
+  original,
 }: {
   versions: ArtifactVersion[];
   activeId: string;
   saving: boolean;
   onSelect: (id: string) => void;
   onContinue?: () => void;
+  original?: { name: string; open?: () => void };
 }) {
-  const [expanded, setExpanded] = useState(false);
-  if (versions.length < 2) return null;
+  const [expanded, setExpanded] = useState(true);
+  if (!versions.length || (versions.length < 2 && !original)) return null;
 
   const versionById = new Map(versions.map((item) => [item.id, item.version]));
 
@@ -86,17 +93,34 @@ export function ArtifactVersionTimeline({
           disabled={saving}
           onClick={() => setExpanded((current) => !current)}
         >
-          <GitCommitHorizontal size="var(--icon-sm)" />
-          <span>版本记录 ({versions.length})</span>
+          <GitCommitHorizontal className="icon-sm" />
+          <span>版本记录 ({versions.length + Number(!!original)})</span>
           {expanded ? (
-            <ChevronUp size="var(--icon-sm)" />
+            <ChevronUp className="icon-sm" />
           ) : (
-            <ChevronDown size="var(--icon-sm)" />
+            <ChevronDown className="icon-sm" />
           )}
         </button>
       </div>
       {expanded && (
         <ol className="version-timeline" aria-label="生成文件版本记录">
+          {original && (
+            <li className="version-node">
+              <span className="version-rail" aria-hidden="true">
+                <span className="version-dot" />
+              </span>
+              <div className="version-node-card">
+                <button
+                  type="button"
+                  className="version-node-select"
+                  disabled={saving || !original.open}
+                  onClick={original.open}
+                >
+                  <span className="version-tag">原件</span> {original.name}
+                </button>
+              </div>
+            </li>
+          )}
           {versions.map((item, index) => {
             const isActive = item.id === activeId;
             const parentVersion = item.parent_id
@@ -130,13 +154,14 @@ export function ArtifactVersionTimeline({
                         className="version-kind-pill"
                         data-kind={item.link_type ?? "initial"}
                       >
-                        {linkLabel}
+                        {item.kind === "document_edit" && item.link_type !== "edit" ? "Agent 修改" : linkLabel}
                       </span>
                       {parentVersion !== undefined && (
                         <span className="version-parent">
                           基于 v{parentVersion}
                         </span>
                       )}
+                      {!item.parent_id && original && <span className="version-parent">基于原件</span>}
                       {isActive && (
                         <span className="version-current-pill">当前</span>
                       )}

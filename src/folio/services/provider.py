@@ -22,6 +22,10 @@ class ModelListError(Exception):
     pass
 
 
+class ProviderAuthenticationError(ModelListError):
+    pass
+
+
 _MAX_MODEL_LIST_BYTES = 4 * 1024 * 1024
 
 
@@ -174,7 +178,9 @@ class ProviderSettings:
                 payload = json.loads(raw)
         except urllib.error.HTTPError as exc:
             if exc.code in {401, 403}:
-                raise ModelListError("模型服务认证失败，请检查 API Key") from exc
+                raise ProviderAuthenticationError(
+                    "模型服务拒绝了 API Key，请检查密钥和接口地址"
+                ) from exc
             if exc.code == 404:
                 raise ModelListError("模型列表接口不存在，请填写服务商 API 根地址") from exc
             raise ModelListError(f"模型服务请求失败（HTTP {exc.code}）") from exc

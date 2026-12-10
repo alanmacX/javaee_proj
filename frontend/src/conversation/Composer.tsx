@@ -1,15 +1,7 @@
-import {
-  ArrowUp,
-  FileSpreadsheet,
-  LoaderCircle,
-  Paperclip,
-  Square,
-  X,
-} from "lucide-react";
+import { ArrowUp, LoaderCircle, Paperclip, Square, X } from "lucide-react";
 import { useLayoutEffect, type RefObject } from "react";
 
 import type { Artifact, Doc } from "../api";
-import { GlassSelect } from "../GlassSelect";
 import { DocIcon } from "../library/documentLabels";
 
 type ComposerProps = {
@@ -20,21 +12,27 @@ type ComposerProps = {
   templateId: string;
   baseArtifact: Pick<Artifact, "id" | "name"> | null;
   clearBaseArtifact: () => void;
-  allowMemory: boolean;
-  setAllowMemory: (value: boolean) => void;
   draft: string;
   sending: boolean;
   uploading: boolean;
   composerRef: RefObject<HTMLTextAreaElement | null>;
   selectTemplate: (id: string) => void;
   setDraft: (draft: string) => void;
-  pickTemplate: () => void;
   pickSource: () => void;
   upload: (files: FileList, role: "source") => void;
   focusComposer: () => void;
   send: () => void;
   stop: () => void;
 };
+
+function fitInputHeight(input: HTMLTextAreaElement) {
+  const style = getComputedStyle(input);
+  const minimum = parseFloat(style.minHeight) || 0;
+  const maximum = parseFloat(style.maxHeight) || Infinity;
+  // Collapse before reading scrollHeight; an empty textarea is exactly one control tall.
+  input.style.height = "0";
+  input.style.height = `${Math.min(maximum, Math.max(minimum, input.value ? input.scrollHeight : 0))}px`;
+}
 
 export function Composer({
   active,
@@ -44,15 +42,12 @@ export function Composer({
   templateId,
   baseArtifact,
   clearBaseArtifact,
-  allowMemory,
-  setAllowMemory,
   draft,
   sending,
   uploading,
   composerRef,
   selectTemplate,
   setDraft,
-  pickTemplate,
   pickSource,
   upload,
   focusComposer,
@@ -73,41 +68,31 @@ export function Composer({
   useLayoutEffect(() => {
     const input = composerRef.current;
     if (!input) return;
-    const resize = () => {
-      input.style.height = "auto";
-      const maximum = Number.parseFloat(getComputedStyle(input).maxHeight);
-      input.style.height = `${Math.min(input.scrollHeight, maximum || input.scrollHeight)}px`;
-    };
-    resize();
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
+    fitInputHeight(input);
   }, [composerRef, draft]);
+
+  useLayoutEffect(() => {
+    const input = composerRef.current;
+    if (!input) return;
+    const resize = () => fitInputHeight(input);
+    // Opening a side rail changes the writing width without resizing the window.
+    let width = input.getBoundingClientRect().width;
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry.target.getBoundingClientRect().width;
+      if (next === width) return;
+      width = next;
+      resize();
+    });
+    observer.observe(input);
+    window.addEventListener("resize", resize);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", resize);
+    };
+  }, [composerRef]);
 
   return (
     <div className="composer-wrap">
-      {baseArtifact && (
-        <div className="attached-template">
-          <span title={baseArtifact.name}>续填底稿：{baseArtifact.name}</span>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="移除续填底稿"
-            disabled={sending}
-            onClick={clearBaseArtifact}
-          >
-            <X size="var(--icon-sm)" />
-          </button>
-        </div>
-      )}
-      <label className="memory-consent">
-        <input
-          type="checkbox"
-          checked={allowMemory}
-          disabled={sending || active}
-          onChange={(event) => setAllowMemory(event.target.checked)}
-        />
-        允许将本次告知的信息保存为常用信息
-      </label>
       <div
         className="composer"
         onDragOver={(e) => e.preventDefault()}
@@ -118,23 +103,45 @@ export function Composer({
       >
         <div className="compose-row">
           <canvas className="ornament-glass" aria-hidden="true" />
-          {templateId && (
-            <div className="attached-template">
-              <DocIcon name={templateName || ""} size="var(--icon-md)" />
-              <span title={templateName}>{templateName || "已选待填表格"}</span>
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="移除待填表格"
-                title="移除待填表格"
-                disabled={sending || loadingTasks}
-                onClick={() => {
-                  selectTemplate("");
-                  focusComposer();
-                }}
-              >
-                <X size="var(--icon-sm)" />
-              </button>
+          {(baseArtifact || templateId) && (
+            <div className="composer-attachments">
+              {baseArtifact && (
+                <div className="attached-template">
+                  <span title={baseArtifact.name}>
+                    续填底稿：{baseArtifact.name}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="移除续填底稿"
+                    disabled={sending}
+                    onClick={clearBaseArtifact}
+                  >
+                    <X className="icon-sm" />
+                  </button>
+                </div>
+              )}
+              {templateId && (
+                <div className="attached-template">
+                  <DocIcon name={templateName || ""} />
+                  <span title={templateName}>
+                    {templateName || "已选待填表格"}
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="移除待填表格"
+                    title="移除待填表格"
+                    disabled={sending || loadingTasks}
+                    onClick={() => {
+                      selectTemplate("");
+                      focusComposer();
+                    }}
+                  >
+                    <X className="icon-sm" />
+                  </button>
+                </div>
+              )}
             </div>
           )}
           <div className="input-surface">
@@ -147,15 +154,15 @@ export function Composer({
               onClick={pickSource}
             >
               {uploading ? (
-                <LoaderCircle size="var(--icon-md)" className="spin" />
+                <LoaderCircle className="spin icon-md" />
               ) : (
-                <Paperclip size="var(--icon-md)" />
+                <Paperclip className="icon-md" />
               )}
             </button>
             <textarea
               ref={composerRef}
               aria-label="输入指令"
-              placeholder="描述填表要求或要处理的资料…"
+              placeholder="告诉 Folio 要处理什么…"
               value={draft}
               readOnly={sending}
               onChange={(e) => setDraft(e.target.value)}
@@ -173,23 +180,6 @@ export function Composer({
               }}
               rows={1}
             />
-            <div className="template-select">
-              <FileSpreadsheet size="var(--icon-md)" aria-hidden="true" />
-              <GlassSelect
-                label="选择待填表格"
-                triggerLabel="待填表格"
-                value={templateId}
-                disabled={!canAttach}
-                onChange={(value) =>
-                  value === "upload" ? pickTemplate() : selectTemplate(value)
-                }
-                options={[
-                  { value: "", label: "不指定待填表格" },
-                  ...templates.map((t) => ({ value: t.id, label: t.name })),
-                  { value: "upload", label: "＋ 上传待填表格" },
-                ]}
-              />
-            </div>
           </div>
           <button
             type="button"
@@ -200,11 +190,11 @@ export function Composer({
             onClick={active ? stop : send}
           >
             {active ? (
-              <Square size="var(--icon-sm)" fill="currentColor" />
+              <Square className="icon-sm" fill="currentColor" />
             ) : sending ? (
-              <LoaderCircle size="var(--icon-md)" className="spin" />
+              <LoaderCircle className="spin icon-md" />
             ) : (
-              <ArrowUp size="var(--icon-md)" />
+              <ArrowUp className="icon-md" />
             )}
           </button>
         </div>

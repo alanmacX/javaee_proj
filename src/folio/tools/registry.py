@@ -252,8 +252,8 @@ def register_tools(ops, actor: str):
 
     @tool
     def remember_user_fact(label: str, value: str) -> dict:
-        """Store a confirmed fact only when the current user explicitly asks to remember it."""
-        return execute("remember_user_fact", ops.remember, label, value, summary="本轮常用信息")
+        """Propose one durable fact or preference for review. A proposal is not a save."""
+        return execute("remember_user_fact", ops.remember, label, value, summary="建议保存常用信息")
 
     registered = [
         list_documents,

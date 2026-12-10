@@ -261,8 +261,20 @@ def test_model_list_reports_authentication_failure_without_exposing_key(tmp_path
             "/api/settings/models",
             json={"base_url": "https://api.deepseek.com", "api_key": "secret-key"},
         )
-    assert response.status_code == 502
-    assert response.json()["detail"] == "模型服务认证失败，请检查 API Key"
+        rejected = client.put(
+            "/api/settings",
+            json={
+                "base_url": "https://api.deepseek.com",
+                "model": "deepseek-flash",
+                "api_key": "secret-key",
+                "verify_api_key": True,
+            },
+        )
+    assert response.status_code == rejected.status_code == 422
+    assert "模型服务拒绝了 API Key" in response.json()["detail"]
+    assert "未保存新密钥" in rejected.json()["detail"]
+    assert "secret-key" not in rejected.text
+    assert not (tmp_path / "provider.json").exists()
     assert "secret-key" not in response.text
 
 

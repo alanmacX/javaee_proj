@@ -42,7 +42,7 @@ export function SupplementDialog({
             disabled={supplementSaving}
             onClick={cancelSupplement}
           >
-            <X size="var(--icon-md)" />
+            <X className="icon-md" />
           </button>
         </div>
         <div className="sheet-body">

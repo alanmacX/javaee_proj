@@ -1,12 +1,13 @@
 import { LoaderCircle, X } from "lucide-react";
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 
 import { Sheet } from "./Sheet";
 
 type Props = {
   title: string;
-  description: string;
+  description: ReactNode;
   confirmLabel: string;
+  cancelLabel?: string;
   destructive?: boolean;
   busy: boolean;
   error: string;
@@ -19,6 +20,7 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
+  cancelLabel = "取消",
   destructive = false,
   busy,
   error,
@@ -49,13 +51,13 @@ export function ConfirmDialog({
             disabled={busy}
             onClick={onCancel}
           >
-            <X size="var(--icon-md)" />
+            <X className="icon-md" />
           </button>
         </div>
         <div className="sheet-body">
-          <p className="sheet-context" id={context}>
+          <div className="sheet-context" id={context}>
             {description}
-          </p>
+          </div>
           {error && (
             <p className="inline-error" role="alert">
               {error}
@@ -70,7 +72,7 @@ export function ConfirmDialog({
             disabled={busy}
             onClick={onCancel}
           >
-            取消
+            {cancelLabel}
           </button>
           <button
             type="button"
@@ -78,7 +80,7 @@ export function ConfirmDialog({
             disabled={busy}
             onClick={onConfirm}
           >
-            {busy && <LoaderCircle size="var(--icon-md)" className="spin" />}
+            {busy && <LoaderCircle className="spin icon-md" />}
             {confirmLabel}
           </button>
         </div>

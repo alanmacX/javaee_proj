@@ -108,3 +108,25 @@ def test_pdf_limits_leave_no_document_or_original(
         store.add_document(workspace, "report.pdf", "source", _pdf(b"First", b"Second"))
     assert store.documents(workspace) == []
     assert not list((tmp_path / workspace / "documents").iterdir())
+
+
+def test_pdf_page_limit_error_skips_bad_page_and_keeps_document(tmp_path, monkeypatch):
+    from pypdf import PageObject
+    from pypdf.errors import LimitReachedError
+
+    original_extract = PageObject.extract_text
+    calls = {"n": 0}
+
+    def flaky_extract(self, *args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise LimitReachedError("complex page stream")
+        return original_extract(self, *args, **kwargs)
+
+    monkeypatch.setattr(PageObject, "extract_text", flaky_extract)
+    store = Store(tmp_path)
+    workspace = store.create_workspace("test")["id"]
+    doc = store.add_document(workspace, "mixed.pdf", "source", _pdf(b"Complex", b"Page two text"))
+    saved = store.document(workspace, doc["id"])
+    assert [b["address"] for b in saved["blocks"]] == ["page:2/block:0"]
+    assert saved["blocks"][0]["text"] == "Page two text"

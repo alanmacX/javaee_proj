@@ -47,12 +47,17 @@ export function useTaskStream({
 
     const subscriptions = new Map<string, () => void>();
     const completed = new Set<string>();
-    forgetTerminal.current = (id) => completed.delete(id);
+    const cursors = new Map<string, number>();
+    forgetTerminal.current = (id) => {
+      completed.delete(id);
+      cursors.delete(id);
+    };
     const controller = new AbortController();
     function subscribe(task: Task) {
       const id = task.id;
       if (
         !running(task) ||
+        !!task.file_confirmation ||
         completed.has(id) ||
         subscriptions.has(id) ||
         controller.signal.aborted
@@ -60,7 +65,7 @@ export function useTaskStream({
         return;
       let source: EventSource | undefined;
       let retry: ReturnType<typeof setTimeout> | undefined;
-      let cursor = 0;
+      let cursor = cursors.get(id) ?? 0;
       let attempts = 0;
       let disposed = false;
       const alive = () => !disposed && !scope.signal.aborted;
@@ -76,6 +81,7 @@ export function useTaskStream({
         for (const row of rows) {
           if (row.seq <= cursor) continue;
           cursor = row.seq;
+          cursors.set(id, cursor);
           fresh.push(row);
         }
         if (!fresh.length) return;
@@ -94,11 +100,11 @@ export function useTaskStream({
 
       function receiveTask(task: Task) {
         updateTask(task);
-        if (running(task)) return;
-        close();
-        disposed = true;
-        completed.add(id);
+        if (running(task) && !task.file_confirmation) return;
+        dispose();
         subscriptions.delete(id);
+        if (task.file_confirmation) return;
+        completed.add(id);
         setEventHistory((old) => ({
           ...old,
           [id]: { rows: old[id]?.rows ?? [], complete: true },

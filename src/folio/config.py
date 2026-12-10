@@ -37,7 +37,7 @@ class Settings(BaseSettings, RuntimeOptions):
     data_dir: Path = Path("data")
     task_workers: int = Field(default=2, gt=0)
     max_queued_tasks: int = Field(default=8, ge=0)
-    max_upload_bytes: int = Field(default=20 * 1024 * 1024, gt=0)
+    max_upload_bytes: int = Field(default=50 * 1024 * 1024, gt=0)
     log_max_bytes: int = Field(default=5 * 1024 * 1024, gt=0)
     log_backup_count: int = Field(default=3, gt=0)
     allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "::1", "testserver")

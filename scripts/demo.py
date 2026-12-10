@@ -59,6 +59,16 @@ def main():
             response = client.get(base + "/tasks/" + task_id)
             response.raise_for_status()
             task = response.json()
+            if pending := task.get("file_confirmation"):
+                # This demo is authorized to fill only the seeded default template.
+                approved = {file["id"] for file in pending["files"]} == {template_id}
+                decision = client.post(f"{base}/tasks/{task_id}/file-confirmation", json={
+                    "id": pending["id"], "approved": approved,
+                })
+                if decision.status_code != 409:
+                    decision.raise_for_status()
+                if not approved:
+                    raise SystemExit("Agent 请求修改演示模板之外的文件，已拒绝")
             if task["status"] in {"failed", "interrupted"}:
                 raise SystemExit(task["error"])
             if task["status"] == "completed":

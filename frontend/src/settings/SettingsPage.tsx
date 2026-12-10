@@ -50,6 +50,7 @@ export function SettingsPage({
   const [modelError, setModelError] = useState("");
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const modelInputId = useId();
+  const keyInput = useRef<HTMLInputElement>(null);
   const request = useRef<AbortController | null>(null);
   const canReuseKey = provider?.configured && sameOrigin(url, provider.base_url);
 
@@ -85,7 +86,10 @@ export function SettingsPage({
     setModelError("");
     try {
       const result = await api<ModelList>("/api/settings/models", {
-        ...json("POST", { base_url: url, api_key: key }),
+        ...json("POST", {
+          base_url: url,
+          api_key: keyInput.current?.value ?? key,
+        }),
         signal,
       });
       if (signal.aborted) return;
@@ -115,7 +119,10 @@ export function SettingsPage({
     setError("");
     try {
       const saved = await api<Provider>("/api/settings", {
-        ...json("PUT", { model, base_url: url, api_key: key, ...runtimeDraft }),
+        ...json("PUT", {
+          model, base_url: url, api_key: keyInput.current?.value ?? key,
+          verify_api_key: true, ...runtimeDraft,
+        }),
         signal,
       });
       if (signal.aborted) return;
@@ -223,7 +230,7 @@ export function SettingsPage({
                     <span>
                       {scene.name}
                       {environment === scene.id && (
-                        <Check size="var(--icon-sm)" />
+                        <Check className="icon-sm" />
                       )}
                     </span>
                   </button>
@@ -252,6 +259,7 @@ export function SettingsPage({
             <label>
               API Key
               <input
+                ref={keyInput}
                 type="password"
                 disabled={saving || loadingModels}
                 autoComplete="off"
@@ -318,7 +326,7 @@ export function SettingsPage({
                   onClick={fetchModels}
                 >
                   {loadingModels && (
-                    <LoaderCircle className="spin" size="var(--icon-sm)" />
+                    <LoaderCircle className="spin icon-sm" />
                   )}
                   {loadingModels ? "获取中…" : "获取列表"}
                 </button>
@@ -353,7 +361,7 @@ export function SettingsPage({
               disabled={saving || loadingModels}
             >
               {saving && (
-                <LoaderCircle size="var(--icon-md)" className="spin" />
+                <LoaderCircle className="spin icon-md" />
               )}
               {saving ? "保存中…" : "保存"}
             </button>

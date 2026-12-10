@@ -11,6 +11,17 @@ function focusableWithin(element?: HTMLElement | null) {
   ).filter((item) => item.getClientRects().length > 0);
 }
 
+function setLayerInert(element: HTMLElement | null | undefined, inert: boolean) {
+  if (!element) return;
+  if ("inert" in HTMLElement.prototype) {
+    element.inert = inert;
+  } else {
+    element.toggleAttribute("data-folio-inert", inert);
+    if (inert) element.setAttribute("aria-hidden", "true");
+    else element.removeAttribute("aria-hidden");
+  }
+}
+
 type Props = {
   children: ReactNode;
   onDismiss: () => void;
@@ -39,12 +50,19 @@ export function Sheet({
     const origin = document.activeElement as HTMLElement | null;
     const root = document.querySelector<HTMLElement>(".app");
     const underlying = openLayers.at(-1);
-    if (underlying) underlying.inert = true;
     openLayers.push(surface);
-    if (root) root.inert = true;
     const dialog = surface.querySelector<HTMLElement>('[role="dialog"]');
     const preferred = dialog?.querySelector<HTMLElement>("[data-autofocus]");
-    (preferred || focusableWithin(dialog)[0] || dialog)?.focus();
+    const focusStart = () => (preferred || focusableWithin(dialog)[0] || dialog)?.focus();
+    focusStart();
+    setLayerInert(underlying, true);
+    setLayerInert(root, true);
+    const containLegacyFocus = (event: FocusEvent) => {
+      if (openLayers.at(-1) !== surface || !(event.target instanceof Element)) return;
+      if (surface.contains(event.target) || event.target.closest("[data-folio-menu], dialog[open]"))
+        return;
+      focusStart();
+    };
     const keyboard = (event: KeyboardEvent) => {
       if (
         openLayers.at(-1) !== surface ||
@@ -90,19 +108,22 @@ export function Sheet({
       }
     };
     document.addEventListener("keydown", keyboard, true);
+    const legacy = !("inert" in HTMLElement.prototype);
+    if (legacy) document.addEventListener("focusin", containLegacyFocus, true);
     return () => {
       document.removeEventListener("keydown", keyboard, true);
+      if (legacy) document.removeEventListener("focusin", containLegacyFocus, true);
       const wasTop = openLayers.at(-1) === surface;
       openLayers.splice(openLayers.indexOf(surface), 1);
       if (!wasTop) return;
 
       const previous = openLayers.at(-1);
-      if (previous) previous.inert = false;
-      if (root) root.inert = Boolean(previous);
+      setLayerInert(previous, false);
+      setLayerInert(root, Boolean(previous));
       queueMicrotask(() => {
         // Wait for the dismissed Sheet and any deleted trigger to leave the DOM.
         if (openLayers.at(-1) !== previous) return;
-        if (origin?.isConnected && !origin.closest("[inert]")) {
+        if (origin?.isConnected && !origin.closest("[inert], [data-folio-inert]")) {
           origin.focus();
         } else if (previous) {
           const previousDialog =
