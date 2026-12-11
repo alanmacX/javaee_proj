@@ -31,7 +31,7 @@
    - 有未保存修改时，下载按钮显示“保存并下载”，写入成功后才检查并下载对应新版本。下载前检查文件实际残留的明确占位符，可跳转补填或明确确认留空；普通空白格不一律阻拦。卡片、预览和侧栏共用同一草稿与下载流程。
    - 正在输入的最后一格也会在下载前提交；无效输入保留并阻止下载。“保留占位符下载”保留标记字面值，不会清空文件。
 
-每轮提供可展开的“处理过程与依据”：运行中显示当前动作，完成后默认折叠；展开查看真实状态、失败重试、来源/输出位置、核验与解决结果。摘要不重复完整填写值。模型服务明确提供公开摘要时单列并标明来源，否则仅展示真实执行轨迹。
+每轮提供可展开的“处理过程与依据”：运行中显示当前动作，完成后默认折叠；展开查看真实状态、拒写原因、重试及核验结果；重试成功的原步骤标为「已纠正」。摘要不重复完整填写值。模型服务明确提供公开摘要时单列并标明来源，否则仅展示真实执行轨迹。
 
 ## 演示浏览器
 
@@ -96,7 +96,7 @@ uv run python scripts/verify_acceptance.py --url http://127.0.0.1:8000
 | POST | `/api/workspaces/{w}/tasks/{id}/memory-confirmation` | 提交 `memory_suggestions[].id` 与 `approved`，保存或忽略该候选 |
 | POST | `/api/workspaces/{w}/tasks/{id}/cancel` | 停止排队或运行中的任务，返回任务当前状态 |
 | POST | `/api/workspaces/{w}/tasks/{id}/recover` | 重试 `recovery_failed` 任务的持久收尾操作（返回 202）；不重新执行模型 |
-| GET | `/api/workspaces/{w}/tasks/{id}` | 查询任务状态、耗时（`duration_ms`）、回复与生成文件 |
+| GET | `/api/workspaces/{w}/tasks/{id}` | 查询任务状态、从提交到结束的耗时（`duration_ms`，包括等待文件确认）、回复与生成文件 |
 | GET | `/api/workspaces/{w}/tasks/{id}/events?after=0` | 按序号增量获取主/子 Agent 工具调用轨迹 |
 | GET | `/api/workspaces/{w}/artifacts/{id}[/download]` | 预览生成文件、二维表格网格与原文依据报告 / 下载生成文件 |
 | GET | `/api/workspaces/{w}/artifacts/{id}/download-check` | 按实际文件检查明确占位符，返回绑定该版本的下载目标、全部数量及最多 200 条位置详情；不把普通空白认作必填项 |

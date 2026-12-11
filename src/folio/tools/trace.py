@@ -60,9 +60,14 @@ def call_metadata(ops, name, fn, args, kwargs):
         for raw in arguments.get("patches") or arguments.get("fields") or []
         if isinstance(patch := _mapping(raw), dict)
     ]
+    # A corrected citation must not change which write attempt the UI links.
+    targets = (
+        [arguments.get("template_id"), arguments.get("base_artifact_id")]
+        if name == "fill_template" else refs[:3]
+    )
     fingerprint = {
         "name": name,
-        "targets": refs[:3],
+        "targets": targets,
         "positions": positions,
         "offset": arguments.get("offset"),
         "kind": arguments.get("kind"),
@@ -165,9 +170,37 @@ def result_metadata(ops, name, result, call_refs):
     return metadata
 
 
+# Existing writer exceptions can include private paths, values or formula text. Match
+# recognized failure classes without forwarding their interpolated exception strings.
+_WRITE_FAILURES = (
+    (("填写依据须", "仅可引用", "指令引用须", "只有指令引用"),
+     "source_not_allowed", "这条依据不能用于写入；请选择同一工作区的来源资料或本轮指令"),
+    (("引用地址不存在",), "citation_address_not_found",
+     "引用地址不存在；用 read_document 或 search_sources 返回的完整 address"),
+    (("引用原文不匹配",), "citation_quote_mismatch",
+     "该地址找不到引用原文；重新读取后复制该处逐字引用"),
+    (("数值与引用原文不匹配", "日期与引用原文不匹配", "数值引用存在歧义"),
+     "evidence_value_mismatch", "数值或日期不能由引用核实；精确绑定来源，无法核实则留待补"),
+    (("续填须", "已在本任务中", "该基础产物在本任务中已有更新"),
+     "stale_or_wrong_base", "请使用同一张表最近一次成功返回的 artifact_id 作为续填底稿"),
+    (("位置属于受保护", "位置包含公式", "位置包含 Word 公式", "位置属于公式范围"),
+     "protected_target", "目标是表头、公式或合并区域，不能写入；保留原处并核对可写位置"),
+    (("不存在的位置", "不存在或不可写", "超出 Excel 行列范围", "工作表不存在"),
+     "target_not_writable", "地址无效或不可写；重新读取该表的结构并使用返回的可写位置"),
+    (("位置包含原有内容", "位置与原待填表格", "slot_index 超出", "无法确认原有填写值"),
+     "write_slot_conflict", "空位不匹配或有原内容；按原表结构核对 placeholder 与 slot_index"),
+    (("追加行须", "填写行必须", "列名不存在", "表头行与", "Word 行批次须"),
+     "invalid_row_batch", "行批次与表结构不符；使用真实表头及工具返回的下一可写行"),
+)
+
+
 def public_error(exc):
     details = getattr(exc, "details", None)
     if not isinstance(details, dict):
+        raw = str(exc)
+        for prefixes, code, guidance in _WRITE_FAILURES:
+            if raw.startswith(prefixes):
+                return {"code": code, "path": [], "message": guidance}
         return {
             "code": "invalid_input",
             "path": [],

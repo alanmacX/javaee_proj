@@ -135,10 +135,13 @@ function StepDetails({
   taskStatus: Task["status"];
 }) {
   const payload = { ...step.event.payload, ...step.outcome?.payload };
-  const failed = failedStep(step);
-  const status = failed
-    ? "失败"
-    : step.outcome
+  const corrected = !!step.correctedBy;
+  const failed = failedStep(step) && !corrected;
+  const status = corrected
+    ? "已纠正"
+    : failed
+      ? "未通过"
+      : step.outcome
       ? "成功"
       : step.event.kind === "delegation"
         ? "已委派"
@@ -183,7 +186,7 @@ function StepDetails({
       {failed ? (
         <X className="icon-sm" aria-hidden="true" />
       ) : step.outcome ? (
-        <Check className="icon-sm" role="img" aria-label="成功" />
+        <Check className="icon-sm" role="img" aria-label={corrected ? "已纠正" : "成功"} />
       ) : step.event.kind === "delegation" ? (
         <BrainCircuit className="icon-sm" aria-hidden="true" />
       ) : active ? (
@@ -232,7 +235,8 @@ function StepDetails({
           <p>实际写入 {payload.written_count} 处。</p>
         )}
         {(error || payload.error) && (
-          <section className="activity-error-detail" aria-label="校验错误">
+          <section className="activity-error-detail" aria-label={corrected ? "原拒写原因" : "校验错误"}>
+            {corrected && <p>后续重试已成功，以下是本次拒写原因。</p>}
             <p>{error?.message || payload.error}</p>
             {!!error?.path?.length && (
               <p>
@@ -385,6 +389,8 @@ export function TaskActivity({
     task.status,
   );
   const steps = activitySteps(rows);
+  const correctedCount = steps.filter((step) => step.correctedBy).length;
+  const uncorrectedCount = steps.filter((step) => failedStep(step) && !step.correctedBy).length;
   const pending = steps.filter(
     (step) => step.event.kind === "tool_start" && !step.outcome,
   );
@@ -421,9 +427,8 @@ export function TaskActivity({
           steps.length > 0 && (
             <span>
               {steps.length} 步
-              {steps.some(failedStep)
-                ? ` · ${steps.filter(failedStep).length} 次失败`
-                : ""}
+              {correctedCount > 0 && ` · ${correctedCount} 次已纠正`}
+              {uncorrectedCount > 0 && ` · ${uncorrectedCount} 次未通过`}
             </span>
           )
         )}

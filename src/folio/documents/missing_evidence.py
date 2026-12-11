@@ -39,7 +39,8 @@ def _incomplete(target):
     raise DocumentValidationError(
         "missing_target_incomplete",
         ["missing_targets", address],
-        f"待补项的目标位置仍缺少内容：{address}{' · ' + marker if marker else ''}",
+        f"待补项的目标位置仍缺少内容：{address}{' · ' + marker if marker else ''}。"
+        "没有可靠来源时请保留该待补项，不要用空列表清除。",
         received=target,
     )
 

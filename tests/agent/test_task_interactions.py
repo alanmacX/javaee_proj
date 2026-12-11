@@ -49,7 +49,8 @@ def _decide(client, url, kind, pending, approved):
 
 def test_agent_batches_file_approval_and_reuses_it_only_in_same_conversation(tmp_path):
     model = ScriptedModel(model="test", api_key="test")
-    with TestClient(create_app(Settings(data_dir=tmp_path, task_workers=1), model=model)) as client:
+    app = create_app(Settings(data_dir=tmp_path, task_workers=1), model=model)
+    with TestClient(app) as client:
         base = _setup(client)
         first, second, third = [_upload(client, base, f"{i}.txt") for i in (1, 2, 3)]
         conversation = client.post(f"{base}/conversations", json={"name": "修改"}).json()["id"]
@@ -73,6 +74,11 @@ def test_agent_batches_file_approval_and_reuses_it_only_in_same_conversation(tmp
         pending = _pending(client, url)
         assert {item["name"] for item in pending["files"]} == {"1.txt", "2.txt"}
         assert model.calls == 1
+        # Simulate time already spent before the user approved, without a ten-second sleep.
+        with app.state.store.connect() as conn:
+            conn.execute(
+                "UPDATE tasks SET created_at=datetime('now','-10 seconds') WHERE id=?", (task,),
+            )
         stream = client.get(f"{url}/stream").text
         assert "event: task" in stream and '"file_confirmation"' in stream
         assert stream.rstrip().endswith("data: {}")
@@ -84,6 +90,15 @@ def test_agent_batches_file_approval_and_reuses_it_only_in_same_conversation(tmp
         result = wait_task(client, base, task, approve_files=False)
         assert result["status"] == "completed", result
         assert len(result["artifacts"]) == 2
+        assert result["duration_ms"] >= 10_000
+        assert result["result"]["duration_ms"] == result["duration_ms"]
+        assert app.state.store.task(base.rsplit("/", 1)[-1], task)["duration_ms"] >= 10_000
+        # Existing history written by the old segmented timer still displays wall time.
+        with app.state.store.connect() as conn:
+            conn.execute("UPDATE tasks SET duration_ms=100 WHERE id=?", (task,))
+        past = client.get(f"{base}/conversations/{conversation}").json()["tasks"][0]
+        assert past["duration_ms"] >= 10_000
+        assert past["result"]["duration_ms"] == past["duration_ms"]
         assert all(file["versions"][0]["kind"] == "document_edit" for file in result["artifacts"])
         assert model.calls == 2
         assert client.get(f"{base}/documents/{first}").json()["blocks"][0]["text"] == "before"

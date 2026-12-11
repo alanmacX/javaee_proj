@@ -378,6 +378,8 @@ test("tool outcomes keep failures and explicit retries as separate actual steps"
   const steps = hook.render();
   assert.equal(steps.length, 3);
   assert.equal(steps[0].outcome.kind, "tool_error");
+  assert.equal(steps[0].correctedBy?.seq, 4);
+  assert.equal(steps[2].correctedBy, undefined);
   assert.equal(steps[1].event.payload.retry_of, "first");
   assert.equal(steps[1].outcome.kind, "tool_end");
   assert.equal(steps[2].event.payload.call_id, "schema");

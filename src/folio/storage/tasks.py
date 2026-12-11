@@ -110,7 +110,8 @@ class TaskRecords:
             conn.execute(
                 "INSERT INTO tasks "
                 "(id,workspace,request,template_id,conversation_id,base_artifact_id,allow_memory,"
-                "supplementary_document_ids) VALUES (?,?,?,?,?,?,?,?)",
+                "supplementary_document_ids,created_at) "
+                "VALUES (?,?,?,?,?,?,?,?,strftime('%Y-%m-%d %H:%M:%f','now'))",
                 (task, workspace, request, template, conversation, base_artifact_id, allow_memory,
                  json.dumps(supplementary)),
             )
@@ -210,9 +211,18 @@ class TaskRecords:
         payload = {"status": status}
         if error:
             payload["error"] = error
-        if duration_ms is not None:
-            payload["duration_ms"] = duration_ms
         with self.connect() as conn:
+            clock = conn.execute(
+                "SELECT max(0,round((julianday('now')-julianday(created_at))*86400000)) "
+                "FROM tasks WHERE workspace=? AND id=?",
+                (workspace, task),
+            ).fetchone()
+            if clock is None:
+                raise NotFoundError("未找到该任务")
+            duration_ms = max(int(clock[0] or 0), duration_ms or 0)
+            payload["duration_ms"] = duration_ms
+            if result is not None:
+                result = {**result, "duration_ms": duration_ms}
             updated = conn.execute(
                 "UPDATE tasks SET status=?,result=?,error=?,duration_ms=? "
                 "WHERE workspace=? AND id=?",
@@ -329,7 +339,8 @@ class TaskRecords:
     @staticmethod
     def _add_status_event(conn, task: str, payload: dict):
         conn.execute(
-            "INSERT INTO events (task,kind,payload) VALUES (?,'status',?)",
+            "INSERT INTO events (task,kind,payload,created_at) "
+            "VALUES (?,'status',?,strftime('%Y-%m-%d %H:%M:%f','now'))",
             (task, json.dumps(payload, ensure_ascii=False)),
         )
 
@@ -345,6 +356,23 @@ class TaskRecords:
                     task,
                 ),
             )
+
+    def resumed_task_durations(self, workspace, task_ids):
+        """Reconstruct old wall-clock durations when a resume used to reset the timer."""
+        if not task_ids:
+            return {}
+        slots = ",".join("?" for _ in task_ids)
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT t.id,round((julianday(e.created_at)-julianday(t.created_at))*86400000) "
+                "FROM tasks t JOIN events e ON e.task=t.id WHERE t.workspace=? "
+                f"AND t.id IN ({slots}) AND e.kind='status' "
+                "AND json_extract(e.payload,'$.status')=t.status "
+                "AND EXISTS (SELECT 1 FROM events c WHERE c.task=t.id AND c.kind='file_decision') "
+                "ORDER BY e.seq",
+                (workspace, *task_ids),
+            )
+            return {row[0]: int(row[1]) for row in rows if row[1] is not None}
 
     def previous_tool_attempt(self, workspace, task, actor, name, resource_key):
         with self.connect() as conn:

@@ -15,7 +15,9 @@ import { running, type TaskEventHistory } from "./taskEvents";
 
 function formatDuration(ms?: number | null) {
   if (!ms || ms <= 0) return "";
-  return `${(ms / 1000).toFixed(1)}s`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)}s`;
+  const seconds = Math.floor(ms / 1000);
+  return `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
 }
 
 function taskStatusLabel(task: Task, stopping: boolean) {

@@ -39,7 +39,7 @@ def record_tool(ops, actor, name, fn, *args, summary="", completed_summary=None,
         info = public_error(exc)
         result = {
             "error": str(exc),
-            "error_info": getattr(exc, "details", info),
+            "error_info": info,
             "call_id": call["call_id"],
         }
         ops.store.event(
@@ -54,7 +54,10 @@ def record_tool(ops, actor, name, fn, *args, summary="", completed_summary=None,
                 "duration_ms": int((perf_counter() - started_at) * 1000),
             },
         )
-        logger.warning("Tool rejected workspace=%s task_id=%s actor=%s tool=%s", *context)
+        logger.warning(
+            "Tool rejected workspace=%s task_id=%s actor=%s tool=%s reason=%s",
+            *context, info["code"],
+        )
         # LangChain preserves this dict for direct calls and emits an error ToolMessage for agents.
         raise ToolException(result) from None
     except Exception:

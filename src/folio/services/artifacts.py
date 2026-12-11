@@ -121,6 +121,16 @@ def _attach_versions(store, workspace, tasks):
         artifact["versions"] = _enrich_versions(workspace, groups[artifact["id"]])
 
 
+def _attach_wall_durations(store, workspace, tasks):
+    finished = [task["id"] for task in tasks if task["status"] not in {"queued", "running"}]
+    resumed = store.resumed_task_durations(workspace, finished)
+    for task in tasks:
+        if (wall := resumed.get(task["id"], 0)) > (task.get("duration_ms") or 0):
+            task["duration_ms"] = wall
+            if task.get("result") is not None:
+                task["result"]["duration_ms"] = wall
+
+
 def _interactions(store, workspace, task):
     if task["status"] == "running":
         task["file_confirmation"] = store.pending_files(workspace, task["id"])
@@ -131,6 +141,7 @@ def _interactions(store, workspace, task):
 def task_detail(store: Store, workspace: str, task_id: str):
     task = store.task(workspace, task_id)
     _interactions(store, workspace, task)
+    _attach_wall_durations(store, workspace, [task])
     ensure_delivery_summaries(store, workspace, [task_id])
     task["artifacts"] = store.artifacts(workspace, task_id)
     _attach_versions(store, workspace, [task])
@@ -156,6 +167,7 @@ def conversation_history(store: Store, workspace: str, conversation: str, limit:
         task["artifacts"] = by_task[task["id"]]
         _interactions(store, workspace, task)
     _attach_versions(store, workspace, tasks)
+    _attach_wall_durations(store, workspace, tasks)
     return {**session, "tasks": tasks, "next_before": cursor}
 
 

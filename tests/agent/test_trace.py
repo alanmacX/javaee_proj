@@ -119,6 +119,33 @@ def test_registered_tool_errors_are_actual_error_messages_with_repair_details(tm
     assert "PrivateAlpha" not in caplog.text
 
 
+def test_citation_repair_links_attempts_without_publishing_private_text(tmp_path):
+    store = Store(tmp_path)
+    ws = store.create_workspace("Trace")["id"]
+    template = form(store, ws)
+    task = store.create_task(ws, "PrivateAlpha", template)["id"]
+    tool = next(t for t in DocumentTools(store, ws, task).as_tools() if t.name == "fill_template")
+
+    def invoke(call_id, item):
+        return tool.invoke({
+            "type": "tool_call", "name": "fill_template", "id": call_id,
+            "args": {"template_id": template, "patches": [item]},
+        })
+
+    invalid = patch("Sheet!B1", "PrivateAlpha")
+    invalid["sources"][0]["address"] = "wrong"
+    message = invoke("first", invalid)
+    assert json.loads(message.content)["error_info"]["code"] == "citation_address_not_found"
+    assert not store.artifacts(ws, task)
+    assert invoke("fixed", patch("Sheet!B1", "PrivateAlpha")).status == "success"
+    rows = store.events(ws, task)
+    rejection = next(row["payload"] for row in rows if row["kind"] == "tool_error")
+    success = next(row["payload"] for row in rows if row["kind"] == "tool_end")
+    assert rejection["error_info"]["code"] == "citation_address_not_found"
+    assert success["retry_of"] == rejection["call_id"]
+    assert "PrivateAlpha" not in json.dumps(rows, ensure_ascii=False)
+
+
 def test_schema_rejection_records_error_without_echoing_invalid_input(tmp_path):
     store = Store(tmp_path)
     ws = store.create_workspace("Schema")["id"]

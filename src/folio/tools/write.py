@@ -19,6 +19,7 @@ from folio.documents.missing import (
     reconcile_notices,
 )
 from folio.documents.text import edit_text
+from folio.documents.validation import DocumentValidationError
 from folio.documents.xlsx_write import write_xlsx
 from folio.store import uid
 from folio.tools.evidence import evidence_call, verify_citations
@@ -73,7 +74,10 @@ class WriteOperations:
         missing_items: Sequence[MissingItem] | None = None,
     ):
         if not patches and not batches:
-            raise ValueError("请提供至少一个填写位置或行批次")
+            raise DocumentValidationError(
+                "empty_write_plan", ["patches"],
+                "请提供至少一个填写位置或行批次",
+            )
         missing, target_payload, conflicts, argument_paths = parse_missing_items(
             None if missing_items is None else [
                 item.model_dump(exclude_none=True) if hasattr(item, "model_dump") else item
@@ -83,9 +87,15 @@ class WriteOperations:
         document = self.store.document(self.workspace, template_id, with_blocks=False)
         original = Path(document["path"])
         if document["role"] == "archived" or original.suffix not in TEMPLATE_FORMATS:
-            raise ValueError("待填表格仅支持工作区中可用的 .docx、.xlsx 文件")
+            raise DocumentValidationError(
+                "invalid_template", ["template_id"],
+                "待填表格仅支持工作区中可用的 .docx、.xlsx 文件",
+            )
         if any((batch.sheet is not None) != (original.suffix == ".xlsx") for batch in batches):
-            raise ValueError("行批次目标类型与表单格式不一致")
+            raise DocumentValidationError(
+                "invalid_batch_target", ["batches"],
+                "行批次目标类型与表单格式不一致；Excel 用 sheet，Word 用 table",
+            )
 
         base_artifact_id = base_artifact_id or self.selected_base(template_id)
         source, prior = original, {}
@@ -98,7 +108,10 @@ class WriteOperations:
                 or prior.get("kind") != "template_fill"
                 or prior.get("template_id") != template_id
             ):
-                raise ValueError("续填须使用同一待填表格的已有填写产物")
+                raise DocumentValidationError(
+                    "wrong_base_artifact", ["base_artifact_id"],
+                    "续填须使用同一待填表格的已有填写产物；优先使用最近一次成功返回的 artifact_id",
+                )
 
         sheet_cache = {}
         row_batches = [

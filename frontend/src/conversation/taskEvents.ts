@@ -5,7 +5,11 @@ import {
 } from "../workspace/useWorkspaceDirectory";
 
 export type TaskEventHistory = { rows: AgentEvent[]; complete: boolean };
-export type ActivityStep = { event: AgentEvent; outcome?: AgentEvent };
+export type ActivityStep = {
+  event: AgentEvent;
+  outcome?: AgentEvent;
+  correctedBy?: AgentEvent;
+};
 
 export function activitySteps(rows: AgentEvent[]) {
   const steps: ActivityStep[] = [];
@@ -25,8 +29,32 @@ export function activitySteps(rows: AgentEvent[]) {
         ? calls.get(event.payload.call_id)
         : legacy.get(key);
       if (step) step.outcome = event;
-      else steps.push({ event, outcome: event });
+      else {
+        const standalone = { event, outcome: event };
+        steps.push(standalone);
+        if (event.payload.call_id) calls.set(event.payload.call_id, standalone);
+      }
       if (!event.payload.call_id) legacy.delete(key);
+    }
+  }
+  // Keep the rejected attempts inspectable. Only an explicitly linked successful
+  // retry can change their display state; a success on another file cannot.
+  for (const step of steps) {
+    const success = step.outcome;
+    if (success?.kind !== "tool_end" || success.payload.status === "error") continue;
+    let retry = success.payload.retry_of ?? step.event.payload.retry_of;
+    const visited = new Set<string>();
+    while (retry && !visited.has(retry)) {
+      visited.add(retry);
+      const previous = calls.get(retry);
+      if (
+        previous?.outcome?.kind !== "tool_error" ||
+        previous.event.payload.actor !== step.event.payload.actor ||
+        previous.event.payload.name !== step.event.payload.name ||
+        previous.outcome.seq >= success.seq
+      ) break;
+      previous.correctedBy ??= success;
+      retry = previous.outcome.payload.retry_of ?? previous.event.payload.retry_of;
     }
   }
   return steps;

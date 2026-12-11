@@ -310,9 +310,12 @@ def run_task(
             result=result, error=error, duration_ms=elapsed_ms,
         )
         try:
-            status = store.task(workspace, task_id)["status"]
+            finished = store.task(workspace, task_id)
+            status = finished["status"]
+            wall_ms = finished["duration_ms"] or elapsed_ms
         except NotFoundError:
             status = "deleted"
+            wall_ms = elapsed_ms
 
     if isinstance(failure, EmptyModelReply):
         logger.warning(
@@ -321,13 +324,13 @@ def run_task(
         )
     logger.log(
         logging.ERROR if status in {"failed", "recovery_failed"} else logging.INFO,
-        "Task %s workspace=%s task_id=%s duration_ms=%d total_ms=%.1f "
+        "Task %s workspace=%s task_id=%s duration_ms=%d last_segment_ms=%.1f "
         "error_type=%s error_status=%s",
         status,
         workspace,
         task_id,
-        elapsed_ms,
-        (finished_at - queued_at) * 1000,
+        wall_ms,
+        (finished_at - started_at) * 1000,
         type(failure).__name__ if failure is not None else None,
         getattr(failure, "status_code", None),
     )
