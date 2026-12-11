@@ -11,7 +11,7 @@ class RuntimeOptions(BaseModel):
     max_input_tokens: int = Field(default=64_000, ge=1024, le=2_000_000)
     max_output_tokens: int = Field(default=8192, ge=1, le=131_072)
     max_retries: int = Field(default=2, ge=0, le=10)
-    thinking_mode: Literal["default", "disabled", "enabled"] = "default"
+    thinking_mode: Literal["low", "default", "disabled", "enabled"] = "low"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
 

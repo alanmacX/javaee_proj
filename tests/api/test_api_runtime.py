@@ -35,13 +35,14 @@ def test_runtime_settings_load_legacy_provider_and_persist_changes(tmp_path):
         assert initial["model"] == connection["model"] and initial["configured"]
         assert initial["max_input_tokens"] == 32_000
         assert initial["log_level"] == "WARNING"
+        assert initial["thinking_mode"] == "low"
         assert initial["runtime_defaults"] == {
             "max_steps": 50,
             "model_timeout": 90,
             "max_input_tokens": 64_000,
             "max_output_tokens": 8192,
             "max_retries": 2,
-            "thinking_mode": "default",
+            "thinking_mode": "low",
             "log_level": "INFO",
         }
         assert initial["runtime_limits"]["max_retries"] == {"min": 0, "max": 10}
@@ -60,6 +61,14 @@ def test_runtime_settings_load_legacy_provider_and_persist_changes(tmp_path):
         private = {"api_key", "task_workers", "max_queued_tasks", "max_upload_bytes"}
         assert private.isdisjoint(reloaded)
         assert logging.getLogger("folio").getEffectiveLevel() == logging.DEBUG
+
+
+def test_provider_balance_error_suggests_replenishing_the_account():
+    status_error = RuntimeError("private response")
+    status_error.status_code = 402
+    message = tasks._friendly_task_error(status_error)
+    assert "余额不足" in message and "402" in message
+    assert "private response" not in message
 
 
 def test_runtime_settings_validate_limits_and_enums(tmp_path):

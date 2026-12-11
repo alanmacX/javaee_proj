@@ -80,7 +80,10 @@ def _task_model(settings: Settings):
     if not settings.api_key:
         raise ValueError("未检测到 API Key，请在界面设置或 .env 文件中配置")
     options = {}
-    if settings.thinking_mode != "default":
+    if settings.thinking_mode == "low":
+        # An explicit effort enables reasoning on compatible gateways without vendor routing.
+        options["reasoning_effort"] = "low"
+    elif settings.thinking_mode != "default":
         options["extra_body"] = {"thinking": {"type": settings.thinking_mode}}
     return OpenAICompatibleChat(
         model=settings.model,

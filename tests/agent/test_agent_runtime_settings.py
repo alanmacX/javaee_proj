@@ -11,6 +11,7 @@ from folio.config import Settings
 @pytest.mark.parametrize(
     ("url", "thinking", "wire_thinking"),
     [
+        ("https://api.deepseek.com/v1", "low", None),
         ("https://api.openai.com/v1", "default", None),
         ("https://api.deepseek.com/v1", "enabled", {"type": "enabled"}),
         ("https://models.example.test/v1", "disabled", {"type": "disabled"}),
@@ -35,12 +36,14 @@ def test_task_model_applies_runtime_settings(url, thinking, wire_thinking):
     assert model.root_client.max_retries == 3
     payload = model._get_request_payload([HumanMessage(content="question")])
     assert payload.get("extra_body", {}).get("thinking") == wire_thinking
+    assert payload.get("reasoning_effort") == ("low" if thinking == "low" else None)
     token_keys = {"max_tokens", "max_completion_tokens"} & payload.keys()
     assert len(token_keys) == 1 and payload[next(iter(token_keys))] == 4096
 
 
 @pytest.mark.parametrize("streaming", [False, True])
-def test_deepseek_tool_roundtrip_preserves_reasoning(streaming):
+@pytest.mark.parametrize("thinking", ["enabled", "low"])
+def test_deepseek_tool_roundtrip_preserves_reasoning(streaming, thinking):
     requests = []
     response_message = {
         "role": "assistant",
@@ -96,7 +99,7 @@ def test_deepseek_tool_roundtrip_preserves_reasoning(streaming):
             model="generic-reasoning-model",
             api_key="test",
             base_url="https://gateway.example.test/v1",
-            thinking_mode="enabled",
+            thinking_mode=thinking,
         )
     )
     with httpx.Client(transport=httpx.MockTransport(respond)) as client:
@@ -128,7 +131,10 @@ def test_deepseek_tool_roundtrip_preserves_reasoning(streaming):
         assert reply.tool_calls[0]["name"] == "lookup"
         messages.extend([reply, ToolMessage(content="result", tool_call_id="call_1")])
         assert runnable.invoke(messages).text == "done"
-    assert requests[0]["thinking"] == {"type": "enabled"}
+    if thinking == "low":
+        assert all(req["reasoning_effort"] == "low" for req in requests)
+    else:
+        assert requests[0]["thinking"] == {"type": "enabled"}
     assert requests[0]["messages"][0] == {"role": "system", "content": "rules\n\nmore rules"}
     # Prior-turn reasoning_content must not be replayed across turns; current turn is replayed.
     assert "reasoning_content" not in requests[1]["messages"][2]

@@ -133,6 +133,8 @@ def _friendly_task_error(exc: Exception) -> str:
         return "本地存储暂时无法完成任务，请稍后重试；模型接口配置无需更改"
     if code in {401, 403} or "authentication" in name or "permissiondenied" in name:
         return "模型服务认证失败，请在设置中检查 API Key 是否有效"
+    if code == 402:
+        return "模型服务账户余额不足（HTTP 402），请充值或更换有余额的 API Key 后重试"
     if code == 404 or "notfound" in name:
         return "模型名称或接口路径不存在，请在设置中重新获取并选择可用模型"
     if code == 429 or "ratelimit" in name:
@@ -319,11 +321,13 @@ def run_task(
         )
     logger.log(
         logging.ERROR if status in {"failed", "recovery_failed"} else logging.INFO,
-        "Task %s workspace=%s task_id=%s duration_ms=%d total_ms=%.1f error_type=%s",
+        "Task %s workspace=%s task_id=%s duration_ms=%d total_ms=%.1f "
+        "error_type=%s error_status=%s",
         status,
         workspace,
         task_id,
         elapsed_ms,
         (finished_at - queued_at) * 1000,
         type(failure).__name__ if failure is not None else None,
+        getattr(failure, "status_code", None),
     )

@@ -37,6 +37,7 @@ const numericFields = [
 ] satisfies { name: RuntimeNumberField; label: string; description: string }[];
 
 const thinkingOptions: Record<RuntimeSettings["thinking_mode"], string> = {
+  low: "低强度（Low）",
   default: "服务商默认",
   disabled: "关闭",
   enabled: "开启",
@@ -123,7 +124,7 @@ export function AdvancedRuntimeSettings({
             }
           />
           <p className="form-note" id={`${id}-thinking-note`}>
-            适用于 DeepSeek 官方接口。默认沿用服务商设置。
+            默认使用低强度思考；也可关闭或沿用服务商设置。
           </p>
         </div>
         <div className="advanced-runtime-field">

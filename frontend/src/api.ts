@@ -165,7 +165,7 @@ export type RuntimeSettings = {
   max_input_tokens: number;
   max_output_tokens: number;
   max_retries: number;
-  thinking_mode: "default" | "disabled" | "enabled";
+  thinking_mode: "low" | "default" | "disabled" | "enabled";
   log_level: "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL";
 };
 export type RuntimeNumberField = Exclude<
