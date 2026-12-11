@@ -127,7 +127,7 @@ def _attach_wall_durations(store, workspace, tasks):
     for task in tasks:
         if (wall := resumed.get(task["id"], 0)) > (task.get("duration_ms") or 0):
             task["duration_ms"] = wall
-            if task.get("result") is not None:
+            if "duration_ms" in (task.get("result") or {}):
                 task["result"]["duration_ms"] = wall
 
 

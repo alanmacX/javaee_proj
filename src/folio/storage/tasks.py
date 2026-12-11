@@ -221,7 +221,7 @@ class TaskRecords:
                 raise NotFoundError("未找到该任务")
             duration_ms = max(int(clock[0] or 0), duration_ms or 0)
             payload["duration_ms"] = duration_ms
-            if result is not None:
+            if result is not None and "duration_ms" in result:
                 result = {**result, "duration_ms": duration_ms}
             updated = conn.execute(
                 "UPDATE tasks SET status=?,result=?,error=?,duration_ms=? "
