@@ -69,6 +69,11 @@ def structural_metadata(name: str, role: str, blocks: list[dict]) -> dict:
             + (["表格结构"] if tables else [])
             + (["段落文本"] if lines else [])
         ) or ["基础文本"]
+    elif suffix in {".png", ".jpg", ".jpeg"}:
+        label = "图片文件"
+        preview = blocks[0]["text"][:60] if blocks and blocks[0].get("text") else ""
+        summary = f"{label} · {preview}" if preview else label
+        types = ["图像内容"]
     else:
         label = "纯文本文档"
         lines = len({a.partition("/")[0] for a in addresses})
