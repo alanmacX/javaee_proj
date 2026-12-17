@@ -142,7 +142,7 @@ export function useLibraryActions({
         }
       }
       if (scope.signal.aborted) return;
-      const CONCURRENCY = 4;
+      const CONCURRENCY = 1;
       const queueOrder = progress
         .map((item, idx) => ({ idx, size: item.file.size }))
         .sort((a, b) => a.size - b.size)

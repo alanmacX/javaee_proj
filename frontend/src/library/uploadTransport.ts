@@ -9,9 +9,36 @@ type ImportReceipt =
   | { id: string; status: "done"; document: Doc }
   | { id: string; status: "failed"; error: string };
 
-function sendFile(
-  url: string,
+const DIRECT_UPLOAD_LIMIT = 5 * 1024 * 1024;
+
+async function uploadDirect(
+  scope: WorkspaceScope,
   file: File,
+  role: Doc["role"],
+  operationId: string,
+  report: (percent: number) => void,
+): Promise<Doc> {
+  const bytes = await file.arrayBuffer();
+  report(35);
+  const form = new FormData();
+  form.append(
+    "file",
+    new Blob([bytes], { type: file.type || "application/octet-stream" }),
+    file.name,
+  );
+  form.append("role", role);
+  form.append("operation_id", operationId);
+  const doc = await workspaceRequest<Doc>(scope, "/documents", {
+    method: "POST",
+    body: form,
+  });
+  report(100);
+  return doc;
+}
+
+function sendBuffer(
+  url: string,
+  buffer: ArrayBuffer,
   signal: AbortSignal,
   report: (percent: number) => void,
 ): Promise<ImportReceipt> {
@@ -41,7 +68,7 @@ function sendFile(
     xhr.onloadend = () => signal.removeEventListener("abort", abort);
     signal.addEventListener("abort", abort, { once: true });
     try {
-      xhr.send(file);
+      xhr.send(buffer);
     } catch (error) {
       signal.removeEventListener("abort", abort);
       reject(error);
@@ -68,9 +95,13 @@ export async function importDocument(
   scope: WorkspaceScope, file: File, role: Doc["role"],
   operationId: string, report: (percent: number) => void,
 ) {
+  if (file.size <= DIRECT_UPLOAD_LIMIT) {
+    return uploadDirect(scope, file, role, operationId, report);
+  }
+  const buffer = await file.arrayBuffer();
   const query = new URLSearchParams({ name: file.name, role, operation_id: operationId });
   const path = "/documents/imports";
-  let job = await sendFile(`${scope.base}${path}?${query}`, file, scope.signal, report);
+  let job = await sendBuffer(`${scope.base}${path}?${query}`, buffer, scope.signal, report);
   report(100);
   const started = Date.now();
   let delay = 120;
