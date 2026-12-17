@@ -467,18 +467,67 @@ class ResultRecords:
         else:
             raise ValueError("target_kind 仅支持 document 或 artifact")
 
+    @staticmethod
+    def _annotation_row(row) -> dict:
+        item = dict(row)
+        raw_bbox = item.get("bbox") or ""
+        if isinstance(raw_bbox, str) and raw_bbox.strip():
+            try:
+                item["bbox"] = json.loads(raw_bbox)
+            except json.JSONDecodeError:
+                item["bbox"] = None
+        else:
+            item["bbox"] = None
+        return item
+
+    @staticmethod
+    def _normalize_bbox(bbox: dict | None) -> dict | None:
+        if bbox is None:
+            return None
+        try:
+            x = float(bbox["x"])
+            y = float(bbox["y"])
+            w = float(bbox["w"])
+            h = float(bbox["h"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("框选区域坐标格式无效") from exc
+        if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0 and 0.0 < w <= 1.0 and 0.0 < h <= 1.0):
+            raise ValueError("框选区域坐标需在 0 到 1 之间")
+        return {
+            "x": round(x, 4),
+            "y": round(y, 4),
+            "w": round(min(w, 1.0 - x), 4),
+            "h": round(min(h, 1.0 - y), 4),
+        }
+
     def annotations(self, workspace: str, target_kind: str, target_id: str) -> list[dict]:
         self.workspace(workspace)
         with self.connect() as conn:
             self._assert_annotation_target(conn, workspace, target_kind, target_id)
             rows = conn.execute(
-                "SELECT id,workspace,target_kind,target_id,address,quote,content,"
+                "SELECT id,workspace,target_kind,target_id,address,page,bbox,quote,content,"
                 "author,color,status,created_at "
                 "FROM annotations WHERE workspace=? AND target_kind=? AND target_id=? "
                 "ORDER BY rowid",
                 (workspace, target_kind, target_id),
             ).fetchall()
-        return [dict(r) for r in rows]
+        return [self._annotation_row(r) for r in rows]
+
+    def annotations_by_ids(self, workspace: str, annotation_ids: list[str]) -> list[dict]:
+        self.workspace(workspace)
+        clean_ids = [aid for aid in dict.fromkeys(annotation_ids) if aid]
+        if not clean_ids:
+            return []
+        placeholders = ",".join("?" for _ in clean_ids)
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id,workspace,target_kind,target_id,address,page,bbox,quote,content,"
+                f"author,color,status,created_at FROM annotations WHERE workspace=? "
+                f"AND id IN ({placeholders})",
+                [workspace, *clean_ids],
+            ).fetchall()
+        by_id = {row["id"]: self._annotation_row(row) for row in rows}
+        return [by_id[aid] for aid in clean_ids if aid in by_id]
 
     def add_annotation(
         self,
@@ -488,31 +537,39 @@ class ResultRecords:
         address: str,
         content: str,
         *,
+        page: int | None = None,
+        bbox: dict | None = None,
         quote: str = "",
         author: str = "用户",
         color: str = "amber",
     ) -> dict:
         self.workspace(workspace)
+        normalized_bbox = self._normalize_bbox(bbox)
         clean_address = address.strip()
+        if not clean_address and page is not None:
+            clean_address = f"page:{page}"
         clean_content = content.strip()
         if not clean_address or not clean_content:
-            raise ValueError("批注地址与内容不能为空")
+            raise ValueError("批注位置与内容不能为空")
         if color not in {"amber", "blue", "green", "rose"}:
             raise ValueError("批注颜色仅支持 amber、blue、green、rose")
         annotation_id = uid()
+        bbox_json = json.dumps(normalized_bbox, ensure_ascii=False) if normalized_bbox else ""
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self._assert_annotation_target(conn, workspace, target_kind, target_id)
             conn.execute(
                 "INSERT INTO annotations "
-                "(id,workspace,target_kind,target_id,address,quote,content,author,color,status) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "(id,workspace,target_kind,target_id,address,page,bbox,quote,content,"
+                "author,color,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     annotation_id,
                     workspace,
                     target_kind,
                     target_id,
                     clean_address[:256],
+                    page,
+                    bbox_json,
                     quote.strip()[:1000],
                     clean_content[:4000],
                     (author.strip() or "用户")[:40],
@@ -521,11 +578,11 @@ class ResultRecords:
                 ),
             )
             row = conn.execute(
-                "SELECT id,workspace,target_kind,target_id,address,quote,content,"
+                "SELECT id,workspace,target_kind,target_id,address,page,bbox,quote,content,"
                 "author,color,status,created_at FROM annotations WHERE workspace=? AND id=?",
                 (workspace, annotation_id),
             ).fetchone()
-        return dict(row)
+        return self._annotation_row(row)
 
     def update_annotation(
         self,
@@ -569,11 +626,11 @@ class ResultRecords:
                     [*params, workspace, annotation_id],
                 )
             updated = conn.execute(
-                "SELECT id,workspace,target_kind,target_id,address,quote,content,"
+                "SELECT id,workspace,target_kind,target_id,address,page,bbox,quote,content,"
                 "author,color,status,created_at FROM annotations WHERE workspace=? AND id=?",
                 (workspace, annotation_id),
             ).fetchone()
-        return dict(updated)
+        return self._annotation_row(updated)
 
     def delete_annotation(self, workspace: str, annotation_id: str) -> None:
         self.workspace(workspace)

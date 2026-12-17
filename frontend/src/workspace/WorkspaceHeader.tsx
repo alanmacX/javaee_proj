@@ -81,7 +81,7 @@ export function WorkspaceHeader({
       </div>
       <div className="topbar-actions">
         {searchAction}
-        {hasTasks && (
+        {hasTasks && (narrowScreen || !inspector) && (
           <button
             className="icon-button"
             aria-label={inspector ? "收起侧边面板" : "展开参考资料与结果"}

@@ -2,6 +2,7 @@ import { ArrowUp, LoaderCircle, Paperclip, Square, X } from "lucide-react";
 import { useLayoutEffect, type RefObject } from "react";
 
 import type { Artifact, Doc, ThinkingMode } from "../api";
+import { GlassSelect } from "../GlassSelect";
 import { DocIcon } from "../library/documentLabels";
 
 type ComposerProps = {
@@ -201,21 +202,26 @@ export function Composer({
               }}
               rows={1}
             />
-            <select
-              className="composer-thinking"
-              aria-label="思考等级"
-              title="思考等级（用于接下来发送的消息）"
-              value={thinkingMode}
-              disabled={sending}
-              onChange={(e) => setThinkingMode(e.target.value as ThinkingMode)}
-            >
-              {thinkingMode === "disabled" && <option value="disabled">思考 · 关闭</option>}
-              <option value="low">思考 · 低</option>
-              <option value="medium">思考 · 中</option>
-              <option value="high">思考 · 高</option>
-              <option value="default">思考 · 默认</option>
-              {thinkingMode === "enabled" && <option value="enabled">思考 · 开启</option>}
-            </select>
+            <div className="composer-thinking-wrap" title="思考等级（用于接下来发送的消息）">
+              <GlassSelect
+                value={thinkingMode}
+                options={[
+                  ...(thinkingMode === "disabled"
+                    ? [{ value: "disabled", label: "思考 · 关闭" }]
+                    : []),
+                  { value: "low", label: "思考 · 低" },
+                  { value: "medium", label: "思考 · 中" },
+                  { value: "high", label: "思考 · 高" },
+                  { value: "default", label: "思考 · 默认" },
+                  ...(thinkingMode === "enabled"
+                    ? [{ value: "enabled", label: "思考 · 开启" }]
+                    : []),
+                ]}
+                onChange={(value) => setThinkingMode(value as ThinkingMode)}
+                label="思考等级"
+                disabled={sending}
+              />
+            </div>
           </div>
           <button
             type="button"

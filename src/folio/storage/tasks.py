@@ -12,7 +12,7 @@ from folio.storage.common import title_preview, uid
 
 def task_request_fingerprint(
     request, template, conversation, clear_template, base_artifact_id, allow_memory,
-    supplementary_document_ids, thinking_mode=None,
+    supplementary_document_ids, thinking_mode=None, annotation_ids=None,
 ):
     fields = [
         request, template, conversation, clear_template, base_artifact_id, allow_memory,
@@ -20,6 +20,8 @@ def task_request_fingerprint(
     ]
     if thinking_mode is not None:
         fields.append(thinking_mode)
+    if annotation_ids:
+        fields.append(sorted(set(annotation_ids)))
     encoded = json.dumps(fields, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return sha256(encoded).hexdigest()
 
@@ -39,12 +41,14 @@ class TaskRecords:
         effective_thinking_mode: str | None = None,
         operation_id: str | None = None,
         supplementary_document_ids: list[str] | None = None,
+        annotation_ids: list[str] | None = None,
     ):
         self.workspace(workspace)
         supplementary = sorted(set(supplementary_document_ids or []))
+        annotations = [aid for aid in dict.fromkeys(annotation_ids or []) if aid]
         fingerprint = task_request_fingerprint(
             request, template, conversation, clear_template, base_artifact_id,
-            allow_memory, supplementary, thinking_mode,
+            allow_memory, supplementary, thinking_mode, annotations,
         )
         if operation_id is not None and (not operation_id.strip() or len(operation_id) > 200):
             raise ValueError("发送操作标识须为 1 至 200 个字符")
@@ -116,10 +120,11 @@ class TaskRecords:
             conn.execute(
                 "INSERT INTO tasks "
                 "(id,workspace,request,template_id,conversation_id,base_artifact_id,allow_memory,"
-                "supplementary_document_ids,thinking_mode,created_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,strftime('%Y-%m-%d %H:%M:%f','now'))",
+                "supplementary_document_ids,annotation_ids,thinking_mode,created_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,strftime('%Y-%m-%d %H:%M:%f','now'))",
                 (task, workspace, request, template, conversation, base_artifact_id, allow_memory,
-                 json.dumps(supplementary), effective_thinking_mode or thinking_mode),
+                 json.dumps(supplementary), json.dumps(annotations),
+                 effective_thinking_mode or thinking_mode),
             )
             if operation_id:
                 conn.execute("INSERT INTO task_operations VALUES (?,?,?,?)",
@@ -163,6 +168,7 @@ class TaskRecords:
         item = dict(row)
         item["result"] = json.loads(item["result"]) if item["result"] else None
         item["supplementary_document_ids"] = json.loads(item["supplementary_document_ids"] or "[]")
+        item["annotation_ids"] = json.loads(item.get("annotation_ids") or "[]")
         return item
 
     def set_task(

@@ -9,6 +9,7 @@ export type MemoryEdit = {
   id?: string;
   label: string;
   value: string;
+  category?: string;
   original?: string;
 };
 
@@ -48,7 +49,11 @@ export function useMemoryEditor(
     if (memoryEdit) {
       void persist(
         "/memories",
-        json("PUT", { label: memoryEdit.label, value: memoryEdit.value }),
+        json("PUT", {
+          label: memoryEdit.label,
+          value: memoryEdit.value,
+          category: memoryEdit.category?.trim() ?? "",
+        }),
         "保存失败",
       );
     }

@@ -346,8 +346,31 @@ export function useConversation({
   }
 
   async function send() {
+    await runSend(draft.trim(), true);
+  }
+
+  async function submitPrompt(
+    instruction: string,
+    options?: {
+      baseArtifactId?: string | null;
+      templateId?: string | null;
+      annotationIds?: string[];
+    },
+  ) {
+    await runSend(instruction.trim(), false, options);
+  }
+
+  async function runSend(
+    instructionText: string,
+    clearDraftAfterSend: boolean,
+    options?: {
+      baseArtifactId?: string | null;
+      templateId?: string | null;
+      annotationIds?: string[];
+    },
+  ) {
     if (
-      !draft.trim() ||
+      !instructionText ||
       sending ||
       loadingTasks ||
       active ||
@@ -376,16 +399,27 @@ export function useConversation({
         setSelected(id);
         setConversations((old) => [conversation, ...old]);
       }
+      const resolvedTemplateId =
+        options && "templateId" in options
+          ? options.templateId ?? ""
+          : templateId;
+      const resolvedBaseArtifactId =
+        options && "baseArtifactId" in options
+          ? options.baseArtifactId ?? null
+          : baseArtifact?.id ?? null;
       const payload = {
-        instruction: draft.trim(),
+        instruction: instructionText,
         ...(thinkingMode ? { thinking_mode: thinkingMode } : {}),
-        template_id: templateId || null,
-        clear_template: !templateId,
+        template_id: resolvedTemplateId || null,
+        clear_template: !resolvedTemplateId,
         conversation_id: id,
-        base_artifact_id: baseArtifact?.id ?? null,
+        base_artifact_id: resolvedBaseArtifactId,
         supplementary_document_ids: supplementaryDocuments
           .map((doc) => doc.id)
           .sort(),
+        ...(options?.annotationIds?.length
+          ? { annotation_ids: options.annotationIds }
+          : {}),
       };
       const fingerprint = JSON.stringify(payload);
       if (pendingSend.current?.fingerprint !== fingerprint) {
@@ -413,13 +447,13 @@ export function useConversation({
             ? {
                 ...item,
                 title: task.conversation_title ?? item.title,
-                template_id: templateId || null,
+                template_id: resolvedTemplateId || null,
               }
             : item,
         ),
       );
       if (!tasks.length) setTitleRequestId(id);
-      setDraft("");
+      if (clearDraftAfterSend) setDraft("");
       pendingSend.current = null;
       setBaseArtifact(null);
       setSupplementaryDocuments([]);
@@ -561,6 +595,7 @@ export function useConversation({
     forgetTemplate,
     publishArtifact,
     send,
+    submitPrompt,
     stop,
     recoveringIds,
     retryRecovery,

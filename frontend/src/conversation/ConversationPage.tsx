@@ -1,6 +1,5 @@
 import type { RefObject } from "react";
 import type { useLibraryActions } from "../library/useLibraryActions";
-import type { MemoryEdit } from "../memories/useMemoryEditor";
 import type { OpenPreview } from "../preview/usePreview";
 import type { Supplement } from "../preview/useSupplement";
 import type { Page } from "../workspace/NavigationRail";
@@ -18,14 +17,13 @@ type Props = {
   conversation: ReturnType<typeof useConversation>;
   resources: Pick<
     ReturnType<typeof useWorkspaceResources>,
-    "templates" | "sources" | "memories"
+    "templates" | "sources" | "memories" | "refresh"
   >;
   library: ReturnType<typeof useLibraryActions>;
   composerRef: RefObject<HTMLTextAreaElement | null>;
   focusComposer: () => void;
   selectTemplate: (id: string, startDraft?: boolean) => void;
   navigate: (page: Page) => void;
-  setMemoryEdit: (edit: MemoryEdit) => void;
   openPreview: OpenPreview;
   continueArtifact: (artifact: Supplement) => void;
 };
@@ -39,7 +37,6 @@ export function ConversationPage({
   focusComposer,
   selectTemplate,
   navigate,
-  setMemoryEdit,
   openPreview,
   continueArtifact,
 }: Props) {
@@ -50,7 +47,6 @@ export function ConversationPage({
     templateId,
     draft,
     setDraft,
-    setTemplateId,
     active,
     stopping,
     sending,
@@ -81,6 +77,8 @@ export function ConversationPage({
               scope={scope}
               tasks={tasks}
               documents={[...templates, ...sources]}
+              memoriesEmpty={memories.length === 0}
+              busy={!!active || sending}
               decide={conversation.decide}
               eventHistory={eventHistory}
               stoppingTaskId={stopping && active ? active.id : undefined}
@@ -90,13 +88,21 @@ export function ConversationPage({
               focusComposer={focusComposer}
               recoveringIds={conversation.recoveringIds}
               retryRecovery={conversation.retryRecovery}
+              onSavedMemories={() => {
+                void resources.refresh();
+              }}
+              onSubmitIntake={(instruction, baseArtifactId, intakeTemplateId) =>
+                conversation.submitPrompt(instruction, {
+                  baseArtifactId,
+                  templateId: intakeTemplateId,
+                })
+              }
             />
           </>
         ) : (
           <Desk
             templates={templates}
             sources={sources}
-            memories={memories}
             uploading={uploading}
             seeding={seeding}
             sending={sending}
@@ -105,15 +111,10 @@ export function ConversationPage({
               selectTemplate(id, true);
               focusComposer();
             }}
-            chooseStarter={(prompt) => {
-              setTemplateId("");
-              setDraft(prompt);
-              focusComposer();
-            }}
             setPage={navigate}
-            setMemoryEdit={setMemoryEdit}
             openPreview={openPreview}
             pickSource={pickSource}
+            onUpload={(files, role) => upload(files, role)}
             seedCampusSamples={seedCampusSamples}
           />
         )}

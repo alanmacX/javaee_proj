@@ -197,21 +197,35 @@ class ConversationRecords:
     def search_memories(self, workspace: str, query: str, limit: int):
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT id,label,value,document_id FROM memories "
-                "WHERE workspace=? AND (instr(casefold(label),?)>0 OR instr(casefold(value),?)>0) "
+                "SELECT id,label,value,category,document_id FROM memories "
+                "WHERE workspace=? AND ("
+                "instr(casefold(label),?)>0 OR "
+                "instr(casefold(value),?)>0 OR "
+                "instr(casefold(category),?)>0"
+                ") "
                 "ORDER BY updated_at DESC,rowid DESC LIMIT ?",
-                (workspace, query, query, limit),
+                (workspace, query, query, query, limit),
             )
             return [dict(row) for row in rows]
 
-    def remember(self, workspace: str, label: str, value: str, *, only_if_absent: bool = False):
+    def remember(
+        self,
+        workspace: str,
+        label: str,
+        value: str,
+        *,
+        category: str = "",
+        only_if_absent: bool = False,
+    ):
+        category = category.strip()
         with self._prepared_document(
             workspace, f"{label}.md", "source", f"{label}：{value}".encode("utf-8")
         ) as prepared:
             with self.connect() as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 old = conn.execute(
-                    "SELECT id,label,value,document_id FROM memories WHERE workspace=? AND label=?",
+                    "SELECT id,label,value,category,document_id "
+                    "FROM memories WHERE workspace=? AND label=?",
                     (workspace, label),
                 ).fetchone()
                 if old and only_if_absent:
@@ -225,14 +239,21 @@ class ConversationRecords:
                         (workspace, old["document_id"]),
                     )
                 conn.execute(
-                    "INSERT INTO memories (id,workspace,label,value,document_id) "
-                    "VALUES (?,?,?,?,?) "
+                    "INSERT INTO memories (id,workspace,label,value,category,document_id) "
+                    "VALUES (?,?,?,?,?,?) "
                     "ON CONFLICT(workspace,label) DO UPDATE SET value=excluded.value, "
-                    "document_id=excluded.document_id,updated_at=CURRENT_TIMESTAMP",
-                    (memory, workspace, label, value, doc["id"]),
+                    "category=excluded.category,document_id=excluded.document_id,"
+                    "updated_at=CURRENT_TIMESTAMP",
+                    (memory, workspace, label, value, category, doc["id"]),
                 )
             prepared["committed"] = True
-        result = {"id": memory, "label": label, "value": value, "document_id": doc["id"]}
+        result = {
+            "id": memory,
+            "label": label,
+            "value": value,
+            "category": category,
+            "document_id": doc["id"],
+        }
         if only_if_absent:
             result["created"] = True
         return result
@@ -397,3 +418,89 @@ class ConversationRecords:
             "artifacts": artifacts_out,
             "documents": documents_out,
         }
+
+    def session_document_groups(self, workspace: str) -> dict:
+        """Group active workspace documents by the sessions that touched or declared them."""
+        self.workspace(workspace)
+        with self.connect() as conn:
+            docs = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT id, name, role, doc_type, summary, created_at "
+                    "FROM documents WHERE workspace=? AND role!='archived' ORDER BY rowid DESC",
+                    (workspace,),
+                ).fetchall()
+            ]
+            doc_map = {doc["id"]: doc for doc in docs}
+            conv_rows = conn.execute(
+                "SELECT c.id, c.title, c.updated_at, c.template_id, "
+                "d.name AS template_name "
+                "FROM conversations c "
+                "LEFT JOIN documents d ON d.workspace=c.workspace AND d.id=c.template_id "
+                "WHERE c.workspace=? ORDER BY c.updated_at DESC, c.rowid DESC",
+                (workspace,),
+            ).fetchall()
+            task_rows = conn.execute(
+                "SELECT id, conversation_id, template_id, supplementary_document_ids "
+                "FROM tasks WHERE workspace=? ORDER BY rowid DESC",
+                (workspace,),
+            ).fetchall()
+            event_rows = conn.execute(
+                "SELECT e.task, e.payload FROM events e "
+                "JOIN tasks t ON t.id=e.task "
+                "WHERE t.workspace=? AND e.kind='tool_end'",
+                (workspace,),
+            ).fetchall()
+
+        task_refs: dict[str, list[str]] = {}
+        for row in event_rows:
+            payload = json.loads(row["payload"] or "{}")
+            refs = [
+                ref["id"]
+                for ref in payload.get("refs", [])
+                if ref.get("kind") == "document" and isinstance(ref.get("id"), str)
+            ]
+            if refs:
+                task_refs.setdefault(row["task"], []).extend(refs)
+
+        tasks_by_conv: dict[str, list] = {}
+        for row in task_rows:
+            if row["conversation_id"]:
+                tasks_by_conv.setdefault(row["conversation_id"], []).append(row)
+
+        assigned_ids: set[str] = set()
+        sessions: list[dict] = []
+        for conv in conv_rows:
+            conv_id = conv["id"]
+            conv_tasks = tasks_by_conv.get(conv_id, [])
+            interest_ids: list[str] = []
+            if conv["template_id"]:
+                interest_ids.append(conv["template_id"])
+            for task in conv_tasks:
+                if task["template_id"]:
+                    interest_ids.append(task["template_id"])
+                supp = json.loads(task["supplementary_document_ids"] or "[]")
+                interest_ids.extend(doc_id for doc_id in supp if isinstance(doc_id, str))
+                interest_ids.extend(task_refs.get(task["id"], []))
+
+            ordered_ids = [
+                doc_id for doc_id in dict.fromkeys(interest_ids) if doc_id in doc_map
+            ]
+            if not ordered_ids and not conv_tasks:
+                continue
+            assigned_ids.update(ordered_ids)
+            sessions.append(
+                {
+                    "id": conv_id,
+                    "title": conv["title"],
+                    "updated_at": conv["updated_at"],
+                    "template_id": conv["template_id"],
+                    "template_name": conv["template_name"],
+                    "task_count": len(conv_tasks),
+                    "document_ids": ordered_ids,
+                    "documents": [doc_map[doc_id] for doc_id in ordered_ids],
+                }
+            )
+
+        unlinked = [doc for doc in docs if doc["id"] not in assigned_ids]
+        return {"sessions": sessions, "unlinked": unlinked}

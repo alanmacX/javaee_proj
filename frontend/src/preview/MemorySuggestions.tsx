@@ -1,6 +1,7 @@
 import { ArrowUpRight, BookmarkPlus, Check, ChevronDown, ChevronUp } from "lucide-react";
 import { useEffect, useState } from "react";
 import { json, type Doc, type Memory, type MemoryCandidate } from "../api";
+import { GlassSelect } from "../GlassSelect";
 import {
   workspaceRequest,
   type WorkspaceScope,
@@ -158,17 +159,15 @@ export function MemorySuggestions({
               </button>
             ) : (
               <>
-                <select
-                  aria-label="选择要继续填写的表格"
+                <GlassSelect
+                  label="选择要继续填写的表格"
                   value={activeTemplateId}
-                  onChange={(event) => setNextTemplateId(event.target.value)}
-                >
-                  {otherTemplates.map((doc) => (
-                    <option key={doc.id} value={doc.id}>
-                      {doc.name}
-                    </option>
-                  ))}
-                </select>
+                  options={otherTemplates.map((doc) => ({
+                    value: doc.id,
+                    label: doc.name,
+                  }))}
+                  onChange={setNextTemplateId}
+                />
                 <button
                   type="button"
                   className="memory-cross-btn"

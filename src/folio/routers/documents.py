@@ -13,6 +13,7 @@ from folio.services.classification import submit_classification as enqueue_class
 from folio.services.documents import (
     annotation_export_file,
     export_target_annotations,
+    list_session_document_groups,
     read_document_page,
     render_target_page_file,
     render_target_pages,
@@ -36,7 +37,9 @@ class RoleUpdateInput(BaseModel):
 class AnnotationCreateInput(BaseModel):
     target_kind: Literal["document", "artifact"] = "document"
     target_id: str = Field(min_length=1, max_length=128)
-    address: str = Field(min_length=1, max_length=256)
+    address: str = Field(default="", max_length=256)
+    page: int | None = Field(default=None, ge=1)
+    bbox: dict[str, float] | None = None
     content: str = Field(min_length=1, max_length=4000)
     quote: str = Field(default="", max_length=1000)
     color: Literal["amber", "blue", "green", "rose"] = "amber"
@@ -57,6 +60,11 @@ class AnnotationExportInput(BaseModel):
 def list_documents(workspace: str, runtime: RuntimeDep):
     runtime.store.workspace(workspace)
     return runtime.store.documents(workspace)
+
+
+@router.get("/documents/sessions")
+def list_documents_by_session(workspace: str, runtime: RuntimeDep):
+    return list_session_document_groups(runtime.store, workspace)
 
 
 @router.post("/documents", status_code=201)
@@ -237,6 +245,8 @@ def create_annotation(workspace: str, body: AnnotationCreateInput, runtime: Runt
         body.target_id,
         body.address,
         body.content,
+        page=body.page,
+        bbox=body.bbox,
         quote=body.quote,
         color=body.color,
     )

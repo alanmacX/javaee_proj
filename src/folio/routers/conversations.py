@@ -11,6 +11,7 @@ router = APIRouter(prefix="/api/workspaces/{workspace}")
 class MemoryInput(BaseModel):
     label: str = Field(min_length=1, max_length=80)
     value: str = Field(min_length=1, max_length=4000)
+    category: str = Field(default="", max_length=40)
 
 
 @router.get("/conversations")
@@ -62,7 +63,9 @@ def memories(workspace: str, runtime: RuntimeDep):
 def remember(workspace: str, body: MemoryInput, runtime: RuntimeDep):
     if not body.label.strip() or not body.value.strip():
         raise ValueError("请填写标题和具体内容")
-    return runtime.store.remember(workspace, body.label.strip(), body.value.strip())
+    return runtime.store.remember(
+        workspace, body.label.strip(), body.value.strip(), category=body.category.strip()
+    )
 
 
 @router.delete("/memories/{memory_id}")

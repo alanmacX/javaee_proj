@@ -1,112 +1,115 @@
-import {
-  Check,
-  ChevronRight,
-  FileSpreadsheet,
-  PenLine,
-  Sparkles,
-} from "lucide-react";
+import { Check, ChevronRight, Sparkles, Upload } from "lucide-react";
+import { useMemo, useState, type DragEvent } from "react";
 
-import type { Doc, Memory } from "../api";
+import type { Doc } from "../api";
 import { DocBadge } from "../library/documentLabels";
-import type { MemoryEdit } from "../memories/useMemoryEditor";
 import type { OpenPreview } from "../preview/usePreview";
 import type { Page } from "../workspace/NavigationRail";
 
 type DeskProps = {
   templates: Doc[];
   sources: Doc[];
-  memories: Memory[];
   uploading: boolean;
   seeding: boolean;
   sending: boolean;
   templateId: string;
   selectTemplate: (id: string) => void;
-  chooseStarter: (prompt: string) => void;
   setPage: (page: Page) => void;
-  setMemoryEdit: (memory: MemoryEdit) => void;
   openPreview: OpenPreview;
   pickSource: () => void;
+  onUpload: (files: FileList, role: "source") => void;
   seedCampusSamples: () => void;
 };
-
-const starters = [
-  {
-    label: "汇总成绩与奖项",
-    Icon: FileSpreadsheet,
-    tone: "sheet",
-    prompt:
-      "汇总团队成员的学号、班级、核心课成绩、竞赛奖项和电话，生成一张 Excel 表",
-  },
-  {
-    label: "提取项目信息",
-    Icon: Sparkles,
-    tone: "note",
-    prompt: "提取大创项目的名称、编号、级别、指导教师、经费和获奖证书编号",
-  },
-  {
-    label: "排版报告格式",
-    Icon: PenLine,
-    tone: "word",
-    prompt:
-      "为指定的 Word 报告排版，标题黑体三号居中，正文宋体小四、1.5 倍行距、首行缩进 2 字符",
-  },
-];
 
 export function Desk({
   templates,
   sources,
-  memories,
   uploading,
   seeding,
   sending,
   templateId,
   selectTemplate,
-  chooseStarter,
   setPage,
-  setMemoryEdit,
   openPreview,
   pickSource,
+  onUpload,
   seedCampusSamples,
 }: DeskProps) {
+  const [dragging, setDragging] = useState(false);
   const canUpload = !uploading && !sending;
-  const shownTemplates = templates.slice(0, 2);
-  const recent = [
-    ...shownTemplates,
-    ...sources.slice(0, 5 - shownTemplates.length),
-  ];
   const total = templates.length + sources.length;
-  const unread = total - recent.length;
+
+  // Dynamic suggest list: active template first, then other templates, then newest sources.
+  const suggested = useMemo(() => {
+    const orderedTemplates = [...templates].sort((a, b) => {
+      if (a.id === templateId) return -1;
+      if (b.id === templateId) return 1;
+      return 0;
+    });
+    const pickTemplates = orderedTemplates.slice(0, 3);
+    const pickSources = sources.slice(0, 6 - pickTemplates.length);
+    return [...pickTemplates, ...pickSources];
+  }, [templates, sources, templateId]);
+
+  const unread = Math.max(0, total - suggested.length);
+
+  function onDragOver(event: DragEvent<HTMLElement>) {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = canUpload ? "copy" : "none";
+    if (canUpload) setDragging(true);
+  }
+
+  function onDrop(event: DragEvent<HTMLElement>) {
+    const { files } = event.dataTransfer;
+    if (!files.length) return;
+    event.preventDefault();
+    setDragging(false);
+    if (canUpload) onUpload(files, "source");
+  }
+
   return (
-    <div className="personal-desk">
+    <div
+      className={`personal-desk personal-desk-compact${dragging ? " desk-dragging" : ""}`}
+      onDragOver={onDragOver}
+      onDragLeave={() => setDragging(false)}
+      onDrop={onDrop}
+    >
       <section
-        className="desk-panel desk-library"
-        aria-labelledby="desk-library-title"
+        className="desk-panel desk-library desk-suggest-only"
+        aria-labelledby="desk-suggest-title"
       >
         <div className="desk-heading">
-          <h2 id="desk-library-title">
-            资料库 <span>{total}</span>
-          </h2>
-          <button aria-label="管理资料库" onClick={() => setPage("documents")}>
-            管理
+          <div className="desk-suggest-heading">
+            <Sparkles className="icon-sm" aria-hidden="true" />
+            <h2 id="desk-suggest-title">
+              推荐文件 <span>{total}</span>
+            </h2>
+          </div>
+          <button type="button" aria-label="打开全部资料库" onClick={() => setPage("documents")}>
+            全部资料库 <ChevronRight className="icon-sm" />
           </button>
         </div>
-        {recent.length ? (
+        <p className="desk-suggest-hint">
+          点选待填表格或参考资料即可带入本轮对话，也可以直接将本地文件拖拽到这里。
+        </p>
+        {suggested.length ? (
           <div className="desk-source-list">
-            {recent.map((doc) => {
+            {suggested.map((doc) => {
               const isTemplate = doc.role === "template";
               const selected = isTemplate && templateId === doc.id;
-              const preview = () =>
-                openPreview({ kind: "document", id: doc.id });
+              const preview = () => openPreview({ kind: "document", id: doc.id });
               return (
                 <div
                   key={doc.id}
                   className={`desk-file${selected ? " chosen" : ""}`}
                 >
                   <button
+                    type="button"
                     className="desk-file-main"
-                    title={doc.name}
+                    title={doc.summary || doc.name}
                     aria-pressed={isTemplate ? selected : undefined}
-                    aria-label={isTemplate ? `选用 ${doc.name}` : undefined}
+                    aria-label={isTemplate ? `选用 ${doc.name}` : `预览 ${doc.name}`}
                     disabled={isTemplate && sending}
                     onClick={
                       isTemplate
@@ -121,19 +124,16 @@ export function Desk({
                     {selected ? (
                       <Check className="icon-sm" aria-hidden="true" />
                     ) : (
-                      <small
-                        className="desk-source-tag"
-                        title={doc.doc_type || undefined}
-                      >
+                      <small className="desk-source-tag" title={doc.doc_type || undefined}>
                         {isTemplate
-                          ? "模板"
-                          : doc.doc_type ||
-                            doc.name.split(".").at(-1)?.toUpperCase()}
+                          ? "待填表格"
+                          : doc.doc_type || doc.name.split(".").at(-1)?.toUpperCase()}
                       </small>
                     )}
                   </button>
                   {isTemplate && (
                     <button
+                      type="button"
                       className="desk-file-preview"
                       aria-label={`预览 ${doc.name}`}
                       onClick={preview}
@@ -146,26 +146,32 @@ export function Desk({
             })}
             {unread > 0 && (
               <button
+                type="button"
                 className="desk-more"
                 onClick={() => setPage("documents")}
               >
-                查看其余 {unread} 份文件 <ChevronRight className="icon-sm" />
+                去资料库浏览其余 {unread} 份文件 <ChevronRight className="icon-sm" />
               </button>
             )}
           </div>
         ) : (
-          <p className="desk-empty-copy">暂无文件</p>
+          <p className="desk-empty-copy">
+            资料库还没有文件，拖入本地资料/表格或点击下方按钮上传即可开始。
+          </p>
         )}
         <div className="desk-source-actions">
           <button
+            type="button"
             className="desk-add"
             disabled={!canUpload}
             onClick={pickSource}
           >
+            <Upload className="icon-sm" />
             上传资料
           </button>
           {!total && (
             <button
+              type="button"
               className="desk-add"
               disabled={seeding || !canUpload}
               onClick={seedCampusSamples}
@@ -175,73 +181,7 @@ export function Desk({
           )}
         </div>
       </section>
-      <div className="desk-aside">
-        <section className="desk-panel" aria-labelledby="desk-memory-title">
-          <div className="desk-heading">
-            <h2 id="desk-memory-title">
-              常用信息 <span>{memories.length}</span>
-            </h2>
-            <button
-              aria-label="管理常用信息"
-              onClick={() => setPage("memories")}
-            >
-              管理
-            </button>
-          </div>
-          {memories.length ? (
-            <div className="desk-memory-items">
-              {memories.slice(0, 2).map((memory) => (
-                <button
-                  key={memory.id}
-                  className="desk-memory-item"
-                  onClick={() =>
-                    setMemoryEdit({
-                      id: memory.id,
-                      label: memory.label,
-                      value: memory.value,
-                      original: memory.label,
-                    })
-                  }
-                >
-                  <strong>{memory.label}</strong>
-                  <span>{memory.value}</span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <>
-              <p className="desk-empty-copy">暂无常用信息</p>
-              <button
-                className="desk-add"
-                onClick={() => setMemoryEdit({ label: "", value: "" })}
-              >
-                添加常用信息
-              </button>
-            </>
-          )}
-        </section>
-        <section className="desk-panel" aria-labelledby="desk-shortcuts-title">
-          <div className="desk-heading">
-            <h2 id="desk-shortcuts-title">快捷指令</h2>
-          </div>
-          <div className="desk-quick-links">
-            {starters.map(({ label, Icon, tone, prompt }) => (
-              <button
-                key={label}
-                className="desk-other"
-                disabled={sending}
-                onClick={() => chooseStarter(prompt)}
-              >
-                <span className={`chip-icon tone-${tone}`}>
-                  <Icon className="icon-sm" />
-                </span>
-                <span>{label}</span>
-                <ChevronRight className="icon-sm" aria-hidden="true" />
-              </button>
-            ))}
-          </div>
-        </section>
-      </div>
     </div>
   );
 }
+

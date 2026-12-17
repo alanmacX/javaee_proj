@@ -385,9 +385,20 @@ def register_tools(ops, actor: str):
         )
 
     @tool
-    def remember_user_fact(label: str, value: str) -> dict:
-        """Propose one durable fact or preference for review. A proposal is not a save."""
-        return execute("remember_user_fact", ops.remember, label, value, summary="建议保存常用信息")
+    def remember_user_fact(label: str, value: str, category: str = "") -> dict:
+        """Propose one durable fact or preference for review.
+
+        Set category to a concise semantic group (e.g. '个人身份', '联系方式',
+        '项目信息', '财务收款'). A proposal is not a save.
+        """
+        return execute(
+            "remember_user_fact",
+            ops.remember,
+            label,
+            value,
+            category,
+            summary="建议保存常用信息",
+        )
 
     registered = [
         list_documents,

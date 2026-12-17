@@ -9,6 +9,7 @@ import { ArtifactRow } from "../preview/ArtifactRow";
 import { ArtifactAwareLink } from "../preview/ArtifactDownloads";
 import type { OpenPreview } from "../preview/usePreview";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
+import { IntakeQuestionnaire } from "./IntakeQuestionnaire";
 import { MemoryDecisionCard } from "./TaskDecisions";
 import { TaskActivity } from "./TaskActivity";
 import { running, type TaskEventHistory } from "./taskEvents";
@@ -57,6 +58,8 @@ type TurnsProps = {
   scope: WorkspaceScope;
   tasks: Task[];
   documents: Doc[];
+  memoriesEmpty: boolean;
+  busy: boolean;
   eventHistory: Record<string, TaskEventHistory>;
   stoppingTaskId?: string;
   openPreview: OpenPreview;
@@ -66,12 +69,20 @@ type TurnsProps = {
   recoveringIds: string[];
   retryRecovery: (taskId: string) => void;
   decide: (taskId: string, kind: "memory", id: number, approved: boolean) => Promise<void>;
+  onSavedMemories: () => void;
+  onSubmitIntake: (
+    instruction: string,
+    baseArtifactId?: string | null,
+    templateId?: string | null,
+  ) => Promise<void>;
 };
 
 export function Turns({
   scope,
   tasks,
   documents,
+  memoriesEmpty,
+  busy,
   eventHistory,
   stoppingTaskId,
   openPreview,
@@ -81,6 +92,8 @@ export function Turns({
   recoveringIds,
   retryRecovery,
   decide,
+  onSavedMemories,
+  onSubmitIntake,
 }: TurnsProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const latestTask = tasks.at(-1);
@@ -208,6 +221,17 @@ export function Turns({
                 </div>
               );
             })}
+            {task.id === latestTask?.id && !busy && (
+              <IntakeQuestionnaire
+                key={`intake-${task.id}`}
+                scope={scope}
+                task={task}
+                memoriesEmpty={memoriesEmpty}
+                busy={busy}
+                onSavedMemories={onSavedMemories}
+                onSubmit={onSubmitIntake}
+              />
+            )}
           </article>
         );
       })}

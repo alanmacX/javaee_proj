@@ -10,6 +10,7 @@ from langgraph.types import Command
 from folio.agent import build_agent
 from folio.config import Settings, ThinkingMode
 from folio.errors import ConversationBusy, NotFoundError
+from folio.services.documents import annotation_visual_blocks
 from folio.services.runtime import Runtime, TaskCancellation, TaskCancelled
 from folio.services.task_completion import (
     PREPARE_RETRY_SECONDS,
@@ -70,6 +71,7 @@ def submit_task(
     thinking_mode: ThinkingMode | None = None,
     operation_id: str | None = None,
     supplementary_document_ids: list[str] | None = None,
+    annotation_ids: list[str] | None = None,
 ):
     store = runtime.store
     cancellation = TaskCancellation()
@@ -79,6 +81,7 @@ def submit_task(
             workspace, instruction, template_id, conversation_id, clear_template,
             base_artifact_id=base_artifact_id, allow_memory=allow_memory,
             operation_id=operation_id, supplementary_document_ids=supplementary_document_ids,
+            annotation_ids=annotation_ids,
             thinking_mode=thinking_mode, effective_thinking_mode=settings.thinking_mode,
         )
         logger.info(
@@ -92,7 +95,7 @@ def submit_task(
     with runtime.provider.task_snapshot() as settings:
         fingerprint = task_request_fingerprint(
             instruction, template_id, conversation_id, clear_template, base_artifact_id,
-            allow_memory, supplementary_document_ids, thinking_mode,
+            allow_memory, supplementary_document_ids, thinking_mode, annotation_ids,
         )
         if existing := store.replayed_task(workspace, operation_id, fingerprint):
             return existing
@@ -200,7 +203,7 @@ def _execute_task(store, task, settings, model, cancellation, connection, *, res
         context["selected_base_artifact_id"] = task["base_artifact_id"]
     context["supplementary_document_ids"] = task.get("supplementary_document_ids") or []
     context["confirmed_memories"] = [
-        {key: memory[key] for key in ("label", "value", "document_id")}
+        {key: memory[key] for key in ("label", "value", "category", "document_id")}
         for memory in store.memories(workspace)
     ]
     checkpointer = _TaskCheckpointer(connection)
@@ -217,40 +220,76 @@ def _execute_task(store, task, settings, model, cancellation, connection, *, res
         "recursion_limit": settings.max_steps,
     }
     cancellation.check()
-    entry = Command(resume=True) if resume else {
-        "messages": [{"role": "user", "content": task["request"]}]
-    }
-    with closing(
-        agent.stream(
-            entry,
-            config,
-            stream_mode="updates",
-            subgraphs=True,
-        )
-    ) as updates:
-        for namespace, update in updates:
-            cancellation.check()
-            for payload in update.values():
-                if not isinstance(payload, dict):
-                    continue
-                for message in payload.get("messages", []):
-                    if message.type == "ai":
-                        if usage := _message_usage(message):
-                            store.event(workspace, task_id, "usage", usage)
-                        if not namespace and (
-                            summary := provider_public_summary(message, settings)
-                        ):
-                            store.event(
-                                workspace, task_id, "model_summary", {"public_summary": summary}
-                            )
-                        if not namespace and (text := message.text.strip()):
-                            store.event(workspace, task_id, "assistant_message", {"text": text})
-                        for call in message.tool_calls:
-                            if call["name"] == "task":
-                                store.event(workspace, task_id, "delegation", {
-                                    "subagent_type": call["args"].get("subagent_type", ""),
-                                    "summary": "委派核对资料或待填表格",
-                                })
+    ann_ids = task.get("annotation_ids") or []
+    user_content: str | list[dict] = task["request"]
+    fallback_text = ""
+    has_images = False
+    if not resume and ann_ids:
+        visual_blocks, fallback_text = annotation_visual_blocks(store, workspace, ann_ids)
+        has_images = any(block.get("type") == "image_url" for block in visual_blocks)
+        if visual_blocks:
+            user_content = [{"type": "text", "text": task["request"]}, *visual_blocks]
+
+    def _run_stream(content_payload):
+        entry = Command(resume=True) if resume else {
+            "messages": [{"role": "user", "content": content_payload}]
+        }
+        with closing(
+            agent.stream(
+                entry,
+                config,
+                stream_mode="updates",
+                subgraphs=True,
+            )
+        ) as updates:
+            for namespace, update in updates:
+                cancellation.check()
+                for payload in update.values():
+                    if not isinstance(payload, dict):
+                        continue
+                    for message in payload.get("messages", []):
+                        if message.type == "ai":
+                            if usage := _message_usage(message):
+                                store.event(workspace, task_id, "usage", usage)
+                            if not namespace and (
+                                summary := provider_public_summary(message, settings)
+                            ):
+                                store.event(
+                                    workspace, task_id, "model_summary", {"public_summary": summary}
+                                )
+                            if not namespace and (text := message.text.strip()):
+                                store.event(workspace, task_id, "assistant_message", {"text": text})
+                            for call in message.tool_calls:
+                                if call["name"] == "task":
+                                    store.event(workspace, task_id, "delegation", {
+                                        "subagent_type": call["args"].get("subagent_type", ""),
+                                        "summary": "委派核对资料或待填表格",
+                                    })
+
+    try:
+        _run_stream(user_content)
+    except Exception as exc:
+        msg = str(exc).lower()
+        code = getattr(exc, "status_code", None)
+        if (
+            not resume
+            and has_images
+            and code in (400, 422)
+            and any(k in msg for k in ("image", "vision", "multimodal", "content"))
+        ):
+            logger.warning(
+                "当前模型不支持多模态图片，回退为批注坐标文本继续执行 workspace=%s task_id=%s",
+                workspace,
+                task_id,
+            )
+            text_only = (
+                f"{task['request']}\n\n{fallback_text}"
+                if fallback_text
+                else task["request"]
+            )
+            _run_stream(text_only)
+        else:
+            raise
     cancellation.check()
     snapshot = agent.get_state(config)
     if snapshot.interrupts:
@@ -371,6 +410,12 @@ def run_task(
             store, workspace, task_id, status=status,
             result=result, error=error, duration_ms=elapsed_ms,
         )
+        if status == "completed" and task.get("annotation_ids"):
+            for ann_id in task["annotation_ids"]:
+                try:
+                    store.update_annotation(workspace, ann_id, status="resolved")
+                except NotFoundError:
+                    pass
         try:
             finished = store.task(workspace, task_id)
             status = finished["status"]

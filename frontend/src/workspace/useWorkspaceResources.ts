@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Conversation, Doc, ExtractionRecord, Memory } from "../api";
+import type {
+  Conversation,
+  Doc,
+  ExtractionRecord,
+  Memory,
+  SessionDocumentGroupsResponse,
+} from "../api";
 import { workspaceRequest, type WorkspaceScope } from "./useWorkspaceDirectory";
 
 export function useWorkspaceResources(
@@ -9,6 +15,8 @@ export function useWorkspaceResources(
   const [docs, setDocs] = useState<Doc[]>([]);
   const [memories, setMemories] = useState<Memory[]>([]);
   const [extractions, setExtractions] = useState<ExtractionRecord[]>([]);
+  const [sessionGroups, setSessionGroups] =
+    useState<SessionDocumentGroupsResponse>({ sessions: [], unlinked: [] });
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [loading, setLoading] = useState(true);
   const revision = useRef(0);
@@ -16,10 +24,15 @@ export function useWorkspaceResources(
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const requested = ++revision.current;
-    const [documents, facts, extracted] = await Promise.all([
+    const [documents, facts, extracted, groups] = await Promise.all([
       workspaceRequest<Doc[]>(scope, "/documents", { signal }),
       workspaceRequest<Memory[]>(scope, "/memories", { signal }),
       workspaceRequest<ExtractionRecord[]>(scope, "/extractions", { signal }),
+      workspaceRequest<SessionDocumentGroupsResponse>(
+        scope,
+        "/documents/sessions",
+        { signal },
+      ),
     ]);
     if (scope.signal.aborted || signal?.aborted || requested < applied.current)
       return;
@@ -27,6 +40,7 @@ export function useWorkspaceResources(
     setDocs(documents);
     setMemories(facts);
     setExtractions(extracted);
+    setSessionGroups(groups);
   }, [scope]);
 
   useEffect(() => {
@@ -52,6 +66,7 @@ export function useWorkspaceResources(
     docs,
     memories,
     extractions,
+    sessionGroups,
     conversations,
     setConversations,
     loading,

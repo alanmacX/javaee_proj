@@ -6,6 +6,21 @@ export type Doc = {
   doc_type?: string;
   data_types?: string[];
   summary?: string;
+  created_at?: string;
+};
+export type SessionDocumentGroup = {
+  id: string;
+  title: string;
+  updated_at?: string;
+  template_id?: string | null;
+  template_name?: string | null;
+  task_count: number;
+  document_ids: string[];
+  documents: Doc[];
+};
+export type SessionDocumentGroupsResponse = {
+  sessions: SessionDocumentGroup[];
+  unlinked: Doc[];
 };
 export type Citation = {
   document_id: string;
@@ -102,7 +117,7 @@ export type SessionConfirmation = {
   id: number;
   sessions: { id: string; title: string; task_count: number; artifact_names: string[] }[];
 };
-export type MemorySuggestion = { id: number; label: string; value: string };
+export type MemorySuggestion = { id: number; label: string; value: string; category?: string };
 export type Task = {
   thinking_mode?: ThinkingMode | null;
   id: string;
@@ -120,12 +135,20 @@ export type Task = {
   duration_ms?: number | null;
 };
 export type AnnotationColor = "amber" | "blue" | "green" | "rose";
+export type AnnotationBBox = {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+};
 export type AnnotationItem = {
   id: string;
   workspace: string;
   target_kind: "document" | "artifact";
   target_id: string;
   address: string;
+  page?: number | null;
+  bbox?: AnnotationBBox | null;
   quote: string;
   content: string;
   author: string;
@@ -159,6 +182,7 @@ export type Memory = {
   id: string;
   label: string;
   value: string;
+  category?: string;
   document_id: string;
 };
 export type ExtractionRecord = {

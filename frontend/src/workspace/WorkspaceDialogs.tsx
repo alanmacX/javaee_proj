@@ -76,7 +76,17 @@ export function WorkspaceDialogs({
         <SupplementDialog {...supplement} supplement={supplement.supplement} />
       )}
       {memory.memoryEdit && (
-        <MemoryDialog {...memory} memoryEdit={memory.memoryEdit} />
+        <MemoryDialog
+          {...memory}
+          memoryEdit={memory.memoryEdit}
+          categories={[
+            ...new Set(
+              previewProps.memories
+                .map((item) => item.category?.trim() || "")
+                .filter(Boolean),
+            ),
+          ]}
+        />
       )}
       {target && !supplement.supplement && (
         <PreviewDialog

@@ -1,6 +1,6 @@
 import { Check } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { json, type Conversation, type Provider } from "../api";
+import { json, type AnnotationItem, type Conversation, type Provider } from "../api";
 import { ConversationPage } from "../conversation/ConversationPage";
 import { useConversation } from "../conversation/useConversation";
 import { LibraryPage } from "../library/LibraryPage";
@@ -79,6 +79,8 @@ export function WorkspaceView({
   const [inspectorArtifact, setInspectorArtifact] = useState<Target | null>(
     null,
   );
+  const [inspectorExpanded, setInspectorExpanded] = useState(false);
+  const [inspectorWidth, setInspectorWidth] = useState<number | null>(null);
   const [focusRequest, setFocusRequest] = useState(0);
   const handledFocus = useRef(0);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -152,8 +154,46 @@ export function WorkspaceView({
   function returnToComposer() {
     closePreview();
     setInspector(false);
+    setInspectorExpanded(false);
     navigate("agent");
     focusComposer();
+  }
+
+  function previewInWorkspace(nextTarget: Target) {
+    if (page === "agent" && inspectorDocked) {
+      setInspector(true);
+      setInspectorArtifact(nextTarget);
+      return;
+    }
+    openPreview(nextTarget);
+  }
+
+  function handleRunAnnotations(
+    items: AnnotationItem[],
+    annTarget: Target,
+    targetName: string,
+  ) {
+    if (!items.length || conversation.sending || !!conversation.active) return;
+    setInspectorExpanded(false);
+    const lines = items.map((item, idx) => {
+      const pageLabel = item.page ? `第 ${item.page} 页` : item.address;
+      return `${idx + 1}. [${pageLabel}] ${item.content}`;
+    });
+    const instruction =
+      items.length === 1
+        ? `请结合我框选标注的「${targetName}」（${items[0].page ? `第 ${items[0].page} 页` : items[0].address}）视觉定位图，按批注意见核对并修改对应位置：\n- ${items[0].content}`
+        : `请结合我框选标注的「${targetName}」多处视觉定位图，按以下批注意见逐一核对并修改：\n${lines.join("\n")}`;
+    const doc = resources.docs.find((d) => d.id === annTarget.id);
+    void conversation.submitPrompt(instruction, {
+      baseArtifactId:
+        annTarget.kind === "artifact"
+          ? annTarget.id
+          : conversation.baseArtifact?.id ?? null,
+      templateId:
+        conversation.templateId ||
+        (doc?.role === "template" ? doc.id : null),
+      annotationIds: items.map((item) => item.id),
+    });
   }
 
   function selectTemplate(id: string, startDraft = true) {
@@ -265,6 +305,7 @@ export function WorkspaceView({
     conversation.selectConversation(session);
     setInspectorTab("sources");
     setInspectorArtifact(null);
+    setInspectorExpanded(false);
     if (!session) focusComposer();
   }
 
@@ -283,6 +324,7 @@ export function WorkspaceView({
     prepareNavigation() {
       setSidebarOpen(false);
       setInspector(false);
+      setInspectorExpanded(false);
       removal.cancelRemoval();
       library.removal.cancelRemoval();
       memory.setMemoryEdit(null);
@@ -299,6 +341,12 @@ export function WorkspaceView({
   }
 
   const hasTasks = conversation.tasks.length > 0;
+  const effectiveExpanded =
+    page === "agent" &&
+    inspectorDocked &&
+    inspector &&
+    !!inspectorArtifact &&
+    inspectorExpanded;
   const currentWorkspaceName =
     workspaces.find((item) => item.id === scope.id)?.name || "空间";
   const searchAction = <SpotlightTrigger onClick={spotlight.show} />;
@@ -313,7 +361,7 @@ export function WorkspaceView({
       sending={conversation.sending}
       uploading={library.uploading}
       narrowScreen={narrowScreen}
-      sidebarCollapsed={sidebarCollapsed}
+      sidebarCollapsed={sidebarCollapsed || effectiveExpanded}
       setSidebarOpen={setSidebarOpen}
       setSidebarCollapsed={setSidebarCollapsed}
       newConversation={() => openConversation()}
@@ -331,15 +379,22 @@ export function WorkspaceView({
       scope={scope}
       drafts={artifactDrafts}
       onFill={(check, placeholder) => {
-        setInspector(false);
-        if (supportsArtifactEditing(check.name))
-          openPreview({
+        if (supportsArtifactEditing(check.name)) {
+          const fillTarget: Target = {
             kind: "artifact",
             id: check.id,
             address: placeholder.address,
             slot_index: placeholder.slot_index,
-          });
-        else
+          };
+          if (page === "agent" && inspectorDocked) {
+            setInspector(true);
+            setInspectorArtifact(fillTarget);
+          } else {
+            setInspector(false);
+            openPreview(fillTarget);
+          }
+        } else {
+          setInspector(false);
           supplement.continueArtifact({
             id: check.id,
             name: check.name,
@@ -351,6 +406,7 @@ export function WorkspaceView({
               ),
             },
           });
+        }
       }}
     >
       <input
@@ -380,11 +436,11 @@ export function WorkspaceView({
           )
         : sidebar}
 
-      <main className="main">
+      <main className={`main${effectiveExpanded ? " main-collapsed" : ""}`}>
         {page === "agent" && (
           <WorkspaceHeader
             narrowScreen={narrowScreen}
-            sidebarCollapsed={sidebarCollapsed}
+            sidebarCollapsed={sidebarCollapsed || effectiveExpanded}
             selected={conversation.selected}
             currentTitle={conversation.currentTitle}
             currentWorkspaceName={currentWorkspaceName}
@@ -419,8 +475,7 @@ export function WorkspaceView({
             focusComposer={focusComposer}
             selectTemplate={selectTemplate}
             navigate={navigate}
-            setMemoryEdit={memory.setMemoryEdit}
-            openPreview={openPreview}
+            openPreview={previewInWorkspace}
             continueArtifact={continueArtifact}
           />
         ) : page === "settings" ? (
@@ -446,6 +501,7 @@ export function WorkspaceView({
             templates={resources.templates}
             sources={resources.sources}
             extractions={resources.extractions}
+            sessionGroups={resources.sessionGroups}
             memoryDocuments={resources.memoryDocuments}
             uploading={library.uploading}
             seeding={library.seeding}
@@ -475,6 +531,10 @@ export function WorkspaceView({
       {page === "agent" && inspector && (inspectorDocked || !modalOpen) && (
         <Inspector
           docked={inspectorDocked}
+          expanded={effectiveExpanded}
+          setExpanded={setInspectorExpanded}
+          customWidth={inspectorWidth}
+          onResize={setInspectorWidth}
           scope={scope}
           docs={resources.docs}
           sources={resources.sources}
@@ -483,13 +543,17 @@ export function WorkspaceView({
           templateId={conversation.templateId}
           inspectorTab={inspectorTab}
           setInspectorTab={setInspectorTab}
-          setInspector={setInspector}
+          setInspector={(open) => {
+            if (!open) setInspectorExpanded(false);
+            setInspector(open);
+          }}
           openPreview={openPreview}
           artifactTarget={inspectorArtifact}
           setArtifactTarget={setInspectorArtifact}
           artifactReview={artifactReview}
           artifactDrafts={artifactDrafts}
           continueArtifact={continueArtifact}
+          onRunAnnotations={handleRunAnnotations}
         />
       )}
       {notice && (

@@ -1,5 +1,5 @@
 import { LoaderCircle, Trash2, X } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 
 import { ConfirmDialog } from "../ConfirmDialog";
 import { Sheet } from "../Sheet";
@@ -9,6 +9,7 @@ const memoryPageAction = ".memory-page .heading-actions .primary";
 
 export function MemoryDialog({
   memoryEdit,
+  categories = [],
   memorySaving,
   memoryError,
   clearMemoryError,
@@ -17,6 +18,7 @@ export function MemoryDialog({
   saveMemory,
 }: {
   memoryEdit: MemoryEdit;
+  categories?: string[];
   memorySaving: boolean;
   memoryError: string;
   clearMemoryError: () => void;
@@ -25,6 +27,7 @@ export function MemoryDialog({
   saveMemory: (event: FormEvent) => void;
 }) {
   const [confirmingRemoval, setConfirmingRemoval] = useState(false);
+  const categoryListId = useId();
   const title = memoryEdit.id ? "编辑常用信息" : "添加常用信息";
 
   return (
@@ -68,6 +71,26 @@ export function MemoryDialog({
                   setMemoryEdit({ ...memoryEdit, label: e.target.value })
                 }
               />
+            </label>
+            <label>
+              分组（可选）
+              <input
+                disabled={memorySaving}
+                maxLength={40}
+                list={categories.length ? categoryListId : undefined}
+                placeholder="如：个人身份、联系方式、项目信息、财务收款"
+                value={memoryEdit.category ?? ""}
+                onChange={(e) =>
+                  setMemoryEdit({ ...memoryEdit, category: e.target.value })
+                }
+              />
+              {categories.length > 0 && (
+                <datalist id={categoryListId}>
+                  {categories.map((cat) => (
+                    <option key={cat} value={cat} />
+                  ))}
+                </datalist>
+              )}
             </label>
             <label>
               内容

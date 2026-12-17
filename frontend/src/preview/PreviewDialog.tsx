@@ -13,7 +13,7 @@ import { MarkdownPreview } from "./MarkdownPreview";
 import { MemorySuggestions } from "./MemorySuggestions";
 import { CiteBar, formatCiteText, type CiteSelection } from "./CiteBar";
 import { PreviewPagination } from "./PreviewPagination";
-import { AnnotationDrawer, RenderedPagesView } from "./VisualAnnotationPanel";
+import { RenderedPagesView, TextAnnotationBar } from "./VisualAnnotationPanel";
 import {
   supportsArtifactEditing,
   useArtifactEditing,
@@ -63,8 +63,8 @@ export function PreviewDialog({
     "original" | "rendered" | "markdown" | "content" | "evidence" | "grid" | null
   >(null);
   const [showAnnotations, setShowAnnotations] = useState(false);
+  const [drawMode, setDrawMode] = useState(false);
   const [annotationCount, setAnnotationCount] = useState(0);
-  const [annotationAddress, setAnnotationAddress] = useState("");
   const [pageOffset, setOffset] = useState<number | null>(null);
   const [missingFocus, setMissingFocus] = useState(
     initialTarget.showMissing ? 1 : 0,
@@ -97,14 +97,17 @@ export function PreviewDialog({
   const name = preview?.name ?? version?.name ?? source?.name;
   const isPdf =
     target.kind === "document" && !!name?.toLowerCase().endsWith(".pdf");
-  const supportsRender = !!name && /\.(pdf|docx|xlsx)$/i.test(name);
+  const isImage = !!name && /\.(png|jpe?g)$/i.test(name);
+  const supportsRender = !!name && /\.(pdf|docx|xlsx|png|jpe?g)$/i.test(name);
   const isMarkdown = !!name?.toLowerCase().endsWith(".md");
   const documentTab =
-    isPdf && !target.address
-      ? "original"
-      : isMarkdown && !target.address
-        ? "markdown"
-        : "content";
+    isImage
+      ? "rendered"
+      : isPdf && !target.address
+        ? "original"
+        : isMarkdown && !target.address
+          ? "markdown"
+          : "content";
   const original = docs.find(({ id }) =>
     id === (preview?.report?.document_id ?? preview?.report?.template_id),
   );
@@ -127,10 +130,6 @@ export function PreviewDialog({
   const showRendered = supportsRender && tab === "rendered";
   const showMarkdown = isMarkdown && tab === "markdown";
   const showContent = tab === "content";
-  const defaultAnnotationAddr =
-    annotationAddress ||
-    target.address ||
-    (isPdf ? "page:1" : name?.toLowerCase().endsWith(".xlsx") ? "Sheet1!A1" : "paragraph:0");
   const handleCountChange = useCallback((count: number) => setAnnotationCount(count), []);
   const markdownUrl =
     target.kind === "artifact"
@@ -284,8 +283,20 @@ export function PreviewDialog({
               </button>
             )}
             <button
-              aria-pressed={showAnnotations}
-              onClick={() => setShowAnnotations((old) => !old)}
+              aria-pressed={supportsRender ? tab === "rendered" && drawMode : showAnnotations}
+              onClick={() => {
+                if (supportsRender) {
+                  if (tab !== "rendered") {
+                    if (edit && !edit.commitPending()) return;
+                    setPreviewTab("rendered");
+                    setDrawMode(true);
+                  } else {
+                    setDrawMode((old) => !old);
+                  }
+                } else {
+                  setShowAnnotations((old) => !old);
+                }
+              }}
               disabled={saving}
             >
               <MessageSquare className="icon-sm" />
@@ -298,12 +309,11 @@ export function PreviewDialog({
           ref={scroll}
           aria-busy={loading && !showOriginal && !showMarkdown && !showRendered}
         >
-          {showAnnotations && (
-            <AnnotationDrawer
+          {!supportsRender && showAnnotations && (
+            <TextAnnotationBar
               scope={scope}
               targetKind={target.kind}
               targetId={target.id}
-              defaultAddress={defaultAnnotationAddr}
               onCountChange={handleCountChange}
             />
           )}
@@ -321,10 +331,9 @@ export function PreviewDialog({
               targetId={target.id}
               name={name}
               initialPage={pdfPage ? Number(pdfPage) : 1}
-              onSelectPageAddress={(addr) => {
-                setAnnotationAddress(addr);
-                setShowAnnotations(true);
-              }}
+              drawMode={drawMode}
+              onDrawModeChange={setDrawMode}
+              onCountChange={handleCountChange}
             />
           ) : showMarkdown ? (
             <MarkdownPreview url={markdownUrl} name={name} />

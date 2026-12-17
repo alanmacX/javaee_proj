@@ -46,8 +46,10 @@ def annotate_pdf(source: Path, output: Path, annotations: list[dict]) -> list[st
     operations: list[str] = []
     total_pages = len(writer.pages)
     for item in annotations:
-        address = str(item.get("address") or "page:1")
-        page_num = parse_pdf_page(address, total_pages)
+        page_num = item.get("page")
+        if not isinstance(page_num, int) or not (1 <= page_num <= total_pages):
+            address = str(item.get("address") or "page:1")
+            page_num = parse_pdf_page(address, total_pages)
         page = writer.pages[page_num - 1]
         box = page.mediabox
         width = float(box.width) or 595.0
@@ -61,11 +63,20 @@ def annotate_pdf(source: Path, output: Path, annotations: list[dict]) -> list[st
         color = _COLOR_HEX.get(str(item.get("color") or "amber"), "fff3c4")
         body = f"[{author}] {content}" if not quote else f"[{author}] ({quote[:40]}) {content}"
 
-        y_top = max(60.0, height - 48.0 - slot * 64.0)
-        note_rect = (max(20.0, width - 36.0), y_top - 20.0, max(36.0, width - 16.0), y_top)
-        writer.add_annotation(page_number=page_num - 1, annotation=Text(rect=note_rect, text=body))
-        if item.get("free_text"):
+        bbox = item.get("bbox")
+        if isinstance(bbox, dict) and all(k in bbox for k in ("x", "y", "w", "h")):
+            x1 = max(0.0, min(width, float(bbox["x"]) * width))
+            x2 = max(x1 + 16.0, min(width, (float(bbox["x"]) + float(bbox["w"])) * width))
+            y2 = max(16.0, min(height, height - float(bbox["y"]) * height))
+            y1 = max(0.0, min(y2 - 16.0, height - (float(bbox["y"]) + float(bbox["h"])) * height))
+            note_rect = (max(0.0, x2 - 20.0), max(0.0, y2 - 20.0), x2, y2)
+            free_rect = (x1, y1, x2, y2)
+        else:
+            y_top = max(60.0, height - 48.0 - slot * 64.0)
+            note_rect = (max(20.0, width - 36.0), y_top - 20.0, max(36.0, width - 16.0), y_top)
             free_rect = (max(20.0, width - 210.0), y_top - 48.0, max(40.0, width - 42.0), y_top)
+        writer.add_annotation(page_number=page_num - 1, annotation=Text(rect=note_rect, text=body))
+        if item.get("free_text") or isinstance(bbox, dict):
             writer.add_annotation(
                 page_number=page_num - 1,
                 annotation=FreeText(

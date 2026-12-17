@@ -506,16 +506,18 @@ class WriteOperations:
             output.unlink(missing_ok=True)
             raise
 
-    def remember(self, label: str, value: str):
+    def remember(self, label: str, value: str, category: str = ""):
         task = self.store.task(self.workspace, self.task)
-        label, value = label.strip(), value.strip()
-        if not label or not value or len(label) > 80 or len(value) > 4000:
-            raise ValueError("标题或内容长度超出限制")
+        label, value, category = label.strip(), value.strip(), category.strip()
+        if not label or not value or len(label) > 80 or len(value) > 4000 or len(category) > 40:
+            raise ValueError("标题、分组或内容长度超出限制")
         if task.get("allow_memory"):
-            return self.store.remember(self.workspace, label, value)
+            return self.store.remember(self.workspace, label, value, category=category)
         if not self.suggest_memories:
             raise ValueError("未授权保存本轮告知的信息")
-        return self.store.suggest_memory(self.workspace, self.task, label, value)
+        return self.store.suggest_memory(
+            self.workspace, self.task, label, value, category=category
+        )
 
     def annotate(
         self,

@@ -28,6 +28,7 @@ class TaskInput(BaseModel):
     thinking_mode: ThinkingMode | None = None
     operation_id: str | None = Field(default=None, min_length=1, max_length=200)
     supplementary_document_ids: list[str] = Field(default_factory=list, max_length=100)
+    annotation_ids: list[str] = Field(default_factory=list, max_length=20)
 
 
 class InteractionDecision(BaseModel):
@@ -61,6 +62,7 @@ def submit_task(workspace: str, body: TaskInput, runtime: RuntimeDep):
             allow_memory=body.allow_memory, thinking_mode=body.thinking_mode,
             operation_id=body.operation_id,
             supplementary_document_ids=body.supplementary_document_ids,
+            annotation_ids=body.annotation_ids,
         )
     except ModelNotConfigured as exc:
         raise HTTPException(503, str(exc)) from exc

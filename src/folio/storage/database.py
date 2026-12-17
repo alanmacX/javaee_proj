@@ -65,7 +65,9 @@ class Database:
                     duration_ms INTEGER,
                     base_artifact_id TEXT,
                     allow_memory INTEGER NOT NULL DEFAULT 0,
-                    supplementary_document_ids TEXT NOT NULL DEFAULT '[]', thinking_mode TEXT
+                    supplementary_document_ids TEXT NOT NULL DEFAULT '[]',
+                    annotation_ids TEXT NOT NULL DEFAULT '[]',
+                    thinking_mode TEXT
                 );
                 CREATE TABLE IF NOT EXISTS events (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT NOT NULL,
@@ -86,7 +88,8 @@ class Database:
                 );
                 CREATE TABLE IF NOT EXISTS memories (
                     id TEXT PRIMARY KEY, workspace TEXT NOT NULL, label TEXT NOT NULL,
-                    value TEXT NOT NULL, document_id TEXT NOT NULL,
+                    value TEXT NOT NULL, category TEXT NOT NULL DEFAULT '',
+                    document_id TEXT NOT NULL,
                     updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
                     UNIQUE(workspace,label)
                 );
@@ -155,6 +158,8 @@ class Database:
                     target_kind TEXT NOT NULL,
                     target_id TEXT NOT NULL,
                     address TEXT NOT NULL,
+                    page INTEGER,
+                    bbox TEXT NOT NULL DEFAULT '',
                     quote TEXT NOT NULL DEFAULT '',
                     content TEXT NOT NULL,
                     author TEXT NOT NULL DEFAULT '用户',
@@ -163,8 +168,28 @@ class Database:
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
             """)
-            if "thinking_mode" not in {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}:
+            task_cols = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+            if "thinking_mode" not in task_cols:
                 conn.execute("ALTER TABLE tasks ADD COLUMN thinking_mode TEXT")
+            if "annotation_ids" not in task_cols:
+                conn.execute(
+                    "ALTER TABLE tasks ADD COLUMN annotation_ids TEXT NOT NULL DEFAULT '[]'"
+                )
+            ann_cols = {row[1] for row in conn.execute("PRAGMA table_info(annotations)")}
+            if "page" not in ann_cols:
+                conn.execute("ALTER TABLE annotations ADD COLUMN page INTEGER")
+            if "bbox" not in ann_cols:
+                conn.execute(
+                    "ALTER TABLE annotations ADD COLUMN bbox TEXT NOT NULL DEFAULT ''"
+                )
+            if "category" not in {row[1] for row in conn.execute("PRAGMA table_info(memories)")}:
+                conn.execute("ALTER TABLE memories ADD COLUMN category TEXT NOT NULL DEFAULT ''")
+            if "document_ids" not in {
+                row[1] for row in conn.execute("PRAGMA table_info(classifications)")
+            }:
+                conn.execute(
+                    "ALTER TABLE classifications ADD COLUMN document_ids TEXT NOT NULL DEFAULT '[]'"
+                )
             for statement in INDEXES:
                 conn.execute(statement)
 

@@ -104,7 +104,10 @@ export function MemoryDecisionCard({
     <section className="memory-decision" aria-label="常用信息建议" aria-busy={busy}>
       <div>
         <strong>保存为常用信息？</strong>
-        <p>{item.label}：{item.value}</p>
+        <p>
+          {item.category ? <span className="memory-tag">{item.category}</span> : null}
+          {item.label}：{item.value}
+        </p>
         {error && <p className="inline-error" role="alert">{error}</p>}
       </div>
       <div className="memory-decision-actions">

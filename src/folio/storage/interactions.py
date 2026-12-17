@@ -121,12 +121,12 @@ class InteractionRecords:
             expired_message="这次跨会话授权已失效，请刷新任务状态",
         )
 
-    def suggest_memory(self, workspace, task, label, value):
+    def suggest_memory(self, workspace, task, label, value, category=""):
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if conn.execute(
-                "SELECT 1 FROM memories WHERE workspace=? AND label=? AND value=?",
-                (workspace, label, value),
+                "SELECT 1 FROM memories WHERE workspace=? AND label=? AND value=? AND category=?",
+                (workspace, label, value, category),
             ).fetchone():
                 return {"status": "already_saved"}
             if not conn.execute(
@@ -138,7 +138,7 @@ class InteractionRecords:
                 "SELECT payload FROM events WHERE task=? AND kind='memory_suggestion'",
                 (task,),
             )]
-            candidate = {"label": label, "value": value}
+            candidate = {"label": label, "value": value, "category": category.strip()}
             if candidate not in candidates and len(candidates) < 8:
                 conn.execute(
                     "INSERT INTO events (task,kind,payload) VALUES (?,'memory_suggestion',?)",
@@ -155,7 +155,11 @@ class InteractionRecords:
             return
         if approved:
             saved = self.remember(
-                workspace, candidate["label"], candidate["value"], only_if_absent=True,
+                workspace,
+                candidate["label"],
+                candidate["value"],
+                category=candidate.get("category", ""),
+                only_if_absent=True,
             )
             if saved["value"] != candidate["value"]:
                 raise ConversationBusy("已有同名常用信息，请在常用信息页核对后更新")
