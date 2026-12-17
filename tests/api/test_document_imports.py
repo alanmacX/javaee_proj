@@ -66,3 +66,24 @@ def test_raw_import_checks_size_even_without_content_length_and_surfaces_parse_e
         failed = _wait_import(client, f"{base}/{accepted.json()['id']}")
         assert failed["status"] == "failed"
         assert "PDF" in failed["error"]
+
+
+def test_batch_upload_imports_multiple_files_in_one_request(tmp_path):
+    with TestClient(create_app(Settings(data_dir=tmp_path))) as client:
+        base = f"/api/workspaces/{_workspace(client, 'Batch')}/documents"
+        resp = client.post(
+            base + "/batch",
+            data={"role": "source", "operation_ids": ["op-1", "op-2", "op-3"]},
+            files=[
+                ("files", ("a.txt", b"hello alpha", "text/plain")),
+                ("files", ("bad.exe", b"mz", "application/octet-stream")),
+                ("files", ("b.md", b"# beta", "text/markdown")),
+            ],
+        )
+        assert resp.status_code == 201, resp.text
+        results = resp.json()["results"]
+        assert len(results) == 3
+        assert results[0]["ok"] is True and results[0]["document"]["name"] == "a.txt"
+        assert results[1]["ok"] is False
+        assert results[2]["ok"] is True and results[2]["document"]["name"] == "b.md"
+        assert len(client.get(base).json()) == 2

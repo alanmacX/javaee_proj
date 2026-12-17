@@ -1,4 +1,4 @@
-import { importDocument } from "./uploadTransport";
+import { importDocument, importDocumentsBatch } from "./uploadTransport";
 import { useRef, useState } from "react";
 import type { Doc, SeedResult } from "../api";
 import {
@@ -142,64 +142,140 @@ export function useLibraryActions({
         }
       }
       if (scope.signal.aborted) return;
-      const CONCURRENCY = 1;
-      const queueOrder = progress
-        .map((item, idx) => ({ idx, size: item.file.size }))
-        .sort((a, b) => a.size - b.size)
-        .map((entry) => entry.idx);
-      let cursor = 0;
-      async function uploadNext() {
-        while (!scope.signal.aborted) {
-          const pos = cursor;
-          cursor += 1;
-          if (pos >= queueOrder.length) return;
-          const index = queueOrder[pos];
-          const item = progress[index];
-          if (item.status === "done") continue;
-          const validationError = validateUploadFile(item.file, role);
-          if (validationError) {
-            progress[index] = {
-              file: item.file,
-              operationId: item.operationId,
-              status: "failed",
-              error: validationError,
-            };
-            publish();
-            continue;
-          }
-          const operationId = item.operationId;
-          progress[index] = { file: item.file, operationId, status: "uploading" };
-          publish();
-          try {
-            const doc = await importDocument(scope, item.file, role, operationId, (percent) => {
-              if (scope.signal.aborted || percent === progress[index].percent) return;
-              progress[index] = {
-                ...progress[index], percent, status: percent === 100 ? "processing" : "uploading",
-              };
-              publish();
-            });
-            if (scope.signal.aborted) return;
-            progress[index] = { file: item.file, operationId, status: "done" };
-            if (role === "template") onTemplateUpload(doc);
-            void flushRefresh();
-          } catch (error) {
-            if (scope.signal.aborted) return;
-            progress[index] = {
-              file: item.file,
-              operationId,
-              status: "failed",
-              error: error instanceof Error ? error.message : "上传失败",
-            };
-          }
-          publish();
+      const validPendingIndices: number[] = [];
+      for (let index = 0; index < progress.length; index += 1) {
+        const item = progress[index];
+        if (item.status === "done") continue;
+        const validationError = validateUploadFile(item.file, role);
+        if (validationError) {
+          progress[index] = {
+            file: item.file,
+            operationId: item.operationId,
+            status: "failed",
+            error: validationError,
+          };
+        } else {
+          validPendingIndices.push(index);
         }
       }
-      await Promise.all(
-        Array.from(
-          { length: Math.min(CONCURRENCY, progress.length) },
-          () => uploadNext(),
-        ),
+      if (validPendingIndices.length !== progress.filter((p) => p.status !== "done").length) {
+        publish();
+      }
+
+      const BATCH_MAX_TOTAL_BYTES = 20 * 1024 * 1024;
+      const totalPendingBytes = validPendingIndices.reduce(
+        (sum, idx) => sum + progress[idx].file.size,
+        0,
       );
+
+      if (
+        validPendingIndices.length >= 2 &&
+        totalPendingBytes <= BATCH_MAX_TOTAL_BYTES &&
+        typeof importDocumentsBatch === "function"
+      ) {
+        for (const idx of validPendingIndices) {
+          progress[idx] = { ...progress[idx], status: "uploading", percent: 5 };
+        }
+        publish();
+        try {
+          const results = await importDocumentsBatch(
+            scope,
+            validPendingIndices.map((idx) => ({
+              file: progress[idx].file,
+              operationId: progress[idx].operationId,
+            })),
+            role,
+            (percent) => {
+              if (scope.signal.aborted) return;
+              for (const idx of validPendingIndices) {
+                progress[idx] = {
+                  ...progress[idx],
+                  percent,
+                  status: percent >= 100 ? "processing" : "uploading",
+                };
+              }
+              publish();
+            },
+          );
+          if (scope.signal.aborted) return;
+          validPendingIndices.forEach((idx, pos) => {
+            const res = results[pos];
+            if (res?.ok) {
+              progress[idx] = {
+                file: progress[idx].file,
+                operationId: progress[idx].operationId,
+                status: "done",
+              };
+              if (role === "template") onTemplateUpload(res.document);
+            } else {
+              progress[idx] = {
+                file: progress[idx].file,
+                operationId: progress[idx].operationId,
+                status: "failed",
+                error: res && !res.ok ? res.error : "上传失败",
+              };
+            }
+          });
+        } catch (error) {
+          if (scope.signal.aborted) return;
+          const msg = error instanceof Error ? error.message : "批量上传失败";
+          for (const idx of validPendingIndices) {
+            progress[idx] = {
+              file: progress[idx].file,
+              operationId: progress[idx].operationId,
+              status: "failed",
+              error: msg,
+            };
+          }
+        }
+        publish();
+      } else {
+        const CONCURRENCY = 1;
+        const queueOrder = validPendingIndices
+          .map((idx) => ({ idx, size: progress[idx].file.size }))
+          .sort((a, b) => a.size - b.size)
+          .map((entry) => entry.idx);
+        let cursor = 0;
+        async function uploadNext() {
+          while (!scope.signal.aborted) {
+            const pos = cursor;
+            cursor += 1;
+            if (pos >= queueOrder.length) return;
+            const index = queueOrder[pos];
+            const item = progress[index];
+            const operationId = item.operationId;
+            progress[index] = { file: item.file, operationId, status: "uploading" };
+            publish();
+            try {
+              const doc = await importDocument(scope, item.file, role, operationId, (percent) => {
+                if (scope.signal.aborted || percent === progress[index].percent) return;
+                progress[index] = {
+                  ...progress[index], percent, status: percent === 100 ? "processing" : "uploading",
+                };
+                publish();
+              });
+              if (scope.signal.aborted) return;
+              progress[index] = { file: item.file, operationId, status: "done" };
+              if (role === "template") onTemplateUpload(doc);
+            } catch (error) {
+              if (scope.signal.aborted) return;
+              progress[index] = {
+                file: item.file,
+                operationId,
+                status: "failed",
+                error: error instanceof Error ? error.message : "上传失败",
+              };
+            }
+            publish();
+          }
+        }
+        await Promise.all(
+          Array.from(
+            { length: Math.min(CONCURRENCY, queueOrder.length) },
+            () => uploadNext(),
+          ),
+        );
+      }
       if (scope.signal.aborted) return;
       if (progress.every((item) => item.status === "done")) {
         setNotice(

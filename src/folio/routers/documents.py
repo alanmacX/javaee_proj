@@ -89,6 +89,54 @@ async def upload(
     )
 
 
+@router.post("/documents/batch", status_code=201)
+async def upload_batch(
+    workspace: str,
+    runtime: RuntimeDep,
+    files: list[UploadFile] = File(...),
+    role: Literal["source", "template"] = Form("source"),
+    operation_ids: list[str] = Form(default=[]),
+):
+    store = runtime.store
+    await run_in_threadpool(store.workspace, workspace)
+    allowed = TEMPLATE_FORMATS if role == "template" else SUPPORTED
+    results = []
+    for idx, file in enumerate(files):
+        name = Path((file.filename or "file").replace("\\", "/")).name
+        suffix = Path(name).suffix.lower()
+        op_id = (
+            operation_ids[idx].strip()
+            if idx < len(operation_ids) and operation_ids[idx].strip()
+            else None
+        )
+        if op_id is not None and len(op_id) > 200:
+            results.append({"ok": False, "error": "操作标识长度超出限制"})
+            continue
+        if suffix not in allowed:
+            msg = (
+                "待填表格仅支持 .docx、.xlsx"
+                if role == "template"
+                else "不支持的文件格式（仅支持 .docx、.xlsx、.md、.txt、.pdf、.png、.jpg、.jpeg）"
+            )
+            results.append({"ok": False, "error": msg})
+            continue
+        content = await file.read(runtime.max_upload_bytes + 1)
+        if not content:
+            results.append({"ok": False, "error": "文件为空，无法上传"})
+            continue
+        if len(content) > runtime.max_upload_bytes:
+            results.append({"ok": False, "error": "文件体积超出限制"})
+            continue
+        try:
+            doc = await run_in_threadpool(
+                upload_document, store, workspace, name, role, content, op_id
+            )
+            results.append({"ok": True, "document": doc})
+        except ValueError as exc:
+            results.append({"ok": False, "error": str(exc)})
+    return {"results": results}
+
+
 @router.post("/documents/imports", status_code=202)
 async def import_document(
     workspace: str,

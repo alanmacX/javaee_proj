@@ -9,7 +9,39 @@ type ImportReceipt =
   | { id: string; status: "done"; document: Doc }
   | { id: string; status: "failed"; error: string };
 
+export type BatchImportResult =
+  | { ok: true; document: Doc }
+  | { ok: false; error: string };
+
 const DIRECT_UPLOAD_LIMIT = 5 * 1024 * 1024;
+
+export async function importDocumentsBatch(
+  scope: WorkspaceScope,
+  items: { file: File; operationId: string }[],
+  role: Doc["role"],
+  report: (percent: number) => void,
+): Promise<BatchImportResult[]> {
+  const form = new FormData();
+  form.append("role", role);
+  for (let idx = 0; idx < items.length; idx += 1) {
+    const { file, operationId } = items[idx];
+    const bytes = await file.arrayBuffer();
+    form.append(
+      "files",
+      new Blob([bytes], { type: file.type || "application/octet-stream" }),
+      file.name,
+    );
+    form.append("operation_ids", operationId);
+    report(Math.round(((idx + 1) / items.length) * 35));
+  }
+  const resp = await workspaceRequest<{ results: BatchImportResult[] }>(
+    scope,
+    "/documents/batch",
+    { method: "POST", body: form },
+  );
+  report(100);
+  return resp.results;
+}
 
 async function uploadDirect(
   scope: WorkspaceScope,
