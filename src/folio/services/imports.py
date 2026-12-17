@@ -19,11 +19,11 @@ class DocumentImports:
         self.store = store
         self._jobs = OrderedDict()
         self._lock = Lock()
-        self._slots = BoundedSemaphore(6)
+        self._slots = BoundedSemaphore(12)
 
     @contextmanager
     def running(self):
-        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="folio-import") as executor:
+        with ThreadPoolExecutor(max_workers=4, thread_name_prefix="folio-import") as executor:
             self._executor = executor
             yield self
 

@@ -80,7 +80,7 @@ async def upload(
     name = Path(file.filename or "file").name
     suffix = Path(name).suffix.lower()
     if suffix not in SUPPORTED:
-        raise HTTPException(415, "仅支持上传 .docx、.xlsx、.md、.txt、.pdf 文件")
+        raise HTTPException(415, "仅支持上传 .docx、.xlsx、.md、.txt、.pdf、.png、.jpg、.jpeg 文件")
     content = await file.read(runtime.max_upload_bytes + 1)
     if len(content) > runtime.max_upload_bytes:
         raise HTTPException(413, "文件体积超出限制")

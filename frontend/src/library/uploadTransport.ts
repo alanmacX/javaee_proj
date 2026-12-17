@@ -71,13 +71,13 @@ export async function importDocument(
   let job = await sendFile(`${scope.base}${path}?${query}`, file, scope.signal, report);
   report(100);
   const started = Date.now();
-  let delay = 300;
+  let delay = 120;
   while (job.status === "processing") {
     if (Date.now() - started > 10 * 60 * 1000)
       throw new Error("处理时间过长，请先在资料库确认文件是否已添加，再重试");
     await waitForCheck(scope.signal, delay);
     job = await workspaceRequest<ImportReceipt>(scope, `${path}/${job.id}`);
-    delay = Math.min(2500, Math.round(delay * 1.5));
+    delay = Math.min(800, Math.round(delay * 1.35));
   }
   if (job.status === "failed") throw new Error(job.error);
   return job.document;

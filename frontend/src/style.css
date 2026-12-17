@@ -1556,32 +1556,146 @@ small {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.upload-feedback {
+.upload-tray {
+  flex-shrink: 0;
   position: relative;
   z-index: var(--z-feedback);
-  margin: var(--space-4) var(--space-4) 0;
+  margin: 0 var(--space-4) var(--space-3);
   padding: var(--space-3) var(--space-4);
-  border-radius: var(--radius-md);
-  background: var(--material-ornament);
+  border-radius: var(--radius-2xl);
+  border: var(--stroke-width) solid var(--stroke-sheet);
+  background: var(--material-platter);
+  -webkit-backdrop-filter: var(--filter-menu);
+  backdrop-filter: var(--filter-menu);
+  box-shadow: var(--elevation-platter);
+  display: grid;
+  gap: var(--space-2);
+}
+.upload-tray-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.upload-tray-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
   color: var(--color-label-primary);
-  font-size: var(--font-label);
+  font-size: var(--font-small);
+}
+.upload-tray-percent {
+  color: var(--color-label-secondary);
+  font-size: var(--font-caption);
+  font-variant-numeric: tabular-nums;
+}
+.upload-tray-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.upload-icon-ok {
+  color: var(--color-positive);
+}
+.upload-icon-warn {
+  color: var(--color-danger);
+}
+.upload-progress-track {
+  width: 100%;
+  height: var(--height-progress-sm);
+  border-radius: var(--radius-full);
+  background: var(--material-subplatter);
+  overflow: hidden;
+}
+.upload-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--material-accent-solid);
+  transition: var(--motion-progress);
+}
+.upload-progress-fill.has-error {
+  background: var(--color-danger);
+}
+.upload-item-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: var(--layout-upload-list-max);
+  overflow-y: auto;
+  display: grid;
+  gap: var(--space-2);
+}
+.upload-item-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--material-subplatter);
+}
+.upload-item-main {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-1);
+}
+.upload-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--font-caption);
+}
+.upload-item-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-label-primary);
+  font-weight: var(--weight-medium);
+}
+.upload-item-state {
+  flex-shrink: 0;
+  color: var(--color-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.upload-item-bar {
+  width: 100%;
+  height: var(--height-progress-xs);
+  border-radius: var(--radius-full);
+  background: var(--material-field);
+  overflow: hidden;
+}
+.upload-item-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--material-accent-solid);
+  transition: var(--motion-progress);
+}
+.upload-item-row[data-status="done"] .upload-item-bar-fill {
+  background: var(--color-positive);
+}
+.upload-item-row[data-status="done"] .upload-item-state {
+  color: var(--color-positive);
+}
+.upload-item-row[data-status="failed"] .upload-item-bar-fill {
+  background: var(--color-danger);
+}
+.upload-item-row[data-status="failed"] .upload-item-state,
+.upload-item-error {
+  color: var(--color-danger);
+  font-size: var(--font-caption);
   overflow-wrap: anywhere;
 }
-.page-agent .error-banner,
-.page-agent .upload-feedback {
+.upload-item-bar-fill.indeterminate {
+  opacity: var(--state-disabled-opacity);
+}
+.page-agent .error-banner {
   margin: var(--space-18) var(--space-4) calc(-1 * var(--space-16));
 }
-.upload-feedback ul {
-  max-height: var(--layout-sidebar-compact);
-  overflow: auto;
-  list-style: none;
-}
 .upload-feedback-summary {
-  margin-bottom: var(--space-1);
   font-weight: var(--weight-semibold);
-}
-.upload-feedback .heading-actions {
-  margin-top: var(--space-2);
 }
 .error-banner .icon-button {
   width: var(--space-6);

@@ -654,6 +654,10 @@
   --layout-inspector-preview: clamp(460px, 46vw, 720px);
   --layout-inspector-max: 68vw;
   --motion-inspector-handle: background 140ms ease;
+  --motion-progress: width 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --height-progress-sm: 5px;
+  --height-progress-xs: 3px;
+  --layout-upload-list-max: 148px;
   --motion-inspector:
     flex 280ms cubic-bezier(0.2, 0.8, 0.2, 1),
     width 280ms cubic-bezier(0.2, 0.8, 0.2, 1),

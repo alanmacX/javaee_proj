@@ -39,11 +39,11 @@ function validateUploadFile(file: File, role: Doc["role"]): string | null {
   const allowed =
     role === "template"
       ? /\.(docx|xlsx)$/i
-      : /\.(docx|xlsx|md|txt|pdf)$/i;
+      : /\.(docx|xlsx|md|txt|pdf|png|jpe?g)$/i;
   if (!allowed.test(file.name)) {
     return role === "template"
       ? "待填表格仅支持 .docx、.xlsx"
-      : "不支持的文件格式（仅支持 .docx、.xlsx、.md、.txt、.pdf）";
+      : "不支持的文件格式（仅支持 .docx、.xlsx、.md、.txt、.pdf、.png、.jpg、.jpeg）";
   }
   if (file.size === 0) return "文件为空，无法上传";
   if (file.size > MAX_UPLOAD_BYTES) return "文件超过 80 MB 上限";
@@ -142,7 +142,7 @@ export function useLibraryActions({
         }
       }
       if (scope.signal.aborted) return;
-      const CONCURRENCY = 3;
+      const CONCURRENCY = 4;
       let cursor = 0;
       async function uploadNext() {
         while (!scope.signal.aborted) {

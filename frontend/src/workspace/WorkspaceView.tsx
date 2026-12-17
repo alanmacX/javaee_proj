@@ -437,14 +437,6 @@ export function WorkspaceView({
           />
         )}
         <ErrorBanner error={error} dismiss={() => setError("")} />
-        {library.batch && (
-          <UploadFeedback
-            items={library.batch.items}
-            uploading={library.uploading}
-            retry={library.retryUpload}
-            dismiss={library.dismissUpload}
-          />
-        )}
         {resources.loading && page !== "settings" ? (
           <Loading />
         ) : page === "agent" ? (
@@ -506,6 +498,14 @@ export function WorkspaceView({
             setMemoryEdit={memory.setMemoryEdit}
             focusRequest={memoryFocus}
             searchAction={searchAction}
+          />
+        )}
+        {library.batch && (
+          <UploadFeedback
+            items={library.batch.items}
+            uploading={library.uploading}
+            retry={library.retryUpload}
+            dismiss={library.dismissUpload}
           />
         )}
       </main>
