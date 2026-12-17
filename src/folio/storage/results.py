@@ -447,3 +447,140 @@ class ResultRecords:
                 raise NotFoundError("未找到生成的文件")
             result[artifact] = groups[roots[artifact]]
         return result
+
+    def _assert_annotation_target(self, conn, workspace: str, target_kind: str, target_id: str):
+        if target_kind == "document":
+            row = conn.execute(
+                "SELECT 1 FROM documents WHERE workspace=? AND id=? AND role!='archived'",
+                (workspace, target_id),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError("未找到该文档")
+        elif target_kind == "artifact":
+            row = conn.execute(
+                "SELECT 1 FROM artifacts a JOIN tasks t ON t.workspace=a.workspace AND t.id=a.task "
+                "WHERE a.workspace=? AND a.id=? AND t.status!='recovery_failed'",
+                (workspace, target_id),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError("未找到生成的文件")
+        else:
+            raise ValueError("target_kind 仅支持 document 或 artifact")
+
+    def annotations(self, workspace: str, target_kind: str, target_id: str) -> list[dict]:
+        self.workspace(workspace)
+        with self.connect() as conn:
+            self._assert_annotation_target(conn, workspace, target_kind, target_id)
+            rows = conn.execute(
+                "SELECT id,workspace,target_kind,target_id,address,quote,content,"
+                "author,color,status,created_at "
+                "FROM annotations WHERE workspace=? AND target_kind=? AND target_id=? "
+                "ORDER BY rowid",
+                (workspace, target_kind, target_id),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_annotation(
+        self,
+        workspace: str,
+        target_kind: str,
+        target_id: str,
+        address: str,
+        content: str,
+        *,
+        quote: str = "",
+        author: str = "用户",
+        color: str = "amber",
+    ) -> dict:
+        self.workspace(workspace)
+        clean_address = address.strip()
+        clean_content = content.strip()
+        if not clean_address or not clean_content:
+            raise ValueError("批注地址与内容不能为空")
+        if color not in {"amber", "blue", "green", "rose"}:
+            raise ValueError("批注颜色仅支持 amber、blue、green、rose")
+        annotation_id = uid()
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self._assert_annotation_target(conn, workspace, target_kind, target_id)
+            conn.execute(
+                "INSERT INTO annotations "
+                "(id,workspace,target_kind,target_id,address,quote,content,author,color,status) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (
+                    annotation_id,
+                    workspace,
+                    target_kind,
+                    target_id,
+                    clean_address[:256],
+                    quote.strip()[:1000],
+                    clean_content[:4000],
+                    (author.strip() or "用户")[:40],
+                    color,
+                    "open",
+                ),
+            )
+            row = conn.execute(
+                "SELECT id,workspace,target_kind,target_id,address,quote,content,"
+                "author,color,status,created_at FROM annotations WHERE workspace=? AND id=?",
+                (workspace, annotation_id),
+            ).fetchone()
+        return dict(row)
+
+    def update_annotation(
+        self,
+        workspace: str,
+        annotation_id: str,
+        *,
+        content: str | None = None,
+        status: str | None = None,
+        color: str | None = None,
+    ) -> dict:
+        self.workspace(workspace)
+        updates = []
+        params: list = []
+        if content is not None:
+            clean = content.strip()
+            if not clean:
+                raise ValueError("批注内容不能为空")
+            updates.append("content=?")
+            params.append(clean[:4000])
+        if status is not None:
+            if status not in {"open", "resolved"}:
+                raise ValueError("批注状态仅支持 open 或 resolved")
+            updates.append("status=?")
+            params.append(status)
+        if color is not None:
+            if color not in {"amber", "blue", "green", "rose"}:
+                raise ValueError("批注颜色仅支持 amber、blue、green、rose")
+            updates.append("color=?")
+            params.append(color)
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT id FROM annotations WHERE workspace=? AND id=?",
+                (workspace, annotation_id),
+            ).fetchone()
+            if row is None:
+                raise NotFoundError("未找到该批注")
+            if updates:
+                conn.execute(
+                    f"UPDATE annotations SET {','.join(updates)} WHERE workspace=? AND id=?",
+                    [*params, workspace, annotation_id],
+                )
+            updated = conn.execute(
+                "SELECT id,workspace,target_kind,target_id,address,quote,content,"
+                "author,color,status,created_at FROM annotations WHERE workspace=? AND id=?",
+                (workspace, annotation_id),
+            ).fetchone()
+        return dict(updated)
+
+    def delete_annotation(self, workspace: str, annotation_id: str) -> None:
+        self.workspace(workspace)
+        with self.connect() as conn:
+            deleted = conn.execute(
+                "DELETE FROM annotations WHERE workspace=? AND id=?",
+                (workspace, annotation_id),
+            )
+            if not deleted.rowcount:
+                raise NotFoundError("未找到该批注")

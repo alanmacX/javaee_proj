@@ -1,7 +1,7 @@
 import { ArrowUp, LoaderCircle, Paperclip, Square, X } from "lucide-react";
 import { useLayoutEffect, type RefObject } from "react";
 
-import type { Artifact, Doc } from "../api";
+import type { Artifact, Doc, ThinkingMode } from "../api";
 import { DocIcon } from "../library/documentLabels";
 
 type ComposerProps = {
@@ -13,6 +13,8 @@ type ComposerProps = {
   baseArtifact: Pick<Artifact, "id" | "name"> | null;
   clearBaseArtifact: () => void;
   draft: string;
+  thinkingMode: ThinkingMode;
+  setThinkingMode: (mode: ThinkingMode) => void;
   sending: boolean;
   uploading: boolean;
   composerRef: RefObject<HTMLTextAreaElement | null>;
@@ -43,6 +45,8 @@ export function Composer({
   baseArtifact,
   clearBaseArtifact,
   draft,
+  thinkingMode,
+  setThinkingMode,
   sending,
   uploading,
   composerRef,
@@ -166,6 +170,23 @@ export function Composer({
               value={draft}
               readOnly={sending}
               onChange={(e) => setDraft(e.target.value)}
+              onPaste={(e) => {
+                if (!canAttach) return;
+                const direct = Array.from(e.clipboardData?.files ?? []);
+                const itemFiles = Array.from(e.clipboardData?.items ?? [])
+                  .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+                  .map((item) => item.getAsFile())
+                  .filter((file): file is File => file !== null);
+                const imageFiles = (direct.length ? direct : itemFiles).filter(
+                  (file) =>
+                    file.type.startsWith("image/") || /\.(png|jpe?g)$/i.test(file.name),
+                );
+                if (!imageFiles.length) return;
+                e.preventDefault();
+                const dt = new DataTransfer();
+                imageFiles.forEach((file) => dt.items.add(file));
+                upload(dt.files, "source");
+              }}
               onKeyDown={(e) => {
                 if (
                   e.key === "Enter" &&
@@ -180,6 +201,21 @@ export function Composer({
               }}
               rows={1}
             />
+            <select
+              className="composer-thinking"
+              aria-label="思考等级"
+              title="思考等级（用于接下来发送的消息）"
+              value={thinkingMode}
+              disabled={sending}
+              onChange={(e) => setThinkingMode(e.target.value as ThinkingMode)}
+            >
+              {thinkingMode === "disabled" && <option value="disabled">思考 · 关闭</option>}
+              <option value="low">思考 · 低</option>
+              <option value="medium">思考 · 中</option>
+              <option value="high">思考 · 高</option>
+              <option value="default">思考 · 默认</option>
+              {thinkingMode === "enabled" && <option value="enabled">思考 · 开启</option>}
+            </select>
           </div>
           <button
             type="button"

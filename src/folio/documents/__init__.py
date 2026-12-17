@@ -2,15 +2,16 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from folio.documents.docx_read import docx_slots, docx_structure, read_docx
+from folio.documents.image_read import IMAGE_FORMATS, image_structure, read_image
 from folio.documents.markdown_read import markdown_structure, read_markdown
-from folio.documents.pdf_read import read_pdf
+from folio.documents.pdf_read import pdf_structure, read_pdf
 from folio.documents.tables import generate_summary_table as generate_summary_table
 from folio.documents.text import read_text
 from folio.documents.word_text import set_east_asia_font as set_east_asia_font
 from folio.documents.xlsx_read import xlsx_structure
 
 TEMPLATE_FORMATS = {".docx", ".xlsx"}
-SUPPORTED = TEMPLATE_FORMATS | {".txt", ".md", ".pdf"}
+SUPPORTED = TEMPLATE_FORMATS | {".txt", ".md", ".pdf"} | IMAGE_FORMATS
 MAX_TEXT = 5_000_000
 
 
@@ -18,7 +19,7 @@ def parse(path: Path) -> list[dict]:
     """Produce stable block addresses for source citations and template patching."""
     suffix = path.suffix.lower()
     if suffix not in SUPPORTED:
-        raise ValueError("仅支持 .txt、.md、.docx、.xlsx、.pdf 格式")
+        raise ValueError("仅支持 .txt、.md、.docx、.xlsx、.pdf、.png、.jpg、.jpeg 格式")
     if suffix in TEMPLATE_FORMATS:
         with ZipFile(path) as archive:
             if sum(i.file_size for i in archive.infolist()) > 100 * 1024 * 1024:
@@ -43,6 +44,8 @@ def parse(path: Path) -> list[dict]:
         read_docx(path, add)
     elif suffix == ".pdf":
         read_pdf(path, add, MAX_TEXT)
+    elif suffix in IMAGE_FORMATS:
+        read_image(path, add)
     else:
         from folio.documents.xlsx_read import read_xlsx
 
@@ -70,4 +73,8 @@ def form_structure(
         }
     if path.suffix == ".md":
         return markdown_structure(path)
+    if path.suffix.lower() == ".pdf":
+        return pdf_structure(path)
+    if path.suffix.lower() in IMAGE_FORMATS:
+        return image_structure(path)
     return {}

@@ -194,18 +194,22 @@ _WRITE_FAILURES = (
 )
 
 
+def _match_write_failure(raw: str) -> tuple[str, str]:
+    for prefixes, code, guidance in _WRITE_FAILURES:
+        if raw.startswith(prefixes):
+            return code, guidance
+    return "invalid_input", "输入或引用未通过校验，请核对参数与原文位置"
+
+
+def error_code_for_message(raw: str) -> str:
+    return _match_write_failure(raw)[0]
+
+
 def public_error(exc):
     details = getattr(exc, "details", None)
     if not isinstance(details, dict):
-        raw = str(exc)
-        for prefixes, code, guidance in _WRITE_FAILURES:
-            if raw.startswith(prefixes):
-                return {"code": code, "path": [], "message": guidance}
-        return {
-            "code": "invalid_input",
-            "path": [],
-            "message": "输入或引用未通过校验，请核对参数与原文位置",
-        }
+        code, guidance = _match_write_failure(str(exc))
+        return {"code": code, "path": [], "message": guidance}
     # 'received' may be an entire arbitrary input. Paths, keys and slot markers suffice for repair.
     return {
         key: details[key]

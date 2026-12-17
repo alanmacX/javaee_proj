@@ -1,5 +1,7 @@
 import json
+from pathlib import Path
 
+from folio.documents.artifact_read import artifact_blocks
 from folio.errors import ConversationBusy, NotFoundError
 from folio.storage.cleanup import discard_task_artifacts, drain_cleanup
 from folio.storage.common import title_preview, uid
@@ -249,3 +251,149 @@ class ConversationRecords:
                 (workspace, row["document_id"]),
             )
             conn.execute("DELETE FROM memories WHERE workspace=? AND id=?", (workspace, memory_id))
+
+    def recent_sessions(
+        self, workspace: str, *, exclude_conversation: str | None = None, limit: int = 8
+    ) -> list[dict]:
+        self.workspace(workspace)
+        params: list = [workspace]
+        exclude_clause = ""
+        if exclude_conversation:
+            exclude_clause = " AND c.id != ?"
+            params.append(exclude_conversation)
+        params.append(limit)
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT c.id, c.title, c.updated_at, c.template_id, "
+                "(SELECT d.name FROM documents d WHERE d.workspace=c.workspace "
+                " AND d.id=c.template_id AND d.role!='archived') AS template_name, "
+                "COUNT(t.id) AS task_count "
+                "FROM conversations c "
+                "JOIN tasks t ON t.workspace=c.workspace AND t.conversation_id=c.id "
+                "AND t.status='completed' "
+                f"WHERE c.workspace=?{exclude_clause} "
+                "GROUP BY c.id ORDER BY c.updated_at DESC, c.rowid DESC LIMIT ?",
+                params,
+            ).fetchall()
+            sessions = []
+            for row in rows:
+                conv_id = row["id"]
+                last_task = conn.execute(
+                    "SELECT request FROM tasks WHERE workspace=? AND conversation_id=? "
+                    "AND status='completed' ORDER BY rowid DESC LIMIT 1",
+                    (workspace, conv_id),
+                ).fetchone()
+                artifact_rows = conn.execute(
+                    "SELECT DISTINCT a.name FROM artifacts a "
+                    "JOIN tasks t ON t.workspace=a.workspace AND t.id=a.task "
+                    "WHERE a.workspace=? AND t.conversation_id=? AND t.status='completed' "
+                    "ORDER BY a.rowid DESC LIMIT 4",
+                    (workspace, conv_id),
+                ).fetchall()
+                req = (last_task["request"] if last_task else "").strip()
+                sessions.append(
+                    {
+                        "id": conv_id,
+                        "title": row["title"],
+                        "updated_at": row["updated_at"],
+                        "template_id": row["template_id"],
+                        "template_name": row["template_name"],
+                        "task_count": row["task_count"],
+                        "last_request_preview": req[:120] + ("…" if len(req) > 120 else ""),
+                        "artifact_names": [r["name"] for r in artifact_rows],
+                    }
+                )
+        return sessions
+
+    def session_bundle(
+        self,
+        workspace: str,
+        conversation_id: str,
+        *,
+        include_artifacts: bool = True,
+        include_documents: bool = True,
+    ) -> dict:
+        session = self.conversation(workspace, conversation_id)
+        with self.connect() as conn:
+            task_rows = conn.execute(
+                "SELECT id, request, result, template_id, supplementary_document_ids, created_at "
+                "FROM tasks WHERE workspace=? AND conversation_id=? AND status='completed' "
+                "ORDER BY rowid DESC LIMIT 6",
+                (workspace, conversation_id),
+            ).fetchall()
+            task_rows = list(reversed(task_rows))
+            turns = []
+            doc_ids: list[str] = []
+            if session.get("template_id"):
+                doc_ids.append(session["template_id"])
+            for row in task_rows:
+                result_data = json.loads(row["result"] or "{}")
+                reply = (result_data.get("message") or "").strip()
+                supp = json.loads(row["supplementary_document_ids"] or "[]")
+                if row["template_id"]:
+                    doc_ids.append(row["template_id"])
+                doc_ids.extend(supp)
+                turns.append(
+                    {
+                        "task_id": row["id"],
+                        "request": row["request"],
+                        "reply": reply[:600] + ("…" if len(reply) > 600 else ""),
+                        "supplementary_document_ids": supp,
+                    }
+                )
+            artifacts_out = []
+            if include_artifacts:
+                art_rows = conn.execute(
+                    "SELECT a.id, a.name, a.path, a.report FROM artifacts a "
+                    "JOIN tasks t ON t.workspace=a.workspace AND t.id=a.task "
+                    "WHERE a.workspace=? AND t.conversation_id=? AND t.status='completed' "
+                    "ORDER BY a.rowid DESC LIMIT 4",
+                    (workspace, conversation_id),
+                ).fetchall()
+                for idx, art in enumerate(art_rows):
+                    report = json.loads(art["report"] or "{}")
+                    entry = {
+                        "id": art["id"],
+                        "name": art["name"],
+                        "kind": report.get("kind", ""),
+                        "missing": report.get("missing") or [],
+                        "written_count": report.get("written_count"),
+                    }
+                    if idx == 0:
+                        path = Path(art["path"])
+                        if path.is_file():
+                            try:
+                                blocks = [
+                                    {"address": b["address"], "text": b["text"]}
+                                    for b in artifact_blocks(path, report)
+                                    if (b.get("text") or "").strip()
+                                ][:40]
+                                chars = 0
+                                kept = []
+                                for b in blocks:
+                                    if chars + len(b["text"]) > 4000:
+                                        break
+                                    kept.append(b)
+                                    chars += len(b["text"])
+                                entry["blocks_preview"] = kept
+                            except Exception:
+                                pass
+                    artifacts_out.append(entry)
+            documents_out = []
+            unique_doc_ids = list(dict.fromkeys(d for d in doc_ids if d))
+            if include_documents and unique_doc_ids:
+                placeholders = ",".join("?" for _ in unique_doc_ids)
+                doc_rows = conn.execute(
+                    f"SELECT id, name, role, doc_type, summary FROM documents "
+                    f"WHERE workspace=? AND role!='archived' AND id IN ({placeholders})",
+                    [workspace, *unique_doc_ids],
+                ).fetchall()
+                documents_out = [dict(r) for r in doc_rows]
+        return {
+            "id": session["id"],
+            "title": session["title"],
+            "template_id": session.get("template_id"),
+            "turns": turns,
+            "artifacts": artifacts_out,
+            "documents": documents_out,
+        }

@@ -1,16 +1,25 @@
 from functools import partial
-from typing import Annotated, Literal
+from typing import Literal
 
 from langchain_core.tools import tool
-from pydantic import Field
 
 from folio.tools.events import record_tool, validation_error
 from folio.tools.models import (
+    AnnotationInput,
+    CheckboxToggle,
+    ImageEmbed,
     MissingItem,
+    NumberFormatRule,
     Patch,
     ReplacementPair,
     RowBatch,
+    SheetCopy,
+    SheetRowDelete,
+    StyleRule,
     SummaryRow,
+    TableRowClone,
+    TableRowDelete,
+    TrackChange,
 )
 from folio.tools.summaries import fill_summary, read_request_summary, read_result_summary
 from folio.tools.trace import resolution_receipt
@@ -42,12 +51,18 @@ def register_tools(ops, actor: str):
         limit: int = 60,
         kind: Literal["document", "artifact"] = "document",
         include_structure: bool = False,
+        compare_to_id: str | None = None,
+        compare_to_kind: Literal["document", "artifact"] = "document",
+        vision: bool = False,
+        vision_page: int = 1,
+        vision_prompt: str = "",
     ) -> dict:
         """Read blocks at a zero-based offset, including offsets returned by search_sources.
 
-        Limit is clamped to 1–100. With include_structure, tables and sheets report header_row,
-        next_row (a writable batch start, or null when unavailable), and row_index_base
-        (Word: 0, Excel: 1).
+        Limit is clamped to 1–100. With include_structure, Word/Excel report header_row and
+        next_row, PDF reports page_count/has_text/form_fields, and images report dimensions.
+        Pass compare_to_id (and compare_to_kind) to get a structured diff against another
+        document/artifact. Pass vision=true (and vision_page) for scanned PDFs or images.
 
         For an existing output, set kind="artifact" and use its ID as document_id.
         Artifact reports include provenance and missing fields. Report items use the same offset.
@@ -60,6 +75,11 @@ def register_tools(ops, actor: str):
             limit,
             kind=kind,
             include_structure=include_structure,
+            compare_to_id=compare_to_id,
+            compare_to_kind=compare_to_kind,
+            vision=vision,
+            vision_page=vision_page,
+            vision_prompt=vision_prompt,
             summary=read_request_summary(
                 ops.store, ops.workspace, document_id, kind, offset, limit
             ),
@@ -89,11 +109,19 @@ def register_tools(ops, actor: str):
         base_artifact_id: str | None = None,
         notices: list[str] | None = None,
         missing_items: list[MissingItem] | None = None,
+        exemplar_mode: bool = False,
+        images: list[ImageEmbed] | None = None,
     ) -> dict:
-        """Fill blank/placeholder locations in a copy of an existing .docx or .xlsx form.
+        """Fill blank/placeholder locations or clone-by-example in a .docx or .xlsx form.
 
         Supply addressed patches and/or ordered row batches. Use verbatim citations.
         For user text, use document_id=task_input and address=request.
+        Set exemplar_mode=True when adapting an already-filled reference/exemplar document
+        (without placeholders) into a new version while preserving original typography, borders,
+        table headers and formulas.
+        For Word (.docx) or Excel (.xlsx) forms that require proof screenshots/images, pass
+        images=[{source_document_id, source_kind?, page?, address?, width_cm?, caption?,
+        replace_placeholder?, page_break_before?}] to embed an image file or rendered page.
         For repeated placeholders in Word, read word_slots and pass slot_index: the zero-based
         position among ALL slots at that original address, unchanged across continuations.
         Excel citations default to display text; calculations of formatted cells require
@@ -128,45 +156,57 @@ def register_tools(ops, actor: str):
                 batches=batches or [],
                 base_artifact_id=base_artifact_id,
                 missing_items=missing_items,
-                summary=fill_summary(len(patches or []), batches or []),
+                exemplar_mode=exemplar_mode,
+                images=images or (),
+                summary=fill_summary(len(patches or []), batches or [], len(images or ())),
             )
         )
 
     @tool
     def generate_table(
         title: str,
-        columns: Annotated[list[str], Field(min_length=1, max_length=30)],
-        rows: Annotated[list[SummaryRow], Field(min_length=1, max_length=200)],
+        columns: list[str] | None = None,
+        rows: list[SummaryRow] | None = None,
         format: Literal["xlsx", "docx"] = "xlsx",
         sheet_name: str = "汇总表",
         notes: str = "",
         missing_items: list[MissingItem] | None = None,
+        summary_formulas: dict[int, Literal["SUM", "AVERAGE", "MAX", "MIN", "COUNT"]] | None = None,
+        sections: list[dict] | None = None,
+        header_text: str = "",
+        footer_text: str = "",
+        page_numbers: bool = False,
+        images: list[ImageEmbed] | None = None,
     ) -> dict:
-        """Generate a new Excel or Word table without a template, using cited data.
+        """Generate a new Excel/Word table or structured multi-section Word document from scratch.
 
+        For summary tables, provide columns + rows with cited data; optional summary_formulas
+        maps zero-based column indexes to Excel formula functions (e.g. {2: "SUM"}).
+        For rich multi-section Word documents (format="docx"), provide sections=[{heading?,
+        level?, paragraphs?, table?: {columns, rows}, page_break?}], optional header_text,
+        footer_text, page_numbers, and images.
         Bind numeric columns to unambiguous quotes using rows[].cell_sources[column_index].
-        Direct numeric cells must match their quotes. Derived numeric cells require
-        rows[].derivations[column_index], using zero-based columns/values order, with
-        the arithmetic operation, cited numeric inputs, input units and output unit.
-        Addition/subtraction must use identical units; product and quotient output units
-        must match unit algebra (dimensionless is '1').
-        Cite separate unit headers with inputs[].unit_sources; unit strings alone are not proof.
-        Declare missing items via
-        missing_items=[{description,targets:[{address,placeholder?,slot_index?}]}];
-        omit placeholder for a blank cell, or use targets=[] when not bound to a specific cell.
+        Derived numeric cells require rows[].derivations[column_index] with arithmetic operation,
+        cited inputs, input units, and output unit (cite unit headers with unit_sources).
         """
         return _receipt(
             execute(
                 "generate_table",
                 ops.create_table,
                 title,
-                columns,
-                rows,
+                columns or [],
+                rows or [],
                 format,
                 sheet_name,
                 notes,
                 missing_items=missing_items,
-                summary=f"{len(rows)} 行",
+                summary_formulas=summary_formulas,
+                sections=sections,
+                header_text=header_text,
+                footer_text=footer_text,
+                page_numbers=page_numbers,
+                images=images or (),
+                summary=f"{len(sections)} 节" if sections is not None else f"{len(rows or [])} 行",
             )
         )
 
@@ -210,18 +250,40 @@ def register_tools(ops, actor: str):
         insert_text: str = "",
         replace_addresses: list[str] | None = None,
         base_artifact_id: str | None = None,
+        styles: list[StyleRule] | None = None,
+        delete_pages: list[int] | None = None,
+        keep_pages: list[int] | None = None,
+        rotate_pages: dict[int, int] | None = None,
+        form_values: dict[str, str] | None = None,
+        merge_document_ids: list[str] | None = None,
+        delete_paragraphs: list[int] | None = None,
+        images: list[ImageEmbed] | None = None,
+        clone_rows: list[TableRowClone] | None = None,
+        delete_table_rows: list[TableRowDelete] | None = None,
+        checkboxes: list[CheckboxToggle] | None = None,
+        track_changes: list[TrackChange] | None = None,
+        delete_rows: list[SheetRowDelete] | None = None,
+        rename_sheets: dict[str, str] | None = None,
+        copy_sheets: list[SheetCopy] | None = None,
+        number_formats: list[NumberFormatRule] | None = None,
+        freeze_panes: dict[str, str] | None = None,
+        auto_fit: bool = False,
+        export_pdf: bool = False,
     ) -> dict:
-        """Publish an edited/formatted copy of a document (.docx/.md/.txt) from instructions.
+        """Publish an edited/converted copy (.docx/.xlsx/.md/.txt/.pdf/images) from instructions.
 
-        Supports batch text replacements, inserting/appending paragraphs, and DOCX typography:
-        font_name ('宋体', '黑体', '微软雅黑'), font_size (pt: 12=小四, 14=四号, 16=三号),
-        bold, italic, underline, alignment ('left','center','right','justify'),
-        line_spacing (e.g. 1.5), first_line_indent_chars (e.g. 2), targeting either
-        paragraph..paragraph_end (zero-based) or scope ('title','headings','body','all').
-        Use replace_addresses for replacements limited to specific Word blocks from read_document.
-        To continue a copy, pass its base_artifact_id and the original document_id.
+        Word (.docx): text replacements, insert/append/delete_paragraphs, clone_rows,
+        delete_table_rows, checkboxes (☐/☑), track_changes (native <w:del>/<w:ins>),
+        images (page screenshots or uploaded images), and typography/styles.
+        Excel (.xlsx): delete_rows (protects headers/formulas), rename_sheets, copy_sheets,
+        number_formats, freeze_panes, auto_fit, and images.
+        PDF (.pdf): delete_pages, keep_pages (extract/reorder), rotate_pages (90/180/270),
+        form_values (AcroForm fields), and merge_document_ids (.pdf/.docx/.xlsx/images).
+        Set export_pdf=true on .docx/.xlsx/images to export a finished PDF (optionally merged
+        with merge_document_ids). To continue a copy, pass its base_artifact_id.
         """
         rep_dicts = [r.model_dump() for r in replacements] if replacements else None
+        style_dicts = [s.model_dump() for s in styles] if styles else None
         return _receipt(
             execute(
                 "edit_document",
@@ -232,7 +294,15 @@ def register_tools(ops, actor: str):
                 paragraph,
                 bold,
                 alignment,
-                summary=f"第 {paragraph + 1} 段" if paragraph is not None else "",
+                summary=(
+                    f"第 {paragraph + 1} 段"
+                    if paragraph is not None
+                    else (
+                        "导出 PDF"
+                        if export_pdf
+                        else (f"插图 {len(images)} 张" if images else "")
+                    )
+                ),
                 replacements=rep_dicts,
                 paragraph_end=paragraph_end,
                 scope=scope,
@@ -247,7 +317,71 @@ def register_tools(ops, actor: str):
                 insert_text=insert_text,
                 replace_addresses=replace_addresses,
                 base_artifact_id=base_artifact_id,
+                styles=style_dicts,
+                delete_pages=delete_pages,
+                keep_pages=keep_pages,
+                rotate_pages=rotate_pages,
+                form_values=form_values,
+                merge_document_ids=merge_document_ids,
+                delete_paragraphs=delete_paragraphs,
+                images=images,
+                clone_rows=clone_rows,
+                delete_table_rows=delete_table_rows,
+                checkboxes=checkboxes,
+                track_changes=track_changes,
+                delete_rows=delete_rows,
+                rename_sheets=rename_sheets,
+                copy_sheets=copy_sheets,
+                number_formats=number_formats,
+                freeze_panes=freeze_panes,
+                auto_fit=auto_fit,
+                export_pdf=export_pdf,
             )
+        )
+
+    @tool
+    def annotate_document(
+        target_id: str,
+        annotations: list[AnnotationInput],
+        kind: Literal["document", "artifact"] = "document",
+        export_copy: bool = True,
+    ) -> dict:
+        """Add structured comments/annotations to a PDF, Word, Excel, or text document/artifact.
+
+        Anchors each annotation by address (e.g. 'page:1', 'paragraph:2', 'Sheet1!B3') and
+        optionally exports a native annotated file copy (PDF sticky/free-text notes, Word comments,
+        Excel cell comments).
+        """
+        return _receipt(
+            execute(
+                "annotate_document",
+                ops.annotate,
+                target_id,
+                annotations,
+                kind=kind,
+                export_copy=export_copy,
+                summary=f"{len(annotations)} 条批注",
+            )
+        )
+
+    @tool
+    def recall_session(
+        conversation_id: str,
+        include_artifacts: bool = True,
+        include_documents: bool = True,
+    ) -> dict:
+        """Load turns, artifacts, and referenced document IDs from another workspace session.
+
+        Requires user confirmation on the first call in a session. Use related_sessions from
+        task_context to identify the matching conversation_id before calling.
+        """
+        return execute(
+            "recall_session",
+            ops.recall_session,
+            conversation_id,
+            include_artifacts=include_artifacts,
+            include_documents=include_documents,
+            summary=f"关联会话 {conversation_id[:8]}",
         )
 
     @tool
@@ -263,6 +397,8 @@ def register_tools(ops, actor: str):
         generate_table,
         save_extraction,
         edit_document,
+        annotate_document,
+        recall_session,
         remember_user_fact,
     ]
     for registered_tool in registered:

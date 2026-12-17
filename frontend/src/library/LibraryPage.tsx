@@ -1,4 +1,5 @@
 import {
+  ClipboardPaste,
   Download,
   FileText,
   ListFilter,
@@ -19,6 +20,7 @@ import {
   documentCategory,
   documentRoleLabels,
 } from "./documentLabels";
+import { PasteTextDialog } from "./PasteTextDialog";
 import type { LibraryRemoval } from "./useLibraryActions";
 
 const filters = [
@@ -73,6 +75,7 @@ export function LibraryPage({
   const [docQuery, setDocQuery] = useState("");
   const [docFilter, setDocFilter] = useState<DocFilter>("all");
   const [draggingFiles, setDraggingFiles] = useState(false);
+  const [pasteOpen, setPasteOpen] = useState(false);
   const fileDragDepth = useRef(0);
   const query = docQuery.trim().toLowerCase();
   const visibleDocs = docs.filter((d) => !memoryDocuments.has(d.id));
@@ -169,6 +172,15 @@ export function LibraryPage({
                   <Upload className="icon-md" />
                 )}
                 上传文件
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={uploadBlocked}
+                onClick={() => setPasteOpen(true)}
+              >
+                <ClipboardPaste className="icon-md" />
+                粘贴文本
               </button>
               {!hasDocuments && (
                 <button
@@ -405,6 +417,13 @@ export function LibraryPage({
             </div>
           )}
         </div>
+      )}
+      {pasteOpen && (
+        <PasteTextDialog
+          busy={uploadBlocked}
+          onClose={() => setPasteOpen(false)}
+          onSave={(files) => onUpload(files, "source")}
+        />
       )}
     </section>
   );

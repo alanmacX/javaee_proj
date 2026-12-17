@@ -6,9 +6,16 @@ from typing import Literal
 
 from folio.documents import TEMPLATE_FORMATS, form_structure
 from folio.documents.artifact_read import artifact_blocks
+from folio.documents.diff import diff_documents
 from folio.documents.xlsx_read import xlsx_source_structure
 from folio.errors import NotFoundError
 from folio.tools.search import search_sources
+from folio.tools.vision import vision_read_file
+
+MAX_SOURCE_PREVIEW_CHARS = 12_000
+MAX_SOURCE_PREVIEW_DOC_CHARS = 4_000
+MAX_SOURCE_PREVIEW_DOC_BLOCKS = 60
+MAX_SOURCE_PREVIEW_DOCS = 8
 
 
 @lru_cache(maxsize=64)
@@ -25,25 +32,36 @@ def clamp_read_limit(limit: int) -> int:
     return max(1, min(100, limit))
 
 
-def _trim_block_for_read(block: dict) -> dict:
-    """Keep compact Excel row payloads concise while preserving formatted/formula cell metadata."""
-    cells = block.get("cells")
-    if not cells:
-        return block
-    notable = [
-        cell
-        for cell in cells
-        if cell.get("format_notice")
+def _is_notable_cell(cell: dict) -> bool:
+    return bool(
+        cell.get("format_notice")
         or cell.get("formula_notice")
         or cell.get("cell_type") in {"f", "array_result"}
         or (
             cell.get("raw_value") is not None
             and str(cell["raw_value"]) != cell.get("display_text", "")
         )
-    ]
+    )
+
+
+def _trim_block_for_read(block: dict) -> dict:
+    """Keep compact Excel row payloads concise while preserving formatted/formula cell metadata."""
+    cells = block.get("cells")
+    if not cells:
+        return block
+    notable = [cell for cell in cells if _is_notable_cell(cell)]
     if notable:
         return {"address": block["address"], "text": block["text"], "cells": notable}
     return {"address": block["address"], "text": block["text"]}
+
+
+def _trim_block_for_preview(block: dict) -> dict:
+    """Trim ordinary single-cell Excel metadata in context previews while keeping notable cells."""
+    if block.get("cells"):
+        return _trim_block_for_read(block)
+    if "display_text" in block and not _is_notable_cell(block):
+        return {"address": block["address"], "text": block["text"]}
+    return block
 
 
 def _artifact_structure(store, workspace, path, report):
@@ -83,6 +101,11 @@ class ReadOperations:
         *,
         kind: Literal["document", "artifact"] = "document",
         include_structure: bool = False,
+        compare_to_id: str | None = None,
+        compare_to_kind: Literal["document", "artifact"] = "document",
+        vision: bool = False,
+        vision_page: int = 1,
+        vision_prompt: str = "",
     ):
         if offset < 0:
             raise ValueError("offset 须大于或等于 0")
@@ -90,10 +113,11 @@ class ReadOperations:
         if kind == "artifact":
             artifact = self.store.artifact(self.workspace, document_id)
             path = Path(artifact["path"])
+            name = artifact["name"]
             report = json.loads(artifact["report"])
             blocks = artifact_blocks(path, report)
             result = {
-                "name": artifact["name"],
+                "name": name,
                 "report": report,
                 "total": len(blocks),
                 "blocks": blocks[offset : offset + limit],
@@ -107,31 +131,74 @@ class ReadOperations:
                     report[key] = report[key][offset : offset + limit]
             if counts:
                 result["report_totals"] = counts
-            return {"id": document_id, "offset": offset, **result}
-        doc = self.store.document(self.workspace, document_id)
-        path = Path(doc["path"])
-        page = [_trim_block_for_read(block) for block in doc["blocks"][offset : offset + limit]]
-        result = {
-            "id": doc["id"],
-            "name": doc["name"],
-            "role": doc["role"],
-            "doc_type": doc.get("doc_type", ""),
-            "summary": doc.get("summary", ""),
-            "total": len(doc["blocks"]),
-            "offset": offset,
-            "blocks": page,
-        }
-        if include_structure:
-            if doc["role"] == "source" and path.suffix.lower() == ".xlsx":
-                result["structure"] = {"sheets": xlsx_source_structure(doc["blocks"])}
+            payload = {"id": document_id, "offset": offset, **result}
+        else:
+            doc = self.store.document(self.workspace, document_id)
+            path = Path(doc["path"])
+            name = doc["name"]
+            page = [
+                _trim_block_for_read(block) for block in doc["blocks"][offset : offset + limit]
+            ]
+            payload = {
+                "id": doc["id"],
+                "name": name,
+                "role": doc["role"],
+                "doc_type": doc.get("doc_type", ""),
+                "summary": doc.get("summary", ""),
+                "total": len(doc["blocks"]),
+                "offset": offset,
+                "blocks": page,
+            }
+            if include_structure:
+                if doc["role"] == "source" and path.suffix.lower() == ".xlsx":
+                    payload["structure"] = {"sheets": xlsx_source_structure(doc["blocks"])}
+                else:
+                    payload["structure"] = _form_structure_cached(path)
+
+        if compare_to_id:
+            if compare_to_kind == "artifact":
+                other = self.store.artifact(self.workspace, compare_to_id)
             else:
-                result["structure"] = _form_structure_cached(path)
-        return result
+                other = self.store.document(self.workspace, compare_to_id, with_blocks=False)
+                if other["role"] == "archived":
+                    raise ValueError(f"无法对比已归档文档：{other['name']}")
+            payload["diff"] = diff_documents(
+                path, Path(other["path"]), label_a=name, label_b=other["name"]
+            )
+        if vision:
+            payload["vision"] = vision_read_file(
+                getattr(self, "vision_model", None),
+                path,
+                self.store.root / self.workspace / "render_cache",
+                page=vision_page,
+                prompt=vision_prompt,
+            )
+        return payload
 
     def search(self, queries: list[str], limit: int = 20):
         return search_sources(self.store, self.workspace, queries, limit)
 
-    def task_context(self, template_id: str | None, conversation_id: str | None):
+    def recall_session(
+        self,
+        conversation_id: str,
+        *,
+        include_artifacts: bool = True,
+        include_documents: bool = True,
+    ):
+        return self.store.session_bundle(
+            self.workspace,
+            conversation_id,
+            include_artifacts=include_artifacts,
+            include_documents=include_documents,
+        )
+
+    def task_context(
+        self,
+        template_id: str | None,
+        conversation_id: str | None,
+        *,
+        supplementary_document_ids: list[str] | None = None,
+    ):
         documents = self.store.documents(self.workspace)
         context = {"documents": documents[:50]}
         if len(documents) > 50:
@@ -148,8 +215,60 @@ class ReadOperations:
                     context["selected_form_structure"] = _form_structure_cached(path)
                     if len(doc["blocks"]) <= 40:
                         context["selected_form_preview"] = [
-                            _trim_block_for_read(block) for block in doc["blocks"]
+                            _trim_block_for_preview(block) for block in doc["blocks"]
                         ]
+        if source_previews := self._source_previews(template_id, supplementary_document_ids):
+            context["source_previews"] = source_previews
         if conversation_id:
             context["recent_outputs"] = self.store.recent_artifacts(self.workspace, conversation_id)
+        if related_sessions := self.store.recent_sessions(
+            self.workspace, exclude_conversation=conversation_id
+        ):
+            context["related_sessions"] = related_sessions
         return context
+
+    def _source_previews(
+        self, template_id: str | None, supplementary_document_ids: list[str] | None
+    ) -> list[dict]:
+        non_memory_sources = [
+            doc["id"]
+            for doc in self.store.documents(self.workspace, include_memory_documents=False)
+            if doc["role"] == "source" and doc["id"] != template_id
+        ]
+        candidate_ids = list(
+            dict.fromkeys([*(supplementary_document_ids or ()), *non_memory_sources])
+        )
+        previews: list[dict] = []
+        used_chars = 0
+        for doc_id in candidate_ids:
+            if len(previews) >= MAX_SOURCE_PREVIEW_DOCS or used_chars >= MAX_SOURCE_PREVIEW_CHARS:
+                break
+            try:
+                doc = self.store.document(self.workspace, doc_id)
+            except NotFoundError:
+                continue
+            if doc["role"] != "source":
+                continue
+            non_empty = [
+                _trim_block_for_preview(block)
+                for block in doc["blocks"]
+                if block["text"].strip()
+            ]
+            if not non_empty or len(non_empty) > MAX_SOURCE_PREVIEW_DOC_BLOCKS:
+                continue
+            doc_chars = sum(len(block["text"]) for block in non_empty)
+            if (
+                doc_chars > MAX_SOURCE_PREVIEW_DOC_CHARS
+                or used_chars + doc_chars > MAX_SOURCE_PREVIEW_CHARS
+            ):
+                continue
+            previews.append(
+                {
+                    "id": doc["id"],
+                    "name": doc["name"],
+                    "total": len(doc["blocks"]),
+                    "blocks": non_empty,
+                }
+            )
+            used_chars += doc_chars
+        return previews

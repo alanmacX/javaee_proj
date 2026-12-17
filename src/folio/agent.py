@@ -18,7 +18,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import ToolException, tool
 
-from folio.agent_interactions import FileWriteConfirmation
+from folio.agent_interactions import FileWriteConfirmation, SessionLinkConfirmation
 from folio.agent_policy import (
     DELEGATION_DESCRIPTION,
     SYSTEM_PROMPT,
@@ -59,10 +59,14 @@ def _ensure_harness_profile() -> None:
         _PROFILE_REGISTERED = True
 
 
-def utility_model(settings: Settings, *, timeout: int, max_tokens: int):
+def utility_model(
+    settings: Settings, *, timeout: int, max_tokens: int, max_retries: int | None = None
+):
     """Build a lightweight OpenAI-compatible model for auxiliary tasks (title, classification)."""
     options = {}
-    if settings.thinking_mode != "default":
+    if settings.thinking_mode in {"low", "medium", "high"}:
+        options["reasoning_effort"] = "low"
+    elif settings.thinking_mode != "default":
         options["extra_body"] = {"thinking": {"type": "disabled"}}
     return OpenAICompatibleChat(
         model=settings.model,
@@ -70,7 +74,7 @@ def utility_model(settings: Settings, *, timeout: int, max_tokens: int):
         base_url=settings.base_url,
         use_responses_api=False,
         timeout=min(settings.model_timeout, timeout),
-        max_retries=0,
+        max_retries=min(settings.max_retries, 1) if max_retries is None else max_retries,
         max_tokens=min(settings.max_output_tokens, max_tokens),
         **options,
     )
@@ -80,9 +84,9 @@ def _task_model(settings: Settings):
     if not settings.api_key:
         raise ValueError("未检测到 API Key，请在界面设置或 .env 文件中配置")
     options = {}
-    if settings.thinking_mode == "low":
+    if settings.thinking_mode in {"low", "medium", "high"}:
         # An explicit effort enables reasoning on compatible gateways without vendor routing.
-        options["reasoning_effort"] = "low"
+        options["reasoning_effort"] = settings.thinking_mode
     elif settings.thinking_mode != "default":
         options["extra_body"] = {"thinking": {"type": settings.thinking_mode}}
     return OpenAICompatibleChat(
@@ -154,11 +158,14 @@ def build_agent(
     live_runtime = model is None
     if model is None:
         model = _task_model(settings)
+    if tools.vision_model is None and model is not None:
+        tools.vision_model = model
     subagent_model = (
         utility_model(
             settings,
             timeout=settings.model_timeout,
             max_tokens=min(settings.max_output_tokens, 4096),
+            max_retries=settings.max_retries,
         )
         if live_runtime
         else model
@@ -225,7 +232,11 @@ def build_agent(
             _DisabledTodoListMiddleware(),
             LoopGuardMiddleware(),
             FileDeliveryGuard(tools),
-            *([FileWriteConfirmation(tools)] if check_cancelled else []),
+            *(
+                [SessionLinkConfirmation(tools), FileWriteConfirmation(tools)]
+                if check_cancelled
+                else []
+            ),
         ],
         checkpointer=checkpointer,
         name="folio",

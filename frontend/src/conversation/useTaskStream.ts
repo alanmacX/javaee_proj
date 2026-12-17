@@ -58,6 +58,7 @@ export function useTaskStream({
       if (
         !running(task) ||
         !!task.file_confirmation ||
+        !!task.session_confirmation ||
         completed.has(id) ||
         subscriptions.has(id) ||
         controller.signal.aborted
@@ -100,10 +101,10 @@ export function useTaskStream({
 
       function receiveTask(task: Task) {
         updateTask(task);
-        if (running(task) && !task.file_confirmation) return;
+        if (running(task) && !task.file_confirmation && !task.session_confirmation) return;
         dispose();
         subscriptions.delete(id);
-        if (task.file_confirmation) return;
+        if (task.file_confirmation || task.session_confirmation) return;
         completed.add(id);
         setEventHistory((old) => ({
           ...old,

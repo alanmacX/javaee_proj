@@ -8,8 +8,8 @@ from typing import Literal
 from openpyxl.utils import get_column_letter
 
 from folio.documents import TEMPLATE_FORMATS, generate_summary_table
+from folio.documents.annotations import export_annotated_copy
 from folio.documents.delivery import DELIVERY_FORMATS, inspect_delivery
-from folio.documents.docx_edit import edit_docx
 from folio.documents.docx_write import write_docx
 from folio.documents.metadata import scalar_type
 from folio.documents.missing import (
@@ -18,18 +18,29 @@ from folio.documents.missing import (
     reconcile_missing,
     reconcile_notices,
 )
-from folio.documents.text import edit_text
 from folio.documents.validation import DocumentValidationError
 from folio.documents.xlsx_write import write_xlsx
 from folio.store import uid
 from folio.tools.evidence import evidence_call, verify_citations
-from folio.tools.models import MissingItem, Patch, RowBatch, SummaryRow
+from folio.tools.media import (
+    apply_document_edit,
+    build_extraction_payload,
+    create_rich_docx_file,
+    display_name,
+    effective_row_sources,
+    resolve_edit_source,
+    resolve_image_embeds,
+    verify_patch_with_path,
+)
+from folio.tools.models import (
+    AnnotationInput,
+    ImageEmbed,
+    MissingItem,
+    Patch,
+    RowBatch,
+    SummaryRow,
+)
 from folio.tools.source_rows import read_source_rows
-from folio.tools.values import verify_patch
-
-
-def _display_name(title: str):
-    return re.sub(r'[\\/:*?"<>|]', "_", title.strip())[:60]
 
 
 class WriteOperations:
@@ -72,11 +83,13 @@ class WriteOperations:
         batches: Sequence[RowBatch] = (),
         base_artifact_id: str | None = None,
         missing_items: Sequence[MissingItem] | None = None,
+        exemplar_mode: bool = False,
+        images: Sequence[ImageEmbed] = (),
     ):
-        if not patches and not batches:
+        if not patches and not batches and not images:
             raise DocumentValidationError(
                 "empty_write_plan", ["patches"],
-                "请提供至少一个填写位置或行批次",
+                "请提供至少一个填写位置、行批次或截图插图",
             )
         missing, target_payload, conflicts, argument_paths = parse_missing_items(
             None if missing_items is None else [
@@ -141,24 +154,44 @@ class WriteOperations:
             ),
             target_id=template_id,
         )
-        for patch in patches:
-            verify_patch(patch, lambda citations: self.cite(citations, target_id=template_id))
-        for batch in row_batches:
-            for row in batch.rows:
+        for p_idx, patch in enumerate(patches):
+            verify_patch_with_path(
+                patch,
+                lambda citations: self.cite(citations, target_id=template_id),
+                ["patches", p_idx],
+            )
+        verified_batches = []
+        for b_idx, batch in enumerate(row_batches):
+            updated_rows = []
+            for r_idx, row in enumerate(batch.rows):
+                narrowed_cells = dict(row.cell_sources)
                 for index, (header, value) in enumerate(
                     zip(batch.headers, row.values, strict=True)
                 ):
                     if value is None:
                         continue
                     kind = batch.column_types.get(header) or scalar_type(value)
-                    sources = row.cell_sources.get(index, row.sources)
-                    verify_patch(
+                    sources = effective_row_sources(row, index, value, kind)
+                    if index not in row.cell_sources and sources is not row.sources:
+                        narrowed_cells[index] = sources
+                    verify_patch_with_path(
                         Patch(
-                            address=f"column:{index}", value=value, data_type=kind,
-                            sources=sources, derivation=row.derivations.get(index),
+                            address=f"batches[{b_idx}].rows[{r_idx}].values[{index}] ({header})",
+                            value=value,
+                            data_type=kind,
+                            sources=sources,
+                            derivation=row.derivations.get(index),
                         ),
                         lambda citations: self.cite(citations, target_id=template_id),
+                        ["batches", b_idx, "rows", r_idx, "values", index],
                     )
+                updated_rows.append(
+                    row.model_copy(update={"cell_sources": narrowed_cells})
+                    if len(narrowed_cells) != len(row.cell_sources)
+                    else row
+                )
+            verified_batches.append(batch.model_copy(update={"rows": updated_rows}))
+        row_batches = verified_batches
         entries = [patch.model_dump() for patch in patches]
         plans = [batch.model_dump(exclude={"source"}) for batch in row_batches]
         evidence_contexts = {
@@ -177,10 +210,24 @@ class WriteOperations:
         }
         artifact, output = self.output_path(original.suffix)
         previous = prior.get("patches", [])
+        image_specs, image_records = (
+            resolve_image_embeds(self.store, self.workspace, images, target_id=template_id)
+            if images
+            else (None, [])
+        )
+        all_images = [*prior.get("embedded_images", []), *image_records]
         try:
             writer = write_xlsx if original.suffix == ".xlsx" else write_docx
+            writer_kwargs = {"images": image_specs} if image_specs else {}
             written, validation = writer(
-                source, output, entries, plans, original=original, prior_patches=previous,
+                source,
+                output,
+                entries,
+                plans,
+                original=original,
+                prior_patches=previous,
+                exemplar_mode=exemplar_mode,
+                **writer_kwargs,
             )
 
             for patch in written:
@@ -195,6 +242,7 @@ class WriteOperations:
                         missing if missing is not None else prior.get("missing", []) or []
                     )
                 ),
+                **({"embedded_images": all_images} if all_images else {}),
             }
             report.update(reconcile_notices(prior, notices, task_id=self.task))
             report["written_count"] = len(written)
@@ -218,7 +266,10 @@ class WriteOperations:
             ))
             if base_artifact_id:
                 report["base_artifact_id"] = base_artifact_id
-            display = f"{Path(document['name']).stem} · 已填写{original.suffix}"
+            if exemplar_mode:
+                report["exemplar_mode"] = True
+            suffix_label = "范例克隆" if exemplar_mode else "已填写"
+            display = f"{Path(document['name']).stem} · {suffix_label}{original.suffix}"
             return self.publish(output, artifact, report, display)
         except BaseException:
             output.unlink(missing_ok=True)
@@ -228,13 +279,19 @@ class WriteOperations:
     def create_table(
         self,
         title: str,
-        columns: list[str],
-        rows: list[SummaryRow],
+        columns: list[str] = (),
+        rows: list[SummaryRow] = (),
         format: Literal["xlsx", "docx"] = "xlsx",
         sheet_name: str = "汇总表",
         notes: str = "",
         *,
         missing_items: Sequence[MissingItem] | None = None,
+        summary_formulas: dict[int, str] | None = None,
+        sections: list[dict] | None = None,
+        header_text: str = "",
+        footer_text: str = "",
+        page_numbers: bool = False,
+        images: Sequence[ImageEmbed] = (),
     ):
         clean_title = title.strip() or "数据汇总表"
         missing, target_payload, conflicts, argument_paths = parse_missing_items(
@@ -243,6 +300,36 @@ class WriteOperations:
                 for item in missing_items
             ]
         )
+        suffix = f".{format.lower().lstrip('.')}"
+        if suffix not in {".xlsx", ".docx"}:
+            raise ValueError("format 仅支持 xlsx 或 docx")
+        if sections is not None:
+            if suffix != ".docx":
+                raise ValueError("sections 富文本文档构建仅支持 format='docx'")
+            artifact, output = self.output_path(".docx")
+            try:
+                image_records = create_rich_docx_file(
+                    self.store, self.workspace, output, title=clean_title, sections=sections,
+                    header_text=header_text, footer_text=footer_text,
+                    page_numbers=page_numbers, images=images,
+                )
+                report = {
+                    "kind": "generated_table",
+                    "title": clean_title,
+                    "columns": [],
+                    "patches": [],
+                    "sections_count": len(sections),
+                    "missing": missing or [],
+                    **({"embedded_images": image_records} if image_records else {}),
+                }
+                report.update(reconcile_missing(
+                    output, report, missing=missing, targets=target_payload, conflicts=conflicts,
+                    paths=argument_paths, task_id=self.task,
+                ))
+                return self.publish(output, artifact, report, f"{display_name(clean_title)}.docx")
+            except BaseException:
+                output.unlink(missing_ok=True)
+                raise
         if not columns or not rows:
             raise ValueError("请提供表头列名与至少一行数据")
         if any(len(row.values) != len(columns) for row in rows):
@@ -252,19 +339,22 @@ class WriteOperations:
             for row in rows
             for citation in chain(row.sources, *row.cell_sources.values())
         )
-        for row in rows:
-            for index, value in enumerate(row.values):
-                sources = row.cell_sources.get(index, row.sources)
-                verify_patch(
+        resolved_cell_sources = {}
+        for r_idx, row in enumerate(rows):
+            for index, (col_name, value) in enumerate(zip(columns, row.values, strict=True)):
+                kind = scalar_type(value)
+                sources = effective_row_sources(row, index, value, kind)
+                resolved_cell_sources[r_idx, index] = sources
+                verify_patch_with_path(
                     Patch(
-                        address=f"column:{index}", value=value, sources=sources,
+                        address=f"rows[{r_idx}].values[{index}] ({col_name})",
+                        value=value,
+                        sources=sources,
                         derivation=row.derivations.get(index),
                     ),
                     self.cite,
+                    ["rows", r_idx, "values", index],
                 )
-        suffix = f".{format.lower().lstrip('.')}"
-        if suffix not in {".xlsx", ".docx"}:
-            raise ValueError("format 仅支持 xlsx 或 docx")
         artifact, output = self.output_path(suffix)
         safe_sheet = re.sub(r"[\\/*?:\[\]]", "_", sheet_name.strip())[:31] or "汇总表"
         raw_rows = [r.values for r in rows]
@@ -272,7 +362,9 @@ class WriteOperations:
         patches_report = []
         for r_idx, row in enumerate(rows):
             for c_idx, col_name in enumerate(columns):
-                sources_dump = [s.model_dump() for s in row.cell_sources.get(c_idx, row.sources)]
+                sources_dump = [
+                    s.model_dump() for s in resolved_cell_sources[r_idx, c_idx]
+                ]
                 val = row.values[c_idx] if c_idx < len(row.values) else ""
                 if str(val).strip() == "":
                     continue
@@ -301,7 +393,8 @@ class WriteOperations:
         }
         try:
             generate_summary_table(
-                output, clean_title, columns, raw_rows, sheet_name=safe_sheet, notes=notes
+                output, clean_title, columns, raw_rows, sheet_name=safe_sheet, notes=notes,
+                summary_formulas=summary_formulas,
             )
             report.update(reconcile_missing(
                 output, report, missing=missing, targets=target_payload, conflicts=conflicts,
@@ -319,39 +412,8 @@ class WriteOperations:
             raise ValueError("请至少指定一个提取字段")
         self.cite(citation for field in fields for citation in field.sources)
         artifact, output = self.output_path(".json")
-        enriched_fields = []
-        db_records = []
-        doc_names = {d["id"]: d["name"] for d in self.store.documents(self.workspace)}
-        for field in fields:
-            dtype = field.data_type or scalar_type(field.value)
-            verify_patch(field, self.cite)
-            dumped = field.model_dump()
-            dumped["data_type"] = dtype
-            enriched_fields.append(dumped)
-            primary = field.sources[0]
-            db_records.append(
-                {
-                    "record_group": field.record_group,
-                    "field_name": field.address,
-                    "field_value": field.value,
-                    "data_type": dtype,
-                    "document_id": primary.document_id,
-                    "document_name": (
-                        "来源指令" if primary.document_id == "task_input"
-                        else doc_names.get(primary.document_id, "参考资料")
-                    ),
-                    "source_task_id": primary.source_task_id,
-                    "address": primary.address,
-                    "quote": primary.quote,
-                }
-            )
-        report = {
-            "kind": "extraction",
-            "title": title.strip() or "提取结果",
-            "fields": enriched_fields,
-        }
-        display_name = (
-            f"{_display_name(title)} · 提取结果.json" if title.strip() else "提取结果.json"
+        report, db_records, display_name = build_extraction_payload(
+            self.store, self.workspace, self.cite, fields, title
         )
         try:
             output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -374,53 +436,54 @@ class WriteOperations:
         replacements: list[dict] | None = None,
         append_paragraphs: list[str] | None = None,
         base_artifact_id: str | None = None,
+        styles: list[dict] | None = None,
+        delete_pages: list[int] | None = None,
+        keep_pages: list[int] | None = None,
+        merge_document_ids: Sequence[str] | None = None,
+        delete_paragraphs: list[int] | None = None,
+        images: Sequence[ImageEmbed] | None = None,
+        export_pdf: bool = False,
         **options,
     ):
-        doc = self.store.document(self.workspace, document_id, with_blocks=False)
-        source = Path(doc["path"])
-        if doc["role"] == "archived" or source.suffix not in {".docx", ".txt", ".md"}:
-            raise ValueError("仅支持修改可用的 .docx、.txt、.md 文档")
-        earlier_edits = {}
-        base_artifact_id = base_artifact_id or self.selected_base(document_id)
-        if base_artifact_id:
-            base = self.store.artifact(self.workspace, base_artifact_id)
-            prior = json.loads(base["report"])
-            base_path = Path(base["path"])
-            if (
-                (prior.get("document_id") or prior.get("template_id")) != document_id
-                or prior.get("kind") not in {"document_edit", "template_fill"}
-                or base_path.suffix != source.suffix
-            ):
-                raise ValueError("继续编辑须使用同一资料的已有生成文件")
-            source = base_path
-            if base["task"] == self.task and prior["kind"] == "document_edit":
-                earlier_edits = prior
+        doc, source, earlier_edits, base_artifact_id = resolve_edit_source(
+            self.store,
+            self.workspace,
+            self.task,
+            document_id,
+            base_artifact_id,
+            self.selected_base,
+        )
         pairs = [
             (item["old"], item.get("new", "")) for item in replacements or [] if item.get("old")
         ]
         if old:
             pairs.insert(0, (old, new))
-        artifact, output = self.output_path(source.suffix)
+        out_suffix = ".pdf" if export_pdf else source.suffix
+        artifact, output = self.output_path(out_suffix)
         try:
-            if source.suffix == ".docx":
-                operations, count = edit_docx(
-                    source,
-                    output,
-                    pairs,
-                    paragraph=paragraph,
-                    bold=bold,
-                    alignment=alignment,
-                    append_paragraphs=append_paragraphs,
-                    **options,
-                )
-            else:
-                if any(
-                    v is not None and v != ""
-                    for v in (paragraph, bold, alignment, *options.values())
-                ):
-                    raise ValueError("纯文本文件支持文字替换和文末追加")
-                operations, count = edit_text(source, output, pairs, append_paragraphs)
-            display = f"{Path(doc['name']).stem} · 已修改{source.suffix}"
+            operations, count, image_records = apply_document_edit(
+                self.store,
+                self.workspace,
+                document_id,
+                doc["name"],
+                source,
+                output,
+                pairs=pairs,
+                paragraph=paragraph,
+                bold=bold,
+                alignment=alignment,
+                append_paragraphs=append_paragraphs,
+                styles=styles,
+                delete_pages=delete_pages,
+                keep_pages=keep_pages,
+                merge_document_ids=merge_document_ids,
+                delete_paragraphs=delete_paragraphs,
+                images=images,
+                export_pdf=export_pdf,
+                options=options,
+            )
+            all_images = [*earlier_edits.get("embedded_images", []), *image_records]
+            display = f"{Path(doc['name']).stem} · 已修改{out_suffix}"
             return self.publish(
                 output,
                 artifact,
@@ -435,6 +498,7 @@ class WriteOperations:
                     "bold": bold,
                     "alignment": alignment,
                     "operations": [*earlier_edits.get("operations", []), *operations],
+                    **({"embedded_images": all_images} if all_images else {}),
                 },
                 display,
             )
@@ -452,3 +516,66 @@ class WriteOperations:
         if not self.suggest_memories:
             raise ValueError("未授权保存本轮告知的信息")
         return self.store.suggest_memory(self.workspace, self.task, label, value)
+
+    def annotate(
+        self,
+        target_id: str,
+        annotations: Sequence[AnnotationInput],
+        *,
+        kind: Literal["document", "artifact"] = "document",
+        export_copy: bool = True,
+    ):
+        if not annotations:
+            raise ValueError("请提供至少一条批注")
+        if kind == "artifact":
+            target = self.store.artifact(self.workspace, target_id)
+            source = Path(target["path"])
+            name = target["name"]
+        else:
+            target = self.store.document(self.workspace, target_id, with_blocks=False)
+            if target["role"] == "archived":
+                raise ValueError("无法批注已归档的文档")
+            source = Path(target["path"])
+            name = target["name"]
+
+        saved = []
+        payloads = []
+        for item in annotations:
+            entry = item.model_dump() if hasattr(item, "model_dump") else dict(item)
+            record = self.store.add_annotation(
+                self.workspace,
+                kind,
+                target_id,
+                entry["address"],
+                entry["content"],
+                quote=entry.get("quote", ""),
+                author="Folio",
+                color=entry.get("color", "amber"),
+            )
+            saved.append(record)
+            payloads.append({**record, "free_text": bool(entry.get("free_text"))})
+
+        result = {"annotation_count": len(saved), "annotations": saved}
+        if export_copy:
+            artifact, output = self.output_path(source.suffix)
+            try:
+                operations = export_annotated_copy(source, output, payloads)
+                display = f"{Path(name).stem} · 已批注{source.suffix}"
+                published = self.publish(
+                    output,
+                    artifact,
+                    {
+                        "kind": "annotated_copy",
+                        "target_kind": kind,
+                        "target_id": target_id,
+                        **({"document_id": target_id} if kind == "document" else {}),
+                        "operations": operations,
+                        "annotation_count": len(saved),
+                    },
+                    display,
+                )
+                result.update(published)
+            except BaseException:
+                output.unlink(missing_ok=True)
+                raise
+        return result

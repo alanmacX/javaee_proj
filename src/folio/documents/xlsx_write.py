@@ -18,6 +18,7 @@ from folio.documents.slots import (
     edit_metadata,
     multi_revision_span,
     ordered_slots,
+    placeholder_spans,
     revision_candidates,
     revision_entries,
     revision_span,
@@ -25,6 +26,7 @@ from folio.documents.slots import (
     slot_span,
     writable,
 )
+from folio.documents.xlsx_edit import embed_images_in_xlsx
 from folio.documents.xlsx_read import (
     EXCEL_ADDR_RE,
     EXCEL_COLUMNS,
@@ -395,7 +397,7 @@ def _next_rows(layouts, bounds, appended):
     return starts
 
 
-def _write_cells(book, patches, layouts, template, prior_patches):
+def _write_cells(book, patches, layouts, template, prior_patches, *, exemplar_mode: bool = False):
     bounds = {}
     protected_ranges = {}
     for sheet in book:
@@ -425,6 +427,9 @@ def _write_cells(book, patches, layouts, template, prior_patches):
             raise ValueError(f"位置属于公式范围，禁止覆盖：{address}")
         last, width = bounds[sheet.title]
         layout = layouts.get(sheet.title)
+        if layout and row <= layout[0]:
+            if exemplar_mode:
+                raise ValueError(f"位置属于受保护的表头，禁止覆盖：{address}")
         if layout and row > last:
             if col not in layout[1]:
                 raise ValueError(f"追加位置超出原有表头：{address}")
@@ -450,21 +455,32 @@ def _write_cells(book, patches, layouts, template, prior_patches):
             for patch in entries:
                 patch["address"] = address
                 original_text = _cell_text(template[sheet_name]._cells.get((row, col)))
-                original_span = slot_span(
-                    original_text, patch.get("placeholder", ""), patch.get("slot_index")
-                )
-                (start, end), index = continuation_slot(
-                    original_text,
-                    text,
-                    patch.get("placeholder", ""),
-                    patch.get("slot_index"),
-                    previous.get(address, []),
-                    lambda entry: str(typed_value(entry["value"], entry.get("data_type"), address)),
-                )
-                patch["slot_index"] = index
-                marker = original_text[slice(*original_span)]
-                if marker.strip():
-                    patch["placeholder"] = marker
+                if (
+                    exemplar_mode
+                    and not patch.get("placeholder")
+                    and patch.get("slot_index") is None
+                    and not placeholder_spans(original_text)
+                ):
+                    start, end = 0, len(text)
+                    patch["slot_index"] = 0
+                else:
+                    original_span = slot_span(
+                        original_text, patch.get("placeholder", ""), patch.get("slot_index")
+                    )
+                    (start, end), index = continuation_slot(
+                        original_text,
+                        text,
+                        patch.get("placeholder", ""),
+                        patch.get("slot_index"),
+                        previous.get(address, []),
+                        lambda entry: str(
+                            typed_value(entry["value"], entry.get("data_type"), address)
+                        ),
+                    )
+                    patch["slot_index"] = index
+                    marker = original_text[slice(*original_span)]
+                    if marker.strip():
+                        patch["placeholder"] = marker
                 planned.append(((start, end), patch))
             for span, patch in ordered_slots(planned, address):
                 expected[key] = _set_value(cell, patch, span)
@@ -507,20 +523,35 @@ def _protected_structure(book):
 
 
 def write_xlsx(
-    source, target, patches, batches, *, original, revisions=None, generated=False, prior_patches=()
+    source,
+    target,
+    patches,
+    batches,
+    *,
+    original,
+    revisions=None,
+    generated=False,
+    prior_patches=(),
+    exemplar_mode: bool = False,
+    images: list[dict] | None = None,
 ):
     with ExitStack() as resources:
         book = resources.enter_context(closing(load_workbook(source, rich_text=True)))
+        initial_images = sum(len(s._images) for s in book.worksheets)
         protected = _protected_structure(book)
         if revisions is None:
             template = book if source == original else _load_template(resources, original)
             layouts = _header_layouts(template)
             added, expected_cells, expected_rows = _batch_patches(book, batches, layouts)
             patches = [*patches, *added]
-            expected, next_rows = _write_cells(book, patches, layouts, template, prior_patches)
+            expected, next_rows = _write_cells(
+                book, patches, layouts, template, prior_patches, exemplar_mode=exemplar_mode
+            )
         else:
             expected = _revise_cells(book, original, patches, revisions, generated)
             next_rows = {}
+        if images:
+            embed_images_in_xlsx(book, list(images))
         book.calculation.fullCalcOnLoad = True
         book.calculation.forceFullCalc = True
         book.save(target)
@@ -529,6 +560,10 @@ def write_xlsx(
     try:
         if _protected_structure(verified) != protected:
             raise ValueError("Excel 公式或合并区域回读校验失败")
+        if images:
+            img_total = sum(len(s._images) for s in verified.worksheets)
+            if img_total < initial_images + len(images):
+                raise ValueError("Excel 图片嵌入回读校验失败")
         for (name, row, col), value in expected.items():
             cell = verified[name].cell(row, col)
             if not same_cell_value(cell, value):

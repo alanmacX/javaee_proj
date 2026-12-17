@@ -8,7 +8,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 from folio.agent import build_agent
-from folio.config import Settings
+from folio.config import Settings, ThinkingMode
 from folio.errors import ConversationBusy, NotFoundError
 from folio.services.runtime import Runtime, TaskCancellation, TaskCancelled
 from folio.services.task_completion import (
@@ -24,6 +24,23 @@ from folio.store import Store
 from folio.tools import DocumentTools
 
 logger = logging.getLogger(__name__)
+
+
+def _message_usage(message) -> dict[str, int] | None:
+    meta = getattr(message, "usage_metadata", None)
+    if isinstance(meta, dict) and (meta.get("input_tokens") or meta.get("output_tokens")):
+        inp = int(meta.get("input_tokens") or 0)
+        out = int(meta.get("output_tokens") or 0)
+        tot = int(meta.get("total_tokens") or (inp + out))
+        return {"input_tokens": inp, "output_tokens": out, "total_tokens": tot}
+    resp_meta = getattr(message, "response_metadata", None) or {}
+    tu = resp_meta.get("token_usage")
+    if isinstance(tu, dict) and (tu.get("prompt_tokens") or tu.get("completion_tokens")):
+        inp = int(tu.get("prompt_tokens") or 0)
+        out = int(tu.get("completion_tokens") or 0)
+        tot = int(tu.get("total_tokens") or (inp + out))
+        return {"input_tokens": inp, "output_tokens": out, "total_tokens": tot}
+    return None
 
 
 class ModelNotConfigured(Exception):
@@ -50,6 +67,7 @@ def submit_task(
     *,
     base_artifact_id: str | None = None,
     allow_memory: bool = False,
+    thinking_mode: ThinkingMode | None = None,
     operation_id: str | None = None,
     supplementary_document_ids: list[str] | None = None,
 ):
@@ -61,6 +79,7 @@ def submit_task(
             workspace, instruction, template_id, conversation_id, clear_template,
             base_artifact_id=base_artifact_id, allow_memory=allow_memory,
             operation_id=operation_id, supplementary_document_ids=supplementary_document_ids,
+            thinking_mode=thinking_mode, effective_thinking_mode=settings.thinking_mode,
         )
         logger.info(
             "Task queued workspace=%s task_id=%s conversation_id=%s",
@@ -73,7 +92,7 @@ def submit_task(
     with runtime.provider.task_snapshot() as settings:
         fingerprint = task_request_fingerprint(
             instruction, template_id, conversation_id, clear_template, base_artifact_id,
-            allow_memory, supplementary_document_ids,
+            allow_memory, supplementary_document_ids, thinking_mode,
         )
         if existing := store.replayed_task(workspace, operation_id, fingerprint):
             return existing
@@ -81,6 +100,8 @@ def submit_task(
             raise ModelNotConfigured(
                 "尚未配置 API Key，请在设置中填写，或在 .env 中配置 FOLIO_API_KEY"
             )
+        if thinking_mode is not None:
+            settings = settings.model_copy(update={"thinking_mode": thinking_mode})
         task = runtime.enqueue(
             create_task,
             lambda task, queued_at: run_task(
@@ -95,18 +116,20 @@ def submit_task(
     return task
 
 
-def resume_file_write(runtime, workspace, task_id, request_id, approved):
+def _resume_confirmation(runtime, workspace, task_id, decide_fn):
     store = runtime.store
-    store.task(workspace, task_id)
+    task = store.task(workspace, task_id)
     cancellation = TaskCancellation()
 
     def approve():
         job = runtime._task_jobs.get((workspace, task_id))
         if job and not job[1].done():
             raise ConversationBusy("正在保存任务进度，请稍后确认")
-        return store.decide_files(workspace, task_id, request_id, approved)
+        return decide_fn()
 
     with runtime.provider.task_snapshot() as settings:
+        if task["thinking_mode"] is not None:
+            settings = settings.model_copy(update={"thinking_mode": task["thinking_mode"]})
         return runtime.enqueue(
             approve,
             lambda _task, queued_at: run_task(
@@ -115,6 +138,24 @@ def resume_file_write(runtime, workspace, task_id, request_id, approved):
             ),
             cancellation=cancellation,
         )
+
+
+def resume_file_write(runtime, workspace, task_id, request_id, approved):
+    return _resume_confirmation(
+        runtime,
+        workspace,
+        task_id,
+        lambda: runtime.store.decide_files(workspace, task_id, request_id, approved),
+    )
+
+
+def resume_session_link(runtime, workspace, task_id, request_id, approved):
+    return _resume_confirmation(
+        runtime,
+        workspace,
+        task_id,
+        lambda: runtime.store.decide_sessions(workspace, task_id, request_id, approved),
+    )
 
 
 class EmptyModelReply(RuntimeError):
@@ -150,7 +191,11 @@ def _execute_task(store, task, settings, model, cancellation, connection, *, res
     cancellation.check()
     workspace, task_id = task["workspace"], task["id"]
     tools = DocumentTools(store, workspace, task_id, suggest_memories=True)
-    context = tools.task_context(task["template_id"], task["conversation_id"])
+    context = tools.task_context(
+        task["template_id"],
+        task["conversation_id"],
+        supplementary_document_ids=task.get("supplementary_document_ids"),
+    )
     if task.get("base_artifact_id"):
         context["selected_base_artifact_id"] = task["base_artifact_id"]
     context["supplementary_document_ids"] = task.get("supplementary_document_ids") or []
@@ -190,6 +235,8 @@ def _execute_task(store, task, settings, model, cancellation, connection, *, res
                     continue
                 for message in payload.get("messages", []):
                     if message.type == "ai":
+                        if usage := _message_usage(message):
+                            store.event(workspace, task_id, "usage", usage)
                         if not namespace and (
                             summary := provider_public_summary(message, settings)
                         ):
@@ -207,11 +254,26 @@ def _execute_task(store, task, settings, model, cancellation, connection, *, res
     cancellation.check()
     snapshot = agent.get_state(config)
     if snapshot.interrupts:
-        store.event(workspace, task_id, "file_confirmation", snapshot.interrupts[0].value)
+        payload = snapshot.interrupts[0].value
+        if isinstance(payload, dict) and payload.get("kind") == "session_confirmation":
+            store.event(
+                workspace, task_id, "session_confirmation", {"sessions": payload["sessions"]}
+            )
+        else:
+            store.event(workspace, task_id, "file_confirmation", payload)
         return None
     final = snapshot.values["messages"][-1]
     if final.type == "ai" and (text := final.text.strip()):
-        return {"message": text}
+        usage_events = [
+            e["payload"] for e in store.events(workspace, task_id) if e.get("kind") == "usage"
+        ]
+        summary_usage = {
+            "input_tokens": sum(int(u.get("input_tokens") or 0) for u in usage_events),
+            "output_tokens": sum(int(u.get("output_tokens") or 0) for u in usage_events),
+            "total_tokens": sum(int(u.get("total_tokens") or 0) for u in usage_events),
+            "llm_calls": len(usage_events),
+        }
+        return {"message": text, "usage": summary_usage}
 
     finish_reason = final.response_metadata.get("finish_reason")
     if finish_reason == "length":

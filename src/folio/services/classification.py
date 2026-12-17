@@ -1,5 +1,6 @@
 import json
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -73,7 +74,13 @@ def _classify(model, doc, structure):
         ),
         HumanMessage(content=f"资料：{source}"),
     ]
-    raw = model.invoke(messages).text.strip()
+    raw = ""
+    for attempt in range(2):
+        raw = model.invoke(messages).text.strip()
+        if raw or attempt == 1:
+            break
+    if not raw:
+        raise ValueError("Empty classification response")
     labels = SemanticLabels.model_validate_json(_extract_json_object(raw)).model_dump()
     labels["data_types"] = list(dict.fromkeys([*structure["data_types"], *labels["data_types"]]))[
         :6
@@ -102,7 +109,7 @@ def run_classification(
             if doc["id"] in selected
         ]
         if model is None and settings.api_key:
-            model = utility_model(settings, timeout=25, max_tokens=1536)
+            model = utility_model(settings, timeout=25, max_tokens=2048)
         elif model is None:
             logger.warning(
                 "分类回退为结构识别（ModelNotConfigured）: workspace=%s job_id=%s",
@@ -110,8 +117,7 @@ def run_classification(
                 job_id,
             )
 
-        results = []
-        for summary in candidates:
+        def classify_one(summary):
             doc = store.document(workspace, summary["id"])
             metadata = structural_metadata(doc["name"], doc["role"], doc["blocks"])
             recognition_source = "结构识别"
@@ -126,15 +132,21 @@ def run_classification(
                     )
                 else:
                     recognition_source = "语义识别"
-            results.append(
-                {
-                    "document_id": doc["id"],
-                    "name": doc["name"],
-                    "role": doc["role"],
-                    "recognition_source": recognition_source,
-                    **metadata,
-                }
-            )
+            return {
+                "document_id": doc["id"],
+                "name": doc["name"],
+                "role": doc["role"],
+                "recognition_source": recognition_source,
+                **metadata,
+            }
+
+        if model is not None and len(candidates) > 1:
+            with ThreadPoolExecutor(
+                max_workers=min(4, len(candidates)), thread_name_prefix="folio-classify"
+            ) as pool:
+                results = list(pool.map(classify_one, candidates))
+        else:
+            results = [classify_one(summary) for summary in candidates]
         retry_busy(
             lambda: store.complete_classification(workspace, job_id, results),
             workspace,

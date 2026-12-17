@@ -37,7 +37,7 @@ def read_result_summary(result):
     return f"{name} · {_range(offset + 1, offset + len(blocks), '个内容块')}"
 
 
-def fill_summary(patch_count: int, batches: list[RowBatch]) -> str:
+def fill_summary(patch_count: int, batches: list[RowBatch], image_count: int = 0) -> str:
     parts = []
     for batch in batches[:3]:
         count = (
@@ -52,4 +52,6 @@ def fill_summary(patch_count: int, batches: list[RowBatch]) -> str:
         parts.append(f"另 {len(batches) - 3} 批")
     if patch_count:
         parts.append(f"填写 {patch_count} 处")
+    if image_count:
+        parts.append(f"插图 {image_count} 张")
     return " · ".join(parts)

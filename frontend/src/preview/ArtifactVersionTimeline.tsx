@@ -2,12 +2,6 @@ import { ChevronDown, ChevronUp, GitCommitHorizontal } from "lucide-react";
 import { useState } from "react";
 import type { ArtifactVersion } from "../api";
 
-const LINK_LABELS: Record<NonNullable<ArtifactVersion["link_type"]>, string> = {
-  initial: "初始生成",
-  continue: "续填更新",
-  edit: "人工修订",
-};
-
 function formatShortTime(raw?: string): string {
   if (!raw) return "";
   const date = new Date(raw.includes("T") ? raw : `${raw.replace(" ", "T")}Z`);
@@ -61,7 +55,7 @@ export function ArtifactVersionTimeline({
   onContinue?: () => void;
   original?: { name: string; open?: () => void };
 }) {
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   if (!versions.length || (versions.length < 2 && !original)) return null;
 
   const versionById = new Map(versions.map((item) => [item.id, item.version]));
@@ -94,7 +88,7 @@ export function ArtifactVersionTimeline({
           onClick={() => setExpanded((current) => !current)}
         >
           <GitCommitHorizontal className="icon-sm" />
-          <span>版本记录 ({versions.length + Number(!!original)})</span>
+          <span>版本历史</span>
           {expanded ? (
             <ChevronUp className="icon-sm" />
           ) : (
@@ -127,9 +121,6 @@ export function ArtifactVersionTimeline({
               ? versionById.get(item.parent_id)
               : undefined;
             const stats = versionStats(item);
-            const linkLabel = item.link_type
-              ? LINK_LABELS[item.link_type]
-              : "版本";
             const timeLabel = formatShortTime(item.created_at);
             return (
               <li
@@ -150,18 +141,10 @@ export function ArtifactVersionTimeline({
                   >
                     <div className="version-node-head">
                       <span className="version-tag">v{item.version}</span>
-                      <span
-                        className="version-kind-pill"
-                        data-kind={item.link_type ?? "initial"}
-                      >
-                        {item.kind === "document_edit" && item.link_type !== "edit" ? "Agent 修改" : linkLabel}
-                      </span>
-                      {parentVersion !== undefined && (
-                        <span className="version-parent">
-                          基于 v{parentVersion}
-                        </span>
+                      {item.link_type === "edit" && <span className="version-parent">手动修改</span>}
+                      {parentVersion !== undefined && parentVersion !== item.version - 1 && (
+                        <span className="version-parent">来自 v{parentVersion}</span>
                       )}
-                      {!item.parent_id && original && <span className="version-parent">基于原件</span>}
                       {isActive && (
                         <span className="version-current-pill">当前</span>
                       )}
@@ -185,7 +168,7 @@ export function ArtifactVersionTimeline({
                       disabled={saving}
                       onClick={onContinue}
                     >
-                      基于此版本续填
+                      继续填写
                     </button>
                   )}
                 </div>

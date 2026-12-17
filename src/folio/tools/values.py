@@ -71,6 +71,31 @@ def _cited_quantities(citations):
     return numbers, occurrences
 
 
+def narrow_numeric_sources(value, citations):
+    """Narrow row-level multi-citation lists to the citation(s) matching value uniquely."""
+    if len(citations) <= 1 or type(value) is bool:
+        return citations
+    try:
+        expected = Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return citations
+    if not expected.is_finite():
+        return citations
+    exact = []
+    containing = []
+    for citation in citations:
+        if citation._verified_text is None:
+            return citations
+        nums, _ = _cited_quantities([citation])
+        if expected in nums:
+            containing.append(citation)
+            if nums == {expected}:
+                exact.append(citation)
+    if exact and len(exact) == len(containing):
+        return exact
+    return citations
+
+
 def verify_number(value, citations, address):
     expected = Decimal(str(value))
     for citation in citations:
@@ -92,7 +117,10 @@ def verify_number(value, citations, address):
     numbers, all_occurrences = _cited_quantities(citations)
     occurrences = [occ for occ in all_occurrences if occ.value == expected]
     if not expected.is_finite() or expected not in numbers:
-        raise ValueError(f"数值与引用原文不匹配：{address}。请修正抄录值或提供可核验的推导")
+        raise ValueError(
+            f"数值与引用原文不匹配：{address}。"
+            "请在 sources 或 cell_sources 中补充包含该数值的逐字引用，或修正抄录值/提供可核验的推导"
+        )
     if len(numbers) != 1:
         raise ValueError(
             f"数值引用存在歧义：{address}。请为每个字段提供只包含该数值的精确引用，"

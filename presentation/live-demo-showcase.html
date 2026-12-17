@@ -1,0 +1,706 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Folio vs Claude Code 同提示词实测与成果截图</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #131c2e;
+      --border: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #34d399;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 28px 20px 64px;
+      background: radial-gradient(circle at 20% 8%, #13223b 0%, var(--bg) 55%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+    }
+    .wrap { max-width: 1240px; margin: 0 auto; }
+    header { margin-bottom: 24px; }
+    header h1 { margin: 0 0 6px; font-size: 26px; }
+    header p { margin: 0; color: var(--muted); font-size: 14px; }
+    .task-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 24px;
+      margin-bottom: 24px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+    }
+    .card-head h2 { margin: 0 0 8px; font-size: 20px; }
+    .prompt {
+      margin: 0;
+      padding: 10px 14px;
+      background: #0b1220;
+      border-left: 3px solid var(--accent);
+      border-radius: 8px;
+      font-size: 14px;
+      color: #e2e8f0;
+    }
+    .speed-badge {
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(6, 95, 70, 0.4);
+      border: 1px solid #10b981;
+      color: #6ee7b7;
+      font-weight: 700;
+      font-size: 14px;
+      white-space: nowrap;
+    }
+    .metrics-grid, .shots-grid, .replies-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 18px;
+    }
+    .metric {
+      padding: 14px 16px;
+      border-radius: 12px;
+      background: var(--card);
+      border: 1px solid var(--border);
+    }
+    .folio-box { border-color: rgba(56, 189, 248, 0.4); }
+    .m-title { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .m-stat { margin-top: 6px; font-size: 15px; font-weight: 700; }
+    .shot-col, .reply-col {
+      background: #0b1220;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }
+    .shot-head { font-size: 13px; font-weight: 700; margin-bottom: 10px; }
+    .shot-head.folio { color: var(--accent); }
+    .shot-head.claude { color: #cbd5e1; }
+    .shot-list img {
+      width: 100%;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      background: #fff;
+      display: block;
+      margin-bottom: 10px;
+    }
+    .reply-col h3 { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
+    pre {
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 0 0 10px;
+      padding: 12px;
+      background: var(--card);
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 13px;
+      line-height: 1.55;
+      color: #e2e8f0;
+    }
+    details summary {
+      cursor: pointer;
+      color: var(--accent);
+      font-size: 12px;
+      font-weight: 600;
+    }
+    details ol {
+      margin: 8px 0 0;
+      padding-left: 18px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.6;
+    }
+    @media (max-width: 860px) {
+      .metrics-grid, .shots-grid, .replies-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Folio vs Claude Code 同提示词真实对比与成果截图</h1>
+      <p>
+        模型：<code>DeepSeek-V4.1-Flash-1017-Event</code> ·
+        Folio 线上工作区：<code>真实演示对比（同提示词版）</code> (http://127.0.0.1:8000)
+      </p>
+    </header>
+    
+        <section class="task-card">
+          <div class="card-head">
+            <div>
+              <h2>1. Word 多源填表</h2>
+              <p class="prompt"><strong>完全相同提示词：</strong>帮我把《软件工程课程设计与大创结题登记表.docx》填完，阶段研发总结控制在120字以内，生成新文件别改原件。</p>
+            </div>
+            <span class="speed-badge">5.1× 更快 · 13.73× 省Token</span>
+          </div>
+          <div class="metrics-grid">
+            <div class="metric folio-box">
+              <div class="m-title">Folio 专用 Harness</div>
+              <div class="m-stat">
+                16.72s · 1 tools ·
+                33,686 in_tok · 12/14 (85.7%)
+              </div>
+            </div>
+            <div class="metric claude-box">
+              <div class="m-title">Claude Code 通用 Harness</div>
+              <div class="m-stat">
+                85.26s · 17 turns ·
+                462,641 in_tok · 12/14 (85.7%)
+              </div>
+            </div>
+          </div>
+          
+            <div class="shots-grid">
+              <div class="shot-col">
+                <div class="shot-head folio">Folio 生成文件效果（原件未改）</div>
+                <div class="shot-list"><img src="demo_outputs/word_fill_folio_p1.png" alt="Folio 成果截图 1" /></div>
+              </div>
+              <div class="shot-col">
+                <div class="shot-head claude">Claude Code 输出文件效果</div>
+                <div class="shot-list"><img src="demo_outputs/word_fill_claude_p1.png" alt="Claude Code 成果截图 1" /></div>
+              </div>
+            </div>
+            
+          <div class="replies-grid">
+            <div class="reply-col">
+              <h3>Folio 真实回复</h3>
+              <pre>已生成新文件《软件工程课程设计与大创结题登记表 · 已填写.docx》，原件未改动，15 处占位全部填好，无待补项。
+
+填写要点：
+- **学院/项目信息**：软件工程学院、项目名称、编号 202611451023、省级项目、指导教师陈明远副教授（均取自立项与阶段进展报告）
+- **负责人信息**：高焱、学号 2306010123、电话 13851902301、邮箱 gaoyan23@jit.edu.cn（通讯录）
+- **核心成员**：蒋徐杰（2306010124）；实验室：江宁校区科技楼 A406
+- **经费**：批准 12000 元、已执行 7800 元（取自报告经费合计行）
+- **竞赛与软著**：蓝桥杯江苏赛区一等奖、计算机设计大赛省级二等奖、软著 V1.0 受理号 2026SR0945120
+- **阶段研发总结**：约 80 字，符合 120 字以内要求，内容照报告原文摘录
+
+如需把成果部分改为分条列点或调整总结措辞，告诉我即可。</pre>
+              <details>
+                <summary>查看 Folio 逐毫秒事件延迟（11 步）</summary>
+                <ol><li><code>t+0.02s (+0.02s)</code> [status] 状态变更 -&gt; running</li>
+<li><code>t+12.63s (+12.61s)</code> [usage] tokens: in=15529 out=2529</li>
+<li><code>t+12.63s (+0.00s)</code> [assistant_message] 模型输出: 我先从立项报告中提取并核对各字段信息，然后填入模板生成新文件。</li>
+<li><code>t+12.63s (+0.00s)</code> [file_confirmation] 请求用户写入授权 (写文件)</li>
+<li><code>t+12.65s (+0.02s)</code> [user_approve] 自动确认写文件授权</li>
+<li><code>t+12.79s (+0.14s)</code> [file_decision] {&quot;request_id&quot;: 788, &quot;approved&quot;: true, &quot;files&quot;: [&quot;5e17c54b22f740c9be02ff23a725a804&quot;]}</li>
+<li><code>t+12.79s (+0.00s)</code> [tool_start] 调用工具 fill_template</li>
+<li><code>t+12.79s (+0.00s)</code> [tool_end] 工具完成 fill_template</li>
+<li><code>t+16.71s (+3.93s)</code> [usage] tokens: in=18157 out=253</li>
+<li><code>t+16.71s (+0.00s)</code> [assistant_message] 模型输出: 已生成新文件《软件工程课程设计与大创结题登记表 · 已填写.docx》，原件未改动，15 处占位全部填好，无待补项。  填写要点： - **学院/项目信息**：软件工程学院、项目名称、编号 202611451023、省级项目、指导教师陈明远副教授（均取自立项与阶段进展报告） - **负责人信息**：高焱、学号 2306...</li>
+<li><code>t+16.71s (+0.00s)</code> [status] 状态变更 -&gt; completed</li></ol>
+              </details>
+            </div>
+            <div class="reply-col">
+              <h3>Claude Code 真实回复</h3>
+              <pre>我先查看当前目录下的文件。
+
+我来读取相关文件了解项目信息。
+
+现在提取两个 Word 文件的内容结构。
+
+需要读取立项报告、两个 Excel 表以获取项目基本信息、经费和成绩等数据。
+
+信息齐全。现在检查目标表格的合并单元格与字体格式，以便正确填写。
+
+结构清晰。现在按立项报告和成果清单填表，并先核算总结字数。
+
+总结 89 字，符合要求。现在生成新文件，保留原格式并处理多行成果内容。
+
+修正运行级 XML 处理。
+
+新文件已生成。现在校验内容并确认原件未改动。
+
+内容正确（合并单元格在 python-docx 中会重复显示同一内容，实际 XML 只有一个单元格）。若有 LibreOffice，再渲染检查版式。
+
+已完成，生成新文件 `软件工程课程设计与大创结题登记表-已填写.docx`，原件未改动（大小/时间戳不变）。
+
+填写内容（均取自立项报告、通讯录与成果清单）：
+- **填报学院**：软件工程学院
+- **项目名称/编号/级别**：基于大语言模型的校园文档理解与多源数据融合系统 / 202611451023 / 省级大创项目
+- **指导教师**：陈明远；**负责人**：高焱（2306010123），联系电话 13851902301，邮箱 gaoyan23@jit.edu.cn
+- **核心成员**：蒋徐杰（2306010124）；**实验室**：江宁校区科技楼 A406
+- **经费**：批准 12000 元，已执行 7800 元
+- **代表性成果**：蓝桥杯江苏赛区一等奖、计算机设计大赛省级二等奖（Folio 作品）、软著受理号 2026SR0945120
+- **阶段研发总结**：116 字（含标点），在 120 字以内，概括四类文档索引、字段级引用核查、缺失项补全、结构化入库与经费执行情况
+
+已渲染检查，全部内容在一页内正常显示，格式与原件一致。</pre>
+              <details>
+                <summary>查看 Claude Code 逐轮交互延迟（44 步）</summary>
+                <ol><li><code>t+4.28s (+0.06s)</code> [assistant_text] 我先查看当前目录下的文件。</li>
+<li><code>t+4.56s (+0.28s)</code> [tool_use:Bash] $ ls -la /private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpb2mn0ipg</li>
+<li><code>t+5.77s (+1.21s)</code> [tool_result] total 208 drwx------@   8 macalan  staff    256 Dec 17 16:23 . drwx------@ 599 macalan  staff  19168 Dec 17 16:23 .. -rw</li>
+<li><code>t+7.61s (+0.07s)</code> [assistant_text] 我来读取相关文件了解项目信息。</li>
+<li><code>t+7.87s (+0.26s)</code> [tool_use:Read] {&quot;file_path&quot;: &quot;/private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpb2mn0ipg/团队通讯录与申报说明.txt&quot;}</li>
+<li><code>t+8.03s (+0.16s)</code> [tool_use:Read] {&quot;file_path&quot;: &quot;/private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpb2mn0ipg/学科竞赛获奖与成果清单.md&quot;}</li>
+<li><code>t+8.10s (+0.08s)</code> [tool_result] 1	软件工程课设与大创团队成员信息 2	专业：软件工程 3	实验室：江宁校区科技楼 A406 4	 5	1. 项目负责人：高焱 6	   学号：2306010123 7	   专业班级：23软件工程(1)班 8	   联系电话：138519</li>
+<li><code>t+8.10s (+0.00s)</code> [tool_result] 1	# 团队学科竞赛获奖与科研成果清单 2	 3	## 一、学科竞赛获奖 4	1. **第十七届蓝桥杯全国软件和信息技术专业人才大赛** 5	   - 获奖等级：江苏赛区一等奖 6	   - 证书编号：LQ2026JS0819 7	   -</li>
+<li><code>t+12.45s (+0.08s)</code> [assistant_text] 现在提取两个 Word 文件的内容结构。</li>
+<li><code>t+12.88s (+0.42s)</code> [tool_use:Bash] $ python3 -c &quot;import docx; print(docx.__version__)&quot; 2&gt;&amp;1 | head -5; python3 -c &quot;import openpyxl; print(openpyxl.__version__)&quot; 2&gt;&amp;1 | head -5</li>
+<li><code>t+13.16s (+0.28s)</code> [tool_result] 1.2.0 3.1.5</li>
+<li><code>t+16.94s (+3.78s)</code> [tool_use:Bash] $ python3 - &lt;&lt;&#x27;EOF&#x27; import docx for fn in [&quot;软件工程课程设计与大创结题登记表.docx&quot;]:     print(&quot;=&quot;*80)     print(&quot;FILE:&quot;, fn)     d = docx.Document(fn)     pr...</li>
+<li><code>t+17.11s (+0.17s)</code> [tool_result] ================================================================================ FILE: 软件工程课程设计与大创结题登记表.docx --- paragra</li>
+<li><code>t+19.75s (+0.21s)</code> [assistant_text] 需要读取立项报告、两个 Excel 表以获取项目基本信息、经费和成绩等数据。</li>
+<li><code>t+23.92s (+4.17s)</code> [tool_use:Bash] $ python3 - &lt;&lt;&#x27;EOF&#x27; import docx fn=&quot;大创项目立项与阶段进展报告.docx&quot; d=docx.Document(fn) print(&quot;--- paragraphs ---&quot;) for i,p in enumerate(d.paragraphs):   ...</li>
+<li><code>t+24.68s (+0.76s)</code> [tool_use:Bash] $ python3 - &lt;&lt;&#x27;EOF&#x27; import openpyxl for fn in [&quot;学科竞赛团队报名与学分认定表.xlsx&quot;,&quot;软件工程课程成绩与实践学时表.xlsx&quot;]:     print(&quot;=&quot;*80); print(&quot;FILE:&quot;,fn)     wb=openp...</li>
+<li><code>t+24.89s (+0.21s)</code> [tool_result] --- paragraphs --- P0: [Normal] 大学生创新创业训练计划阶段进展报告 P1: [Normal] 一、项目概况：本项目名称为《基于大语言模型的校园文档理解与多源数据融合系统》，项目编号为 202611451023</li>
+<li><code>t+25.01s (+0.12s)</code> [tool_result] ================================================================================ FILE: 学科竞赛团队报名与学分认定表.xlsx --- SHEET: 竞赛</li>
+<li><code>t+29.81s (+0.05s)</code> [assistant_text] 信息齐全。现在检查目标表格的合并单元格与字体格式，以便正确填写。</li>
+<li><code>t+29.96s (+0.15s)</code> [tool_use:Bash] $ mkdir -p /tmp/tg &amp;&amp; cp &quot;软件工程课程设计与大创结题登记表.docx&quot; /tmp/tg/a.docx &amp;&amp; cd /tmp/tg &amp;&amp; unzip -o -q a.docx -d a &amp;&amp; python3 - &lt;&lt;&#x27;EOF&#x27; import re xml=op...</li>
+<li><code>t+30.07s (+0.11s)</code> [tool_result] 7815 &lt;?xml version=&#x27;1.0&#x27; encoding=&#x27;UTF-8&#x27; standalone=&#x27;yes&#x27;?&gt; &lt;w:document xmlns:wpc=&quot;http://schemas.microsoft.com/office/</li>
+<li><code>t+32.64s (+0.24s)</code> [tool_use:Bash] $ python3 - &lt;&lt;&#x27;EOF&#x27; xml=open(&#x27;/tmp/tg/a/word/document.xml&#x27;,encoding=&#x27;utf-8&#x27;).read() print(xml[6000:]) EOF</li>
+<li><code>t+32.79s (+0.14s)</code> [tool_result] w:eastAsia=&quot;宋体&quot;/&gt;&lt;w:b/&gt;&lt;w:sz w:val=&quot;21&quot;/&gt;&lt;/w:rPr&gt;&lt;w:t&gt;批准经费&lt;/w:t&gt;&lt;/w:r&gt;&lt;/w:p&gt;&lt;/w:tc&gt;&lt;w:tc&gt;&lt;w:tcPr&gt;&lt;w:tcW w:type=&quot;dxa&quot; w:w</li>
+<li><code>t+42.13s (+0.15s)</code> [assistant_text] 结构清晰。现在按立项报告和成果清单填表，并先核算总结字数。</li>
+<li><code>t+42.58s (+0.45s)</code> [tool_use:Bash] $ python3 - &lt;&lt;&#x27;EOF&#x27; s=&quot;已完成文档助手原型，支持 DOCX、XLSX、MD、TXT 四类文档统一地址索引，实现字段级原文引用核查、缺失项交互补全与结构化提取入库，并支持跨任务复用个人资料，经费执行正常。&quot; print(&quot;total:&quot;,len(s)) impor...</li>
+<li><code>t+42.74s (+0.15s)</code> [tool_result] total: 89 no-space: 87</li>
+<li><code>t+47.78s (+0.04s)</code> [assistant_text] 总结 89 字，符合要求。现在生成新文件，保留原格式并处理多行成果内容。</li>
+<li><code>t+52.46s (+4.68s)</code> [tool_use:Bash] $ python3 - &lt;&lt;&#x27;EOF&#x27; import copy, docx from docx.oxml.ns import qn  src=&quot;软件工程课程设计与大创结题登记表.docx&quot; dst=&quot;软件工程课程设计与大创结题登记表-已填写.docx&quot; d=docx.Document...</li>
+<li><code>t+52.97s (+0.51s)</code> [tool_error] Exit code 1 Traceback (most recent call last):   File &quot;&lt;stdin&gt;&quot;, line 66, in &lt;module&gt;   File &quot;&lt;stdin&gt;&quot;, line 41, in repl</li>
+<li><code>t+56.80s (+0.08s)</code> [assistant_text] 修正运行级 XML 处理。</li>
+<li><code>t+59.72s (+2.92s)</code> [tool_use:Bash] $ python3 - &lt;&lt;&#x27;EOF&#x27; import copy, docx from docx.oxml.ns import qn  src=&quot;软件工程课程设计与大创结题登记表.docx&quot; dst=&quot;软件工程课程设计与大创结题登记表-已填写.docx&quot; d=docx.Document...</li>
+<li><code>t+60.07s (+0.35s)</code> [tool_result] remaining placeholders: [] summary chars: 116 saved: 软件工程课程设计与大创结题登记表-已填写.docx</li>
+<li><code>t+62.97s (+0.12s)</code> [assistant_text] 新文件已生成。现在校验内容并确认原件未改动。</li>
+<li><code>t+63.73s (+0.76s)</code> [tool_use:Bash] $ python3 - &lt;&lt;&#x27;EOF&#x27; import docx d=docx.Document(&quot;软件工程课程设计与大创结题登记表-已填写.docx&quot;) for p in d.paragraphs:     if p.text.strip(): print(&quot;P:&quot;,p.text) ...</li>
+<li><code>t+64.12s (+0.38s)</code> [tool_result] P: 软件工程课程设计与大创项目结题登记表 P: 填报学院：软件工程学院 R0: 项目名称 | 基于大语言模型的校园文档理解与多源数据融合系统 | 项目编号 | 202611451023 R1: 项目级别 | 省级大学生创新创业训练计划项目</li>
+<li><code>t+70.32s (+0.03s)</code> [assistant_text] 内容正确（合并单元格在 python-docx 中会重复显示同一内容，实际 XML 只有一个单元格）。若有 LibreOffice，再渲染检查版式。</li>
+<li><code>t+70.87s (+0.56s)</code> [tool_use:Bash] $ command -v soffice &gt;/dev/null &amp;&amp; (soffice --headless --convert-to pdf &quot;软件工程课程设计与大创结题登记表-已填写.docx&quot; --outdir /tmp/tg &gt;/dev/null 2&gt;&amp;1 &amp;&amp; ls -l ...</li>
+<li><code>t+72.78s (+1.90s)</code> [tool_result] -rw-r--r--@ 1 macalan  wheel  108968 Dec 17 16:24 /tmp/tg/软件工程课程设计与大创结题登记表-已填写.pdf</li>
+<li><code>t+74.51s (+0.42s)</code> [tool_use:Bash] $ cd /tmp/tg &amp;&amp; sips -s format png -Z 1400 &quot;软件工程课程设计与大创结题登记表-已填写.pdf&quot; --out page.png &gt;/dev/null 2&gt;&amp;1; ls -l page.png 2&gt;/dev/null || echo &quot;sips...</li>
+<li><code>t+74.71s (+0.21s)</code> [tool_result] -rw-r--r--@ 1 macalan  wheel  181911 Dec 17 16:24 page.png Shell cwd was reset to /private/var/folders/zm/kzywknm575q4x5</li>
+<li><code>t+77.72s (+3.00s)</code> [tool_use:Read] {&quot;file_path&quot;: &quot;/tmp/tg/page.png&quot;}</li>
+<li><code>t+80.98s (+3.27s)</code> [tool_result] </li>
+<li><code>t+84.96s (+1.13s)</code> [assistant_text] 已完成，生成新文件 `软件工程课程设计与大创结题登记表-已填写.docx`，原件未改动（大小/时间戳不变）。
+
+填写内容（均取自立项报告、通讯录与成果清单）：
+- **填报学院**：软件工程学院
+- **项目名称/编号/级别**：基于大语言模型的校园文档理解与多源数据融合系统 / 202611451023 / 省级大创项目
+- **指导教师**：陈明远；**</li>
+<li><code>t+85.24s (+0.25s)</code> [result] turns=17, is_error=False</li></ol>
+              </details>
+            </div>
+          </div>
+        </section>
+        
+        <section class="task-card">
+          <div class="card-head">
+            <div>
+              <h2>2. Excel 多源填表</h2>
+              <p class="prompt"><strong>完全相同提示词：</strong>帮我把《学科竞赛团队报名与学分认定表.xlsx》填好，注意别破坏表格里的公式，另存一份新文件。</p>
+            </div>
+            <span class="speed-badge">3.5× 更快 · 8.79× 省Token</span>
+          </div>
+          <div class="metrics-grid">
+            <div class="metric folio-box">
+              <div class="m-title">Folio 专用 Harness</div>
+              <div class="m-stat">
+                18.91s · 1 tools ·
+                30,946 in_tok · no_artifact
+              </div>
+            </div>
+            <div class="metric claude-box">
+              <div class="m-title">Claude Code 通用 Harness</div>
+              <div class="m-stat">
+                66.24s · 13 turns ·
+                271,931 in_tok · 8/8 (100.0%) formula=True
+              </div>
+            </div>
+          </div>
+          
+            <div class="shots-grid">
+              <div class="shot-col">
+                <div class="shot-head folio">Folio 生成文件效果（原件未改）</div>
+                <div class="shot-list"><p class="empty">无图像输出</p></div>
+              </div>
+              <div class="shot-col">
+                <div class="shot-head claude">Claude Code 输出文件效果</div>
+                <div class="shot-list"><img src="demo_outputs/excel_fill_claude_p1.png" alt="Claude Code 成果截图 1" /><img src="demo_outputs/excel_fill_claude_p2.png" alt="Claude Code 成果截图 2" /></div>
+              </div>
+            </div>
+            
+          <div class="replies-grid">
+            <div class="reply-col">
+              <h3>Folio 真实回复</h3>
+              <pre></pre>
+              <details>
+                <summary>查看 Folio 逐毫秒事件延迟（6 步）</summary>
+                <ol><li><code>t+0.14s (+0.14s)</code> [status] 状态变更 -&gt; running</li>
+<li><code>t+8.66s (+8.51s)</code> [usage] tokens: in=15069 out=656</li>
+<li><code>t+8.66s (+0.00s)</code> [tool_start] 调用工具 search_sources</li>
+<li><code>t+8.66s (+0.00s)</code> [tool_end] 工具完成 search_sources</li>
+<li><code>t+18.91s (+10.25s)</code> [usage] tokens: in=15877 out=1670</li>
+<li><code>t+18.91s (+0.00s)</code> [status] 状态变更 -&gt; failed</li></ol>
+              </details>
+            </div>
+            <div class="reply-col">
+              <h3>Claude Code 真实回复</h3>
+              <pre>我先找到并检查这个 Excel 文件的结构。
+
+表格是一个模板，含占位符和一条 `=AVERAGE(E6:E7)` 公式。我需要从其他文件里找项目名称、编号、指导教师、JavaEE 成绩等信息。
+
+信息基本齐全了。我再确认一下指导教师工号等缺失字段是否有其他来源。
+
+所有信息齐了，只有“指导教师工号”在材料中没有，我会留空并提示。现在填写并另存新文件，公式 `=AVERAGE(E6:E7)` 保持原样。
+
+公式已保留。用 LibreOffice 快速验证 `E8` 计算结果并确认文件可正常打开。
+
+已填好并另存为 **`学科竞赛团队报名与学分认定表_已填写.xlsx`**，原文件未改动，公式保留。
+
+填写内容（均来自团队通讯录、成果清单和大创报告）：
+
+| 字段 | 内容 |
+|---|---|
+| 依托项目名称 | 基于大语言模型的校园文档理解与多源数据融合系统 |
+| 项目编号 | 202611451023 |
+| 指导教师 | 陈明远 |
+| 已获省级以上奖项 | 蓝桥杯江苏赛区一等奖；计算机设计大赛江苏省级二等奖 |
+| 软著登记受理号 | 2026SR0945120 |
+| 负责人 高焱 | 2306010123 / 23软件工程(1)班 / JavaEE 94 / 13851902301 |
+| 核心成员 蒋徐杰 | 2306010124 / 23软件工程(1)班 / JavaEE 95 / 13951902302 |
+
+两点说明：
+- **公式完好**：`E8 = AVERAGE(E6:E7)` 原样保留，LibreOffice 实算结果为 **94.5**。
+- **指导教师工号** 在所有材料里都没有找到，已置空，请手动补填。
+
+另外，填写完成后注意：成绩取自成绩表中 JavaEE 一列；奖项文字较长，我给 B4 加了自动换行并把第 4 行调高，避免显示被截断。</pre>
+              <details>
+                <summary>查看 Claude Code 逐轮交互延迟（31 步）</summary>
+                <ol><li><code>t+2.98s (+0.05s)</code> [assistant_text] 我先找到并检查这个 Excel 文件的结构。</li>
+<li><code>t+3.23s (+0.26s)</code> [tool_use:Bash] $ ls -la /private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpgggh2833/</li>
+<li><code>t+4.71s (+1.48s)</code> [tool_result] total 208 drwx------@   8 macalan  staff    256 Dec 17 16:25 . drwx------@ 601 macalan  staff  19232 Dec 17 16:25 .. -rw</li>
+<li><code>t+6.95s (+0.10s)</code> [tool_use:Read] {&quot;file_path&quot;: &quot;/private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpgggh2833/团队通讯录与申报说明.txt&quot;}</li>
+<li><code>t+7.10s (+0.15s)</code> [tool_use:Read] {&quot;file_path&quot;: &quot;/private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpgggh2833/学科竞赛获奖与成果清单.md&quot;}</li>
+<li><code>t+7.15s (+0.05s)</code> [tool_result] 1	软件工程课设与大创团队成员信息 2	专业：软件工程 3	实验室：江宁校区科技楼 A406 4	 5	1. 项目负责人：高焱 6	   学号：2306010123 7	   专业班级：23软件工程(1)班 8	   联系电话：138519</li>
+<li><code>t+7.15s (+0.00s)</code> [tool_result] 1	# 团队学科竞赛获奖与科研成果清单 2	 3	## 一、学科竞赛获奖 4	1. **第十七届蓝桥杯全国软件和信息技术专业人才大赛** 5	   - 获奖等级：江苏赛区一等奖 6	   - 证书编号：LQ2026JS0819 7	   -</li>
+<li><code>t+11.17s (+0.08s)</code> [tool_use:Bash] $ cd /private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpgggh2833/ &amp;&amp; python3 -c &quot;import openpyxl; print(openpyxl.__version__)&quot;</li>
+<li><code>t+11.38s (+0.21s)</code> [tool_result] 3.1.5</li>
+<li><code>t+14.77s (+3.39s)</code> [tool_use:Bash] $ cd /private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpgggh2833/ &amp;&amp; python3 &lt;&lt; &#x27;EOF&#x27; import openpyxl wb = openpyxl.load_workbook(&#x27;学科...</li>
+<li><code>t+15.03s (+0.26s)</code> [tool_result] Sheets: [&#x27;竞赛报名与学分认定&#x27;]  === Sheet: 竞赛报名与学分认定 dims=A1:F8 ==== Merged: {&lt;MergedCellRange E4:F4&gt;, &lt;MergedCellRange B2:C2&gt;, &lt;</li>
+<li><code>t+18.06s (+0.18s)</code> [assistant_text] 表格是一个模板，含占位符和一条 `=AVERAGE(E6:E7)` 公式。我需要从其他文件里找项目名称、编号、指导教师、JavaEE 成绩等信息。</li>
+<li><code>t+18.73s (+0.66s)</code> [tool_use:Bash] $ cd /private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpgggh2833/ &amp;&amp; python3 &lt;&lt; &#x27;EOF&#x27; import openpyxl wb = openpyxl.load_workbook(&#x27;软件...</li>
+<li><code>t+20.22s (+1.49s)</code> [tool_use:Bash] $ cd /private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpgggh2833/ &amp;&amp; python3 &lt;&lt; &#x27;EOF&#x27; from docx import Document for fn in [&#x27;大创项目立项与阶段...</li>
+<li><code>t+20.52s (+0.30s)</code> [tool_result] Sheets: [&#x27;专业核心课成绩&#x27;, &#x27;创新实践学时&#x27;]  === Sheet: 专业核心课成绩 dims=A1:G3 ==== Merged: set() [(&#x27;A1&#x27;, &#x27;学号&#x27;), (&#x27;B1&#x27;, &#x27;姓名&#x27;), (&#x27;C1&#x27;, &#x27;专业班</li>
+<li><code>t+20.65s (+0.13s)</code> [tool_result] ########## 大创项目立项与阶段进展报告.docx ########## --- paragraphs --- 大学生创新创业训练计划阶段进展报告 一、项目概况：本项目名称为《基于大语言模型的校园文档理解与多源数据融合系统》，项目编</li>
+<li><code>t+28.06s (+0.14s)</code> [assistant_text] 信息基本齐全了。我再确认一下指导教师工号等缺失字段是否有其他来源。</li>
+<li><code>t+28.96s (+0.90s)</code> [tool_use:Bash] $ cd /private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpgggh2833/ &amp;&amp; python3 &lt;&lt; &#x27;EOF&#x27; import zipfile, re for f in [&#x27;大创项目立项与阶段进展报告.doc...</li>
+<li><code>t+30.07s (+1.11s)</code> [tool_use:Bash] $ cd /private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpgggh2833/ &amp;&amp; python3 &lt;&lt; &#x27;EOF&#x27; import openpyxl wb = openpyxl.load_workbook(&#x27;学科...</li>
+<li><code>t+30.52s (+0.44s)</code> [tool_result] 大创项目立项与阶段进展报告.docx 工号 0 大创项目立项与阶段进展报告.docx 教师 1 大创项目立项与阶段进展报告.docx 陈明远 1 软件工程课程设计与大创结题登记表.docx 工号 0 软件工程课程设计与大创结题登记表.doc</li>
+<li><code>t+30.74s (+0.23s)</code> [tool_result] col A 18.0 col B 16.0 col C 16.0 col D 18.0 col E 16.0 col F 18.0 row 1 28.0 row 2 22.0 row 3 22.0 row 4 22.0 row 5 24.0</li>
+<li><code>t+43.13s (+0.24s)</code> [assistant_text] 所有信息齐了，只有“指导教师工号”在材料中没有，我会留空并提示。现在填写并另存新文件，公式 `=AVERAGE(E6:E7)` 保持原样。</li>
+<li><code>t+48.37s (+5.24s)</code> [tool_use:Bash] $ cd /private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpgggh2833/ &amp;&amp; python3 &lt;&lt; &#x27;EOF&#x27; import openpyxl from copy import copy  src = &#x27;学...</li>
+<li><code>t+48.72s (+0.35s)</code> [tool_result] saved 学科竞赛团队报名与学分认定表_已填写.xlsx</li>
+<li><code>t+55.20s (+2.00s)</code> [tool_use:Bash] $ cd /private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpgggh2833/ &amp;&amp; python3 &lt;&lt; &#x27;EOF&#x27; import openpyxl wb = openpyxl.load_workbook(&#x27;学科...</li>
+<li><code>t+55.37s (+0.16s)</code> [tool_result] Merged: {&lt;MergedCellRange E4:F4&gt;, &lt;MergedCellRange B2:C2&gt;, &lt;MergedCellRange A8:D8&gt;, &lt;MergedCellRange E2:F2&gt;, &lt;MergedCell</li>
+<li><code>t+61.13s (+0.03s)</code> [assistant_text] 公式已保留。用 LibreOffice 快速验证 `E8` 计算结果并确认文件可正常打开。</li>
+<li><code>t+61.40s (+0.26s)</code> [tool_use:Bash] $ cd /private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpgggh2833/ &amp;&amp; mkdir -p _verify &amp;&amp; soffice --headless --convert-to xlsx --outdi...</li>
+<li><code>t+62.88s (+1.47s)</code> [tool_result] E8 calculated = 94.5</li>
+<li><code>t+66.17s (+1.24s)</code> [assistant_text] 已填好并另存为 **`学科竞赛团队报名与学分认定表_已填写.xlsx`**，原文件未改动，公式保留。
+
+填写内容（均来自团队通讯录、成果清单和大创报告）：
+
+| 字段 | 内容 |
+|---|---|
+| 依托项目名称 | 基于大语言模型的校园文档理解与多源数据融合系统 |
+| 项目编号 | 202611451023 |
+| 指导教师 | 陈明远 |
+| 已</li>
+<li><code>t+66.23s (+0.06s)</code> [result] turns=13, is_error=False</li></ol>
+              </details>
+            </div>
+          </div>
+        </section>
+        
+        <section class="task-card">
+          <div class="card-head">
+            <div>
+              <h2>3. Word 编辑与中文排版</h2>
+              <p class="prompt"><strong>完全相同提示词：</strong>把《大创项目立项与阶段进展报告.docx》里的“文档助手原型”改成“Folio 个人文档工作台”，标题改成黑体三号居中加粗，正文改成宋体小四、1.5倍行距、首行缩进2字符，另存一份。</p>
+            </div>
+            <span class="speed-badge">3.38× 更快 · 6.16× 省Token</span>
+          </div>
+          <div class="metrics-grid">
+            <div class="metric folio-box">
+              <div class="m-title">Folio 专用 Harness</div>
+              <div class="m-stat">
+                11.2s · 1 tools ·
+                28,802 in_tok · replace=True format=PASS
+              </div>
+            </div>
+            <div class="metric claude-box">
+              <div class="m-title">Claude Code 通用 Harness</div>
+              <div class="m-stat">
+                37.83s · 7 turns ·
+                177,504 in_tok · replace=True format=PASS
+              </div>
+            </div>
+          </div>
+          
+            <div class="shots-grid">
+              <div class="shot-col">
+                <div class="shot-head folio">Folio 生成文件效果（原件未改）</div>
+                <div class="shot-list"><img src="demo_outputs/doc_edit_folio_p1.png" alt="Folio 成果截图 1" /></div>
+              </div>
+              <div class="shot-col">
+                <div class="shot-head claude">Claude Code 输出文件效果</div>
+                <div class="shot-list"><img src="demo_outputs/doc_edit_claude_p1.png" alt="Claude Code 成果截图 1" /></div>
+              </div>
+            </div>
+            
+          <div class="replies-grid">
+            <div class="reply-col">
+              <h3>Folio 真实回复</h3>
+              <pre>已生成《大创项目立项与阶段进展报告 · 已修改.docx》，原件保留未动。
+
+- 正文第三段中的“文档助手原型”已改为“Folio 个人文档工作台”
+- 标题：黑体、三号（16pt）、居中、加粗
+- 正文段落：宋体、小四（12pt）、1.5 倍行距、首行缩进 2 字符
+
+无待补项。</pre>
+              <details>
+                <summary>查看 Folio 逐毫秒事件延迟（10 步）</summary>
+                <ol><li><code>t+0.01s (+0.01s)</code> [status] 状态变更 -&gt; running</li>
+<li><code>t+5.97s (+5.95s)</code> [usage] tokens: in=14169 out=366</li>
+<li><code>t+6.00s (+0.04s)</code> [user_approve] 自动确认写文件授权</li>
+<li><code>t+6.13s (+0.13s)</code> [file_confirmation] 请求用户写入授权 (写文件)</li>
+<li><code>t+6.13s (+0.00s)</code> [file_decision] {&quot;request_id&quot;: 803, &quot;approved&quot;: true, &quot;files&quot;: [&quot;9c6e60ce88574a09a771ee3cb69d560c&quot;]}</li>
+<li><code>t+6.13s (+0.00s)</code> [tool_start] 调用工具 edit_document</li>
+<li><code>t+6.13s (+0.00s)</code> [tool_end] 工具完成 edit_document</li>
+<li><code>t+11.20s (+5.06s)</code> [usage] tokens: in=14633 out=99</li>
+<li><code>t+11.20s (+0.00s)</code> [assistant_message] 模型输出: 已生成《大创项目立项与阶段进展报告 · 已修改.docx》，原件保留未动。  - 正文第三段中的“文档助手原型”已改为“Folio 个人文档工作台” - 标题：黑体、三号（16pt）、居中、加粗 - 正文段落：宋体、小四（12pt）、1.5 倍行距、首行缩进 2 字符  无待补项。</li>
+<li><code>t+11.20s (+0.00s)</code> [status] 状态变更 -&gt; completed</li></ol>
+              </details>
+            </div>
+            <div class="reply-col">
+              <h3>Claude Code 真实回复</h3>
+              <pre>已完成，另存为 `大创项目立项与阶段进展报告_Folio个人文档工作台.docx`。
+
+- 第 3 段正文中的“文档助手原型”已替换为“Folio 个人文档工作台”。
+- 标题：黑体、三号（16pt）、居中、加粗。
+- 正文（三段）：宋体、小四（12pt）、1.5 倍行距、首行缩进 2 字符。
+- 文末预算表格未改动。</pre>
+              <details>
+                <summary>查看 Claude Code 逐轮交互延迟（16 步）</summary>
+                <ol><li><code>t+7.77s (+0.01s)</code> [assistant_text] 我先找到这个文档文件。</li>
+<li><code>t+9.01s (+1.23s)</code> [tool_use:Bash] $ ls -la /private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmprwmq9o8n/</li>
+<li><code>t+10.17s (+1.16s)</code> [tool_result] total 208 drwx------@   8 macalan  staff    256 Dec 17 16:26 . drwx------@ 601 macalan  staff  19232 Dec 17 16:26 .. -rw</li>
+<li><code>t+12.49s (+0.30s)</code> [tool_use:Bash] $ python3 -c &quot;import docx; print(docx.__version__ if hasattr(docx,&#x27;__version__&#x27;) else &#x27;ok&#x27;)&quot;</li>
+<li><code>t+12.65s (+0.15s)</code> [tool_result] 1.2.0</li>
+<li><code>t+15.21s (+0.52s)</code> [tool_use:Bash] $ python3 &lt;&lt; &#x27;EOF&#x27; import docx d = docx.Document(&#x27;大创项目立项与阶段进展报告.docx&#x27;) print(&quot;PARAGRAPHS:&quot;, len(d.paragraphs)) for i, p in enumerate(d.paragra...</li>
+<li><code>t+15.56s (+0.35s)</code> [tool_result] PARAGRAPHS: 4 [0] style=&#x27;Normal&#x27; align=None | 大学生创新创业训练计划阶段进展报告 [1] style=&#x27;Normal&#x27; align=None | 一、项目概况：本项目名称为《基于大语言模型的校园</li>
+<li><code>t+20.14s (+0.64s)</code> [tool_use:Bash] $ python3 &lt;&lt; &#x27;EOF&#x27; import docx d = docx.Document(&#x27;大创项目立项与阶段进展报告.docx&#x27;) print(&quot;TABLES:&quot;, len(d.tables)) for ti, tbl in enumerate(d.tables):    ...</li>
+<li><code>t+20.35s (+0.21s)</code> [tool_result] TABLES: 1 T0 R0 C0: &#x27;预算科目&#x27; T0 R0 C1: &#x27;批准经费&#x27; T0 R0 C2: &#x27;已执行金额&#x27; T0 R0 C3: &#x27;结余说明&#x27; T0 R1 C0: &#x27;算力与模型接口服务&#x27; T0 R1 C1: &#x27;5000 元&#x27; </li>
+<li><code>t+24.19s (+0.20s)</code> [assistant_text] 标题是第 1 段，“文档助手原型”只出现在第 3 段；文档中还有一个预算表。我现在开始处理并另存一份。</li>
+<li><code>t+24.58s (+0.39s)</code> [tool_use:Bash] $ python3 &lt;&lt; &#x27;EOF&#x27; import docx d = docx.Document(&#x27;大创项目立项与阶段进展报告.docx&#x27;) for i in (1,2,3):     print(f&quot;--- {i} ---&quot;)     print(d.paragraphs[i].t...</li>
+<li><code>t+24.80s (+0.20s)</code> [tool_result] --- 1 --- 一、项目概况：本项目名称为《基于大语言模型的校园文档理解与多源数据融合系统》，项目编号为 202611451023，立项级别为省级大学生创新创业训练计划项目，所属学院为金陵科技学院软件工程学院，执行周期为 2026-05</li>
+<li><code>t+33.54s (+3.27s)</code> [tool_use:Bash] $ python3 &lt;&lt; &#x27;EOF&#x27; import docx from docx.shared import Pt, Twips from docx.enum.text import WD_ALIGN_PARAGRAPH from docx.oxml.ns import qn  SR...</li>
+<li><code>t+33.83s (+0.29s)</code> [tool_result] saved: 大创项目立项与阶段进展报告_Folio个人文档工作台.docx title: 大学生创新创业训练计划阶段进展报告 | align: CENTER (1)   title font: 黑体 16.0 bold: True bod</li>
+<li><code>t+37.75s (+0.62s)</code> [assistant_text] 已完成，另存为 `大创项目立项与阶段进展报告_Folio个人文档工作台.docx`。
+
+- 第 3 段正文中的“文档助手原型”已替换为“Folio 个人文档工作台”。
+- 标题：黑体、三号（16pt）、居中、加粗。
+- 正文（三段）：宋体、小四（12pt）、1.5 倍行距、首行缩进 2 字符。
+- 文末预算表格未改动。</li>
+<li><code>t+37.81s (+0.06s)</code> [result] turns=7, is_error=False</li></ol>
+              </details>
+            </div>
+          </div>
+        </section>
+        
+        <section class="task-card">
+          <div class="card-head">
+            <div>
+              <h2>4. 范例文档语义克隆</h2>
+              <p class="prompt"><strong>完全相同提示词：</strong>照着《项目年度绩效申报简表_范例.docx》的样子，保留表头和排版，把里面的内容换成我们这个大创项目的信息，另存一份。</p>
+            </div>
+            <span class="speed-badge">6.42× 更快 · 14.05× 省Token</span>
+          </div>
+          <div class="metrics-grid">
+            <div class="metric folio-box">
+              <div class="m-title">Folio 专用 Harness</div>
+              <div class="m-stat">
+                12.76s · 1 tools ·
+                29,979 in_tok · header=True fields=3/3
+              </div>
+            </div>
+            <div class="metric claude-box">
+              <div class="m-title">Claude Code 通用 Harness</div>
+              <div class="m-stat">
+                81.95s · 16 turns ·
+                421,179 in_tok · header=True fields=2/3
+              </div>
+            </div>
+          </div>
+          
+            <div class="shots-grid">
+              <div class="shot-col">
+                <div class="shot-head folio">Folio 生成文件效果（原件未改）</div>
+                <div class="shot-list"><img src="demo_outputs/clone_exemplar_folio_p1.png" alt="Folio 成果截图 1" /></div>
+              </div>
+              <div class="shot-col">
+                <div class="shot-head claude">Claude Code 输出文件效果</div>
+                <div class="shot-list"><img src="demo_outputs/clone_exemplar_claude_p1.png" alt="Claude Code 成果截图 1" /></div>
+              </div>
+            </div>
+            
+          <div class="replies-grid">
+            <div class="reply-col">
+              <h3>Folio 真实回复</h3>
+              <pre>我已按照范例的版式克隆出一份表格，表头和排版保持不变，并替换了其中的内容：
+
+| 字段 | 填报内容 |
+|---|---|
+| 项目名称 | 基于大语言模型的校园文档理解与多源数据融合系统 |
+| 项目编号 | 202611451023 |
+| 负责人及电话 | 高焱（13851902301） |
+
+这三项内容均取自《大创项目立项与阶段进展报告.docx》与《团队通讯录与申报说明.txt》，没有待补项。
+
+范例表格本身只有这三个字段；如果你还想增加“立项级别”“所属学院”“指导教师”“执行周期”等行，我可以按照同样的样式继续添加。</pre>
+              <details>
+                <summary>查看 Folio 逐毫秒事件延迟（10 步）</summary>
+                <ol><li><code>t+0.07s (+0.07s)</code> [status] 状态变更 -&gt; running</li>
+<li><code>t+6.91s (+6.84s)</code> [usage] tokens: in=14657 out=562</li>
+<li><code>t+6.91s (+0.00s)</code> [file_confirmation] 请求用户写入授权 (写文件)</li>
+<li><code>t+6.93s (+0.02s)</code> [user_approve] 自动确认写文件授权</li>
+<li><code>t+7.06s (+0.13s)</code> [file_decision] {&quot;request_id&quot;: 812, &quot;approved&quot;: true, &quot;files&quot;: [&quot;bcaa60eb36da4ae7ade73aeaf64b9df6&quot;]}</li>
+<li><code>t+7.06s (+0.00s)</code> [tool_start] 调用工具 fill_template</li>
+<li><code>t+7.22s (+0.16s)</code> [tool_end] 工具完成 fill_template</li>
+<li><code>t+12.76s (+5.54s)</code> [usage] tokens: in=15322 out=143</li>
+<li><code>t+12.76s (+0.00s)</code> [assistant_message] 模型输出: 我已按照范例的版式克隆出一份表格，表头和排版保持不变，并替换了其中的内容：  | 字段 | 填报内容 | |---|---| | 项目名称 | 基于大语言模型的校园文档理解与多源数据融合系统 | | 项目编号 | 202611451023 | | 负责人及电话 | 高焱（13851902301） |  这三项内容均取自...</li>
+<li><code>t+12.76s (+0.00s)</code> [status] 状态变更 -&gt; completed</li></ol>
+              </details>
+            </div>
+            <div class="reply-col">
+              <h3>Claude Code 真实回复</h3>
+              <pre>已生成：**项目年度绩效申报简表_基于大语言模型的校园文档理解与多源数据融合系统.docx**
+
+做法与结果：
+- 直接复制范例文件，保留原有页面设置、标题格式（加粗 15 磅）、两列“字段/填报内容”表、表头加粗、Table Grid 边框等全部排版，仅替换文字内容。
+- 标题去掉了“（范例）”，改为“项目年度绩效申报简表”。
+- 按原表“字段—内容”的风格，填入你们项目的信息：项目名称、编号（202611451023）、级别、学院、指导教师、负责人及电话、核心成员、执行周期、年度研发进展、竞赛获奖、知识产权成果、经费执行情况。数据取自立项报告、通讯录、获奖清单、结题登记表和 Excel。
+- 已转 PDF 渲染核对，表格对齐、无串行、粗细分层均正常。
+
+需要的话我可以再调整项目字段（增删行、调整先后顺序或措辞）。</pre>
+              <details>
+                <summary>查看 Claude Code 逐轮交互延迟（40 步）</summary>
+                <ol><li><code>t+5.33s (+0.01s)</code> [assistant_text] 我先看一下工作目录里的文件。</li>
+<li><code>t+8.77s (+3.44s)</code> [tool_use:Bash] $ ls -la /private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmp7e7tu7on</li>
+<li><code>t+10.00s (+1.24s)</code> [tool_result] total 288 drwx------@   9 macalan  staff    288 Dec 17 16:27 . drwx------@ 601 macalan  staff  19232 Dec 17 16:27 .. -rw</li>
+<li><code>t+13.69s (+0.04s)</code> [assistant_text] 先读一下申报说明和几个素材文件。</li>
+<li><code>t+13.73s (+0.04s)</code> [tool_use:Read] {&quot;file_path&quot;: &quot;/private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmp7e7tu7on/团队通讯录与申报说明.txt&quot;}</li>
+<li><code>t+13.77s (+0.04s)</code> [tool_use:Read] {&quot;file_path&quot;: &quot;/private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmp7e7tu7on/学科竞赛获奖与成果清单.md&quot;}</li>
+<li><code>t+13.84s (+0.07s)</code> [tool_use:Bash] $ python3 -c &quot;import docx; print(docx.__version__ if hasattr(docx,&#x27;__version__&#x27;) else &#x27;ok&#x27;)&quot; 2&gt;&amp;1; which libreoffice soffice pandoc 2&gt;&amp;1</li>
+<li><code>t+13.89s (+0.05s)</code> [tool_result] 1	软件工程课设与大创团队成员信息 2	专业：软件工程 3	实验室：江宁校区科技楼 A406 4	 5	1. 项目负责人：高焱 6	   学号：2306010123 7	   专业班级：23软件工程(1)班 8	   联系电话：138519</li>
+<li><code>t+13.90s (+0.00s)</code> [tool_result] 1	# 团队学科竞赛获奖与科研成果清单 2	 3	## 一、学科竞赛获奖 4	1. **第十七届蓝桥杯全国软件和信息技术专业人才大赛** 5	   - 获奖等级：江苏赛区一等奖 6	   - 证书编号：LQ2026JS0819 7	   -</li>
+<li><code>t+14.00s (+0.10s)</code> [tool_error] Exit code 1 1.2.0 libreoffice not found /opt/homebrew/bin/soffice /opt/homebrew/bin/pandoc</li>
+<li><code>t+15.61s (+0.10s)</code> [assistant_text] python-docx 可用，soffice 也在。现在读取范例和大创项目报告的结构与内容。</li>
+<li><code>t+17.91s (+2.30s)</code> [tool_use:Bash] $ python3 &lt;&lt; &#x27;EOF&#x27; import docx d = docx.Document(&#x27;项目年度绩效申报简表_范例.docx&#x27;) print(&quot;=== SECTIONS ===&quot;) for s in d.sections:     print(&quot;page:&quot;, s.pag...</li>
+<li><code>t+18.08s (+0.17s)</code> [tool_result] === SECTIONS === page: 7772400 10058400 margins: 1143000 1143000 914400 914400 orientation: PORTRAIT (0)  === BODY ORDER</li>
+<li><code>t+22.17s (+1.75s)</code> [tool_use:Bash] $ python3 &lt;&lt; &#x27;EOF&#x27; import docx from docx.shared import Twips d = docx.Document(&#x27;项目年度绩效申报简表_范例.docx&#x27;) t = d.tables[0] print(&quot;style:&quot;, t.style.n...</li>
+<li><code>t+22.48s (+0.29s)</code> [tool_result] style: Table Grid alignment: None autofit: True rows: 4 cols: 2 grid widths: [&#x27;4320&#x27;, &#x27;4320&#x27;]  === ROW/CELL DETAIL === -</li>
+<li><code>t+26.79s (+0.27s)</code> [assistant_text] 范例结构很简单：标题+一张“字段/填报内容”表。我再读项目材料，找出项目名称、编号、负责人等信息。</li>
+<li><code>t+27.53s (+0.74s)</code> [tool_use:Bash] $ python3 &lt;&lt; &#x27;EOF&#x27; import docx for fn in [&#x27;大创项目立项与阶段进展报告.docx&#x27;,&#x27;软件工程课程设计与大创结题登记表.docx&#x27;]:     print(&quot;=&quot;*30, fn)     d = docx.Document(fn)     p...</li>
+<li><code>t+27.85s (+0.32s)</code> [tool_result] ============================== 大创项目立项与阶段进展报告.docx --- paragraphs 0 Normal | 大学生创新创业训练计划阶段进展报告 1 Normal | 一、项目概况：本项目名称为《基</li>
+<li><code>t+33.06s (+0.03s)</code> [assistant_text] 项目信息齐全。再确认标题段落格式和默认字体，然后生成新文件。</li>
+<li><code>t+34.32s (+1.26s)</code> [tool_use:Bash] $ python3 &lt;&lt; &#x27;EOF&#x27; import docx from docx.oxml.ns import qn d = docx.Document(&#x27;项目年度绩效申报简表_范例.docx&#x27;) p = d.paragraphs[0] pf = p.paragraph_format...</li>
+<li><code>t+34.60s (+0.28s)</code> [tool_error] Exit code 1 align None before None after None line None indent None pPr xml: None run: &#x27;项目年度绩效申报简表（范例）&#x27; bold True size 1</li>
+<li><code>t+37.69s (+1.26s)</code> [tool_use:Bash] $ python3 &lt;&lt; &#x27;EOF&#x27; import docx from docx.oxml.ns import qn from lxml import etree d = docx.Document(&#x27;项目年度绩效申报简表_范例.docx&#x27;) p = d.paragraphs[0] ...</li>
+<li><code>t+38.68s (+0.99s)</code> [tool_result] title p xml: &lt;w:p xmlns:w=&quot;http://schemas.openxmlformats.org/wordprocessingml/2006/main&quot; xmlns:wpc=&quot;http://schemas.micro</li>
+<li><code>t+47.50s (+0.04s)</code> [assistant_text] 材料和格式都看清了。再快速看一下两个 Excel，确认团队成员和成果信息没有遗漏。</li>
+<li><code>t+48.06s (+0.55s)</code> [tool_use:Bash] $ python3 &lt;&lt; &#x27;EOF&#x27; import openpyxl for fn in [&#x27;学科竞赛团队报名与学分认定表.xlsx&#x27;,&#x27;软件工程课程成绩与实践学时表.xlsx&#x27;]:     print(&quot;=&quot;*20, fn)     wb = openpyxl.load_workb...</li>
+<li><code>t+48.32s (+0.27s)</code> [tool_result] ==================== 学科竞赛团队报名与学分认定表.xlsx -- sheet: 竞赛报名与学分认定 A1:F8 (&#x27;软件工程学院学科竞赛报名与实践学分认定表&#x27;, None, None, None, None, None</li>
+<li><code>t+54.17s (+0.33s)</code> [assistant_text] 信息齐全。范例是“字段/填报内容”两列表格，标题加粗 15 磅、表头加粗、正文不加粗。我按此排版生成新文件。</li>
+<li><code>t+58.54s (+4.37s)</code> [tool_use:Bash] $ python3 &lt;&lt; &#x27;EOF&#x27; import shutil, copy from docx.oxml.ns import qn  src=&#x27;项目年度绩效申报简表_范例.docx&#x27; dst=&#x27;项目年度绩效申报简表_基于大语言模型的校园文档理解与多源数据融合系统.docx&#x27; shu...</li>
+<li><code>t+59.09s (+0.55s)</code> [tool_result] saved 项目年度绩效申报简表_基于大语言模型的校园文档理解与多源数据融合系统.docx title: 项目年度绩效申报简表 rows: 13 [&#x27;字段&#x27;, &#x27;填报内容&#x27;] [&#x27;项目名称&#x27;, &#x27;基于大语言模型的校园文档理解与多源数据融合系</li>
+<li><code>t+61.16s (+0.19s)</code> [assistant_text] 生成成功。用 LibreOffice 转成 PDF 渲染检查，确认排版正常（表头加粗、标题 15 磅、无串格式）。</li>
+<li><code>t+62.50s (+1.34s)</code> [tool_use:Bash] $ soffice --headless --convert-to pdf &quot;项目年度绩效申报简表_基于大语言模型的校园文档理解与多源数据融合系统.docx&quot; &gt;/dev/null 2&gt;&amp;1 &amp;&amp; ls -la *.pdf</li>
+<li><code>t+64.24s (+1.74s)</code> [tool_result] -rw-r--r--@ 1 macalan  staff  95818 Dec 17 16:28 项目年度绩效申报简表_基于大语言模型的校园文档理解与多源数据融合系统.pdf</li>
+<li><code>t+67.26s (+0.44s)</code> [tool_use:Bash] $ sips -s format png &quot;项目年度绩效申报简表_基于大语言模型的校园文档理解与多源数据融合系统.pdf&quot; --out /tmp/preview.png &gt;/dev/null 2&gt;&amp;1; ls -la /tmp/preview.png</li>
+<li><code>t+67.51s (+0.24s)</code> [tool_result] -rw-r--r--@ 1 macalan  wheel  76813 Dec 17 16:28 /tmp/preview.png</li>
+<li><code>t+75.40s (+7.89s)</code> [tool_use:Read] {&quot;file_path&quot;: &quot;/tmp/preview.png&quot;}</li>
+<li><code>t+75.52s (+0.12s)</code> [tool_result] </li>
+<li><code>t+78.91s (+0.30s)</code> [tool_use:Bash] $ rm &quot;项目年度绩效申报简表_基于大语言模型的校园文档理解与多源数据融合系统.pdf&quot; &amp;&amp; ls -la *.docx</li>
+<li><code>t+79.01s (+0.10s)</code> [tool_result] -rw-r--r--@ 1 macalan  staff  37795 Dec 17 16:27 大创项目立项与阶段进展报告.docx -rw-r--r--@ 1 macalan  staff  37276 Dec 17 16:27 软件工</li>
+<li><code>t+81.90s (+1.41s)</code> [assistant_text] 已生成：**项目年度绩效申报简表_基于大语言模型的校园文档理解与多源数据融合系统.docx**
+
+做法与结果：
+- 直接复制范例文件，保留原有页面设置、标题格式（加粗 15 磅）、两列“字段/填报内容”表、表头加粗、Table Grid 边框等全部排版，仅替换文字内容。
+- 标题去掉了“（范例）”，改为“项目年度绩效申报简表”。
+- 按原表“字段—内容”的风</li>
+<li><code>t+81.94s (+0.03s)</code> [result] turns=16, is_error=False</li></ol>
+              </details>
+            </div>
+          </div>
+        </section>
+        
+        <section class="task-card">
+          <div class="card-head">
+            <div>
+              <h2>5. 跨会话信息获取</h2>
+              <p class="prompt"><strong>完全相同提示词：</strong>把我们大创项目的编号、批准经费和蓝桥杯证书编号发我一下，一句话就行。</p>
+            </div>
+            <span class="speed-badge">3.88× 更快 · 6.82× 省Token</span>
+          </div>
+          <div class="metrics-grid">
+            <div class="metric folio-box">
+              <div class="m-title">Folio 专用 Harness</div>
+              <div class="m-stat">
+                5.75s · 0 tools ·
+                14,572 in_tok · matched_3_facts=True
+              </div>
+            </div>
+            <div class="metric claude-box">
+              <div class="m-title">Claude Code 通用 Harness</div>
+              <div class="m-stat">
+                22.31s · 7 turns ·
+                99,447 in_tok · matched_3_facts=True
+              </div>
+            </div>
+          </div>
+          
+          <div class="replies-grid">
+            <div class="reply-col">
+              <h3>Folio 真实回复</h3>
+              <pre>项目编号 **202611451023**，批准经费 **12000 元**（算力与模型接口 5000 元、软件著作权与测试材料 4000 元、学术交流与差旅 3000 元），蓝桥杯江苏赛区一等奖证书编号 **LQ2026JS0819**。</pre>
+              <details>
+                <summary>查看 Folio 逐毫秒事件延迟（3 步）</summary>
+                <ol><li><code>t+0.15s (+0.15s)</code> [status] 状态变更 -&gt; running</li>
+<li><code>t+5.74s (+5.59s)</code> [usage] tokens: in=14572 out=169</li>
+<li><code>t+5.74s (+0.00s)</code> [assistant_message] 模型输出: 项目编号 **202611451023**，批准经费 **12000 元**（算力与模型接口 5000 元、软件著作权与测试材料 4000 元、学术交流与差旅 3000 元），蓝桥杯江苏赛区一等奖证书编号 **LQ2026JS0819**。</li></ol>
+              </details>
+            </div>
+            <div class="reply-col">
+              <h3>Claude Code 真实回复</h3>
+              <pre>大创项目编号 202611451023，批准经费 12000 元；蓝桥杯证书编号 LQ2026JS0819。</pre>
+              <details>
+                <summary>查看 Claude Code 逐轮交互延迟（14 步）</summary>
+                <ol><li><code>t+4.25s (+0.33s)</code> [tool_use:Bash] $ ls -la /private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpa7bx7xax</li>
+<li><code>t+5.40s (+1.16s)</code> [tool_use:Bash] $ ls -la /Users/macalan/.claude/projects/-private-var-folders-zm-kzywknm575q4x5y97tdqbm1h0000gn-T-tmpa7bx7xax/memory/ 2&gt;/dev/null &amp;&amp; cat /User...</li>
+<li><code>t+6.64s (+1.24s)</code> [tool_result] total 208 drwx------@   8 macalan  staff    256 Dec 17 16:29 . drwx------@ 601 macalan  staff  19232 Dec 17 16:29 .. -rw</li>
+<li><code>t+6.65s (+0.00s)</code> [tool_error] Exit code 1 total 0 drwxr-xr-x@ 2 macalan  staff   64 Dec 17 16:29 . drwxr-xr-x@ 4 macalan  staff  128 Dec 17 16:29 ..</li>
+<li><code>t+14.20s (+0.20s)</code> [tool_use:Read] {&quot;file_path&quot;: &quot;/private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpa7bx7xax/学科竞赛获奖与成果清单.md&quot;}</li>
+<li><code>t+14.27s (+0.07s)</code> [tool_use:Read] {&quot;file_path&quot;: &quot;/private/var/folders/zm/kzywknm575q4x5y97tdqbm1h0000gn/T/tmpa7bx7xax/团队通讯录与申报说明.txt&quot;}</li>
+<li><code>t+14.33s (+0.06s)</code> [tool_result] 1	# 团队学科竞赛获奖与科研成果清单 2	 3	## 一、学科竞赛获奖 4	1. **第十七届蓝桥杯全国软件和信息技术专业人才大赛** 5	   - 获奖等级：江苏赛区一等奖 6	   - 证书编号：LQ2026JS0819 7	   -</li>
+<li><code>t+14.33s (+0.00s)</code> [tool_result] 1	软件工程课设与大创团队成员信息 2	专业：软件工程 3	实验室：江宁校区科技楼 A406 4	 5	1. 项目负责人：高焱 6	   学号：2306010123 7	   专业班级：23软件工程(1)班 8	   联系电话：138519</li>
+<li><code>t+19.40s (+0.83s)</code> [tool_use:Bash] $ textutil -convert txt -stdout &quot;大创项目立项与阶段进展报告.docx&quot; 2&gt;/dev/null | head -100</li>
+<li><code>t+19.60s (+0.20s)</code> [tool_use:Bash] $ textutil -convert txt -stdout &quot;软件工程课程设计与大创结题登记表.docx&quot; 2&gt;/dev/null | head -150</li>
+<li><code>t+19.85s (+0.25s)</code> [tool_result] 大学生创新创业训练计划阶段进展报告 一、项目概况：本项目名称为《基于大语言模型的校园文档理解与多源数据融合系统》，项目编号为 202611451023，立项级别为省级大学生创新创业训练计划项目，所属学院为金陵科技学院软件工程学院，执行周期为</li>
+<li><code>t+19.94s (+0.09s)</code> [tool_result] 软件工程课程设计与大创项目结题登记表 填报学院：{{填报学院}} 项目名称 {{项目名称}} 项目编号 {{项目编号}} 项目级别 {{项目级别}} 指导教师 {{指导教师}} 项目负责人 {{项目负责人}} 负责人学号 {{负责人学号}}</li>
+<li><code>t+22.21s (+0.09s)</code> [assistant_text] 大创项目编号 202611451023，批准经费 12000 元；蓝桥杯证书编号 LQ2026JS0819。</li>
+<li><code>t+22.30s (+0.08s)</code> [result] turns=7, is_error=False</li></ol>
+              </details>
+            </div>
+          </div>
+        </section>
+        
+  </div>
+</body>
+</html>

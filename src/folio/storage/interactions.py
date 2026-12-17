@@ -6,56 +6,120 @@ from folio.errors import ConversationBusy
 
 
 class InteractionRecords:
-    def file_decisions(self, workspace, task):
+    def _item_decisions(self, workspace, task, *, event_kind: str, field: str):
         current = self.task(workspace, task)
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT t.id,e.payload FROM events e JOIN tasks t ON t.id=e.task "
-                "WHERE t.workspace=? AND e.kind='file_decision' AND "
+                "WHERE t.workspace=? AND e.kind=? AND "
                 "(t.id=? OR t.conversation_id=?) ORDER BY e.seq",
-                (workspace, task, current["conversation_id"]),
+                (workspace, event_kind, task, current["conversation_id"]),
             ).fetchall()
         approved, rejected = set(), set()
         for row in rows:
             decision = json.loads(row["payload"])
             if decision["approved"]:
-                approved.update(decision["files"])
+                approved.update(decision[field])
             elif row["id"] == task:
-                rejected.update(decision["files"])
+                rejected.update(decision[field])
         return approved, rejected
 
     @staticmethod
-    def _pending_files(conn, workspace, task):
+    def _pending_confirmation(conn, workspace, task, *, ask_kind: str, decision_kind: str):
         row = conn.execute(
             "SELECT e.seq,e.kind,e.payload FROM events e JOIN tasks t ON t.id=e.task "
             "WHERE t.workspace=? AND t.id=? AND t.status='running' "
-            "AND e.kind IN ('file_confirmation','file_decision') ORDER BY e.seq DESC LIMIT 1",
-            (workspace, task),
+            "AND e.kind IN (?,?) ORDER BY e.seq DESC LIMIT 1",
+            (workspace, task, ask_kind, decision_kind),
         ).fetchone()
-        if row and row["kind"] == "file_confirmation":
+        if row and row["kind"] == ask_kind:
             return {"id": row["seq"], **json.loads(row["payload"])}
         return None
+
+    def _decide_confirmation(
+        self,
+        workspace,
+        task,
+        request_id,
+        approved,
+        *,
+        ask_kind: str,
+        decision_kind: str,
+        field: str,
+        expired_message: str,
+    ):
+        current = self.task(workspace, task)
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            pending = self._pending_confirmation(
+                conn, workspace, task, ask_kind=ask_kind, decision_kind=decision_kind
+            )
+            if not pending or pending["id"] != request_id:
+                raise ConversationBusy(expired_message)
+            payload = {
+                "request_id": request_id,
+                "approved": approved,
+                field: [item["id"] for item in pending[field]],
+            }
+            conn.execute(
+                "INSERT INTO events (task,kind,payload) VALUES (?,?,?)",
+                (task, decision_kind, json.dumps(payload, ensure_ascii=False)),
+            )
+        return current
+
+    def file_decisions(self, workspace, task):
+        return self._item_decisions(
+            workspace, task, event_kind="file_decision", field="files"
+        )
+
+    @staticmethod
+    def _pending_files(conn, workspace, task):
+        return InteractionRecords._pending_confirmation(
+            conn, workspace, task, ask_kind="file_confirmation", decision_kind="file_decision"
+        )
 
     def pending_files(self, workspace, task):
         with self.connect() as conn:
             return self._pending_files(conn, workspace, task)
 
     def decide_files(self, workspace, task, request_id, approved):
-        current = self.task(workspace, task)
+        return self._decide_confirmation(
+            workspace,
+            task,
+            request_id,
+            approved,
+            ask_kind="file_confirmation",
+            decision_kind="file_decision",
+            field="files",
+            expired_message="这次文件确认已失效，请刷新任务状态",
+        )
+
+    def session_decisions(self, workspace, task):
+        return self._item_decisions(
+            workspace, task, event_kind="session_decision", field="sessions"
+        )
+
+    def pending_sessions(self, workspace, task):
         with self.connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            pending = self._pending_files(conn, workspace, task)
-            if not pending or pending["id"] != request_id:
-                raise ConversationBusy("这次文件确认已失效，请刷新任务状态")
-            payload = {
-                "request_id": request_id, "approved": approved,
-                "files": [file["id"] for file in pending["files"]],
-            }
-            conn.execute(
-                "INSERT INTO events (task,kind,payload) VALUES (?,'file_decision',?)",
-                (task, json.dumps(payload, ensure_ascii=False)),
+            return self._pending_confirmation(
+                conn,
+                workspace,
+                task,
+                ask_kind="session_confirmation",
+                decision_kind="session_decision",
             )
-        return current
+
+    def decide_sessions(self, workspace, task, request_id, approved):
+        return self._decide_confirmation(
+            workspace,
+            task,
+            request_id,
+            approved,
+            ask_kind="session_confirmation",
+            decision_kind="session_decision",
+            field="sessions",
+            expired_message="这次跨会话授权已失效，请刷新任务状态",
+        )
 
     def suggest_memory(self, workspace, task, label, value):
         with self.connect() as conn:

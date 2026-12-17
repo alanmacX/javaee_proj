@@ -13,6 +13,7 @@ import {
   type Doc,
   type Provider,
   type Task,
+  type ThinkingMode,
 } from "../api";
 import {
   workspaceRequest,
@@ -54,6 +55,7 @@ export function useConversation({
   const olderRequest = useRef<AbortController | null>(null);
   const [titleRequestId, setTitleRequestId] = useState("");
   const [templateId, setTemplateId] = useState("");
+  const [thinkingMode, setThinkingMode] = useState<ThinkingMode | "">("");
   const [draft, setDraftState] = useState("");
   const currentDraft = useRef("");
   const automaticDraft = useRef<string | null>(null);
@@ -376,6 +378,7 @@ export function useConversation({
       }
       const payload = {
         instruction: draft.trim(),
+        ...(thinkingMode ? { thinking_mode: thinkingMode } : {}),
         template_id: templateId || null,
         clear_template: !templateId,
         conversation_id: id,
@@ -503,7 +506,12 @@ export function useConversation({
     setBaseArtifact,
     supplementaryDocuments,
     setSupplementaryDocuments,
-    async decide(taskId: string, kind: "file" | "memory", id: number, approved: boolean) {
+    async decide(
+      taskId: string,
+      kind: "file" | "session" | "memory",
+      id: number,
+      approved: boolean,
+    ) {
       const endpoint = `/tasks/${taskId}`;
       let updated: Task;
       try {
@@ -513,9 +521,13 @@ export function useConversation({
           json("POST", { id, approved }),
         );
       } catch (reason) {
-        if (kind === "file" && !scope.signal.aborted) {
+        if ((kind === "file" || kind === "session") && !scope.signal.aborted) {
           const current = await workspaceRequest<Task>(scope, endpoint);
-          if (current.file_confirmation?.id !== id) {
+          const currentId =
+            kind === "file"
+              ? current.file_confirmation?.id
+              : current.session_confirmation?.id;
+          if (currentId !== id) {
             updateTask(current);
             return;
           }
@@ -523,7 +535,7 @@ export function useConversation({
         throw reason;
       }
       if (scope.signal.aborted) return;
-      if (kind === "file") updateTask(updated);
+      if (kind === "file" || kind === "session") updateTask(updated);
       else {
         setTasks((old) => old.map((task) => task.id === taskId
           ? { ...task, memory_suggestions: task.memory_suggestions?.filter((item) => item.id !== id) }
@@ -533,6 +545,8 @@ export function useConversation({
     },
     eventHistory,
     setDraft,
+    thinkingMode: thinkingMode || provider?.thinking_mode || "low",
+    setThinkingMode,
     setTemplateId,
     applyTemplate,
     selectConversation,

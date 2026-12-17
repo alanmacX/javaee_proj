@@ -4,6 +4,7 @@ import type { UploadItem } from "../library/useLibraryActions";
 const uploadLabels = {
   queued: "等待上传",
   uploading: "上传中",
+  processing: "已传完，处理中",
   done: "已添加",
   failed: "失败",
 };
@@ -25,13 +26,14 @@ export function UploadFeedback({
     <section className="upload-feedback" aria-label="文件上传结果">
       <p className="upload-feedback-summary">
         {uploading
-          ? `正在上传（已完成 ${doneCount} / ${items.length}）`
+          ? `正在导入（已完成 ${doneCount} / ${items.length}）`
           : `上传结束：成功 ${doneCount} 个，失败 ${failedCount} 个`}
       </p>
       <ul aria-live="polite">
-        {items.map(({ file, status, error }, index) => (
+        {items.map(({ file, status, error, percent }, index) => (
           <li key={index}>
             {file.name} · {uploadLabels[status]}
+            {status === "uploading" && percent !== undefined && ` ${percent}%`}
             {error && `：${error}`}
           </li>
         ))}

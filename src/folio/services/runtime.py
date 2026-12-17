@@ -10,6 +10,7 @@ from langgraph.errors import GraphBubbleUp
 from folio.config import Settings
 from folio.errors import ConversationBusy, NotFoundError
 from folio.logging_config import business_logging
+from folio.services.imports import DocumentImports
 from folio.services.provider import ProviderSettings
 from folio.services.task_completion import complete_task, recover_abandoned_task
 from folio.services.titles import ConversationTitles
@@ -98,6 +99,7 @@ class Runtime:
             )
             settings = self.provider.snapshot()
             resources.enter_context(business_logging(settings))
+            self.imports = resources.enter_context(DocumentImports(self.store).running())
             recover_document_imports(self.store)
             recover_turns(self.store)
             self.store.interrupt_pending_jobs()
@@ -176,7 +178,11 @@ class Runtime:
                 active = self.store.task(workspace, task_id)["status"] in {"queued", "running"}
             except NotFoundError:
                 active = False
-            if not active or self.store.pending_files(workspace, task_id):
+            if (
+                not active
+                or self.store.pending_files(workspace, task_id)
+                or self.store.pending_sessions(workspace, task_id)
+            ):
                 ticket.release()
 
     def retry_task_recovery(self, workspace, task_id):
@@ -201,6 +207,7 @@ class Runtime:
     def request_task_cancel(self, workspace: str, task_id: str):
         queued = False
         paused = None
+        paused_session = None
         with self._task_jobs_lock:
             job = self._task_jobs.get((workspace, task_id))
             task = self.store.task(workspace, task_id)
@@ -208,6 +215,7 @@ class Runtime:
                 return
             if job is None or job[1].done():
                 paused = self.store.pending_files(workspace, task_id)
+                paused_session = self.store.pending_sessions(workspace, task_id)
             else:
                 cancellation, future = job
                 with cancellation.lock:
@@ -223,9 +231,12 @@ class Runtime:
                             cancellation.phase = "cancelled_before_start"
                 if phase == "paused":
                     paused = self.store.pending_files(workspace, task_id)
+                    paused_session = self.store.pending_sessions(workspace, task_id)
             if paused:
                 self.store.decide_files(workspace, task_id, paused["id"], False)
-        if paused:
+            if paused_session:
+                self.store.decide_sessions(workspace, task_id, paused_session["id"], False)
+        if paused or paused_session:
             complete_task(self.store, workspace, task_id, status="cancelled")
         elif queued:
             future.cancel()

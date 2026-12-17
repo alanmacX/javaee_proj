@@ -47,7 +47,17 @@ def _decide(client, url, kind, pending, approved):
     raise AssertionError(res.text)
 
 
-def test_agent_batches_file_approval_and_reuses_it_only_in_same_conversation(tmp_path):
+def test_agent_batches_file_approval_and_reuses_it_only_in_same_conversation(tmp_path, monkeypatch):
+    from folio.services import tasks
+
+    observed = []
+    original = tasks._execute_task
+
+    def observe(store, task, settings, *args, **kwargs):
+        observed.append((task["id"], settings.thinking_mode))
+        return original(store, task, settings, *args, **kwargs)
+
+    monkeypatch.setattr(tasks, "_execute_task", observe)
     model = ScriptedModel(model="test", api_key="test")
     app = create_app(Settings(data_dir=tmp_path, task_workers=1), model=model)
     with TestClient(app) as client:
@@ -66,7 +76,7 @@ def test_agent_batches_file_approval_and_reuses_it_only_in_same_conversation(tmp
 
         def submit(session=conversation):
             return client.post(f"{base}/tasks", json={
-                "instruction": "修改文件", "conversation_id": session,
+                "instruction": "修改文件", "conversation_id": session, "thinking_mode": "high",
             }).json()["id"]
 
         task = submit()
@@ -101,6 +111,8 @@ def test_agent_batches_file_approval_and_reuses_it_only_in_same_conversation(tmp
         assert past["result"]["duration_ms"] == past["duration_ms"]
         assert all(file["versions"][0]["kind"] == "document_edit" for file in result["artifacts"])
         assert model.calls == 2
+        assert observed[:2] == [(task, "high"), (task, "high")]
+        assert client.get("/api/settings").json()["thinking_mode"] == "low"
         assert client.get(f"{base}/documents/{first}").json()["blocks"][0]["text"] == "before"
 
         result = wait_task(client, base, submit(), approve_files=False)

@@ -1,3 +1,4 @@
+import { importDocument } from "./uploadTransport";
 import { useRef, useState } from "react";
 import type { Doc, SeedResult } from "../api";
 import {
@@ -25,13 +26,14 @@ export type LibraryRemoval = {
 export type UploadItem = {
   file: File;
   operationId: string;
-  status: "queued" | "uploading" | "done" | "failed";
+  status: "queued" | "uploading" | "processing" | "done" | "failed";
+  percent?: number;
   error?: string;
 };
 
 type UploadBatch = { role: Doc["role"]; items: UploadItem[] };
 
-const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+const MAX_UPLOAD_BYTES = 80 * 1024 * 1024;
 
 function validateUploadFile(file: File, role: Doc["role"]): string | null {
   const allowed =
@@ -44,7 +46,7 @@ function validateUploadFile(file: File, role: Doc["role"]): string | null {
       : "不支持的文件格式（仅支持 .docx、.xlsx、.md、.txt、.pdf）";
   }
   if (file.size === 0) return "文件为空，无法上传";
-  if (file.size > MAX_UPLOAD_BYTES) return "文件超过 50MB 上限";
+  if (file.size > MAX_UPLOAD_BYTES) return "文件超过 80 MB 上限";
   return null;
 }
 
@@ -57,12 +59,16 @@ async function sameFile(first: File, second: File) {
   )
     return false;
   try {
-    const [left, right] = await Promise.all([
-      first.arrayBuffer(),
-      second.arrayBuffer(),
-    ]);
-    const other = new Uint8Array(right);
-    return new Uint8Array(left).every((value, index) => value === other[index]);
+    const chunk = 1024 * 1024;
+    for (let offset = 0; offset < first.size; offset += chunk) {
+      const [left, right] = await Promise.all([
+        first.slice(offset, offset + chunk).arrayBuffer(),
+        second.slice(offset, offset + chunk).arrayBuffer(),
+      ]);
+      const other = new Uint8Array(right);
+      if (!new Uint8Array(left).every((value, index) => value === other[index])) return false;
+    }
+    return true;
   } catch {
     return false;
   }
@@ -159,14 +165,13 @@ export function useLibraryActions({
           const operationId = item.operationId;
           progress[index] = { file: item.file, operationId, status: "uploading" };
           publish();
-          const body = new FormData();
-          body.append("file", item.file);
-          body.append("role", role);
-          body.append("operation_id", operationId);
           try {
-            const doc = await workspaceRequest<Doc>(scope, "/documents", {
-              method: "POST",
-              body,
+            const doc = await importDocument(scope, item.file, role, operationId, (percent) => {
+              if (scope.signal.aborted || percent === progress[index].percent) return;
+              progress[index] = {
+                ...progress[index], percent, status: percent === 100 ? "processing" : "uploading",
+              };
+              publish();
             });
             if (scope.signal.aborted) return;
             progress[index] = { file: item.file, operationId, status: "done" };

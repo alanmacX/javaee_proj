@@ -97,6 +97,79 @@ class ReplacementPair(BaseModel):
     new: str
 
 
+class StyleRule(BaseModel):
+    scope: Literal["title", "headings", "body", "all"] | None = None
+    paragraph: int | None = Field(default=None, ge=0)
+    paragraph_end: int | None = Field(default=None, ge=0)
+    bold: bool | None = None
+    italic: bool | None = None
+    underline: bool | None = None
+    alignment: str | None = None
+    font_name: str | None = None
+    font_size: float | None = None
+    line_spacing: float | None = None
+    first_line_indent_chars: float | None = None
+
+
+class AnnotationInput(BaseModel):
+    address: str = Field(min_length=1, max_length=256)
+    content: str = Field(min_length=1, max_length=4000)
+    quote: str = Field(default="", max_length=1000)
+    color: Literal["amber", "blue", "green", "rose"] = "amber"
+    free_text: bool = False
+
+
+class ImageEmbed(BaseModel):
+    source_document_id: str = Field(min_length=1)
+    source_kind: Literal["document", "artifact"] = "document"
+    page: int = Field(default=1, ge=1, le=50)
+    address: str | None = Field(default=None, max_length=256)
+    width_cm: float | None = Field(default=None, gt=0.5, le=25.0)
+    caption: str = Field(default="", max_length=300)
+    replace_placeholder: str = Field(default="", max_length=200)
+    page_break_before: bool = False
+
+
+class TableRowClone(BaseModel):
+    table: int = Field(ge=0)
+    template_row: int = Field(ge=0)
+    count: int = Field(ge=1, le=200)
+    insert_after_row: int | None = Field(default=None, ge=0)
+
+
+class TableRowDelete(BaseModel):
+    table: int = Field(ge=0)
+    rows: list[int] = Field(min_length=1)
+
+
+class CheckboxToggle(BaseModel):
+    address: str = Field(min_length=1, max_length=256)
+    checked: bool = True
+    option_text: str = Field(default="", max_length=120)
+    index: int | None = Field(default=None, ge=0)
+
+
+class TrackChange(BaseModel):
+    address: str = Field(min_length=1, max_length=256)
+    old: str = ""
+    new: str = ""
+
+
+class SheetRowDelete(BaseModel):
+    sheet: str = Field(min_length=1)
+    rows: list[int] = Field(min_length=1)
+
+
+class SheetCopy(BaseModel):
+    source: str = Field(min_length=1)
+    target: str = Field(min_length=1)
+
+
+class NumberFormatRule(BaseModel):
+    address: str = Field(min_length=1, max_length=256)
+    format: str = Field(min_length=1, max_length=128)
+
+
 class TableRow(SummaryRow):
     values: list[CellValue | None] = Field(min_length=1)
 

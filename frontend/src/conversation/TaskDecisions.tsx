@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import type { FileConfirmation, MemorySuggestion } from "../api";
+import type { FileConfirmation, MemorySuggestion, SessionConfirmation } from "../api";
 import { ConfirmDialog } from "../ConfirmDialog";
 
 function useDecision(decide: (approved: boolean) => Promise<void>) {
@@ -46,6 +46,43 @@ export function FileWriteDialog({
         </>
       }
       confirmLabel="允许修改"
+      cancelLabel="不允许"
+      busy={busy}
+      error={error}
+      onCancel={() => void answer(false)}
+      onConfirm={() => void answer(true)}
+    />
+  );
+}
+
+export function SessionLinkDialog({
+  confirmation,
+  decide,
+}: {
+  confirmation: SessionConfirmation;
+  decide: (id: number, approved: boolean) => Promise<void>;
+}) {
+  const { busy, error, answer } = useDecision((approved) =>
+    decide(confirmation.id, approved),
+  );
+  return (
+    <ConfirmDialog
+      title="允许跨会话复用上下文？"
+      description={
+        <>
+          <p>Agent 请求读取以下历史会话的记录与生成产物，仅用于回答本次问题。</p>
+          <ul>
+            {confirmation.sessions.map(({ id, title, task_count, artifact_names }) => (
+              <li key={id}>
+                <strong>{title}</strong>
+                {task_count > 0 ? `（${task_count} 轮任务` : "（"}
+                {artifact_names.length > 0 ? ` · ${artifact_names.join("、")}）` : "）"}
+              </li>
+            ))}
+          </ul>
+        </>
+      }
+      confirmLabel="允许复用"
       cancelLabel="不允许"
       busy={busy}
       error={error}

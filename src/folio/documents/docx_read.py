@@ -162,6 +162,42 @@ def _next_row(table, matrix, original, index, written_addresses):
     return None
 
 
+def _unmerged_header(table):
+    for row_idx, row in enumerate(table.rows[:4]):
+        cells = row.cells
+        if len({cell._tc for cell in cells}) == len(cells):
+            labels = header_labels(cells)
+            if labels:
+                return row_idx, labels
+    return None, []
+
+
+def _next_merged_row(table, header_row, original, index, written_addresses):
+    col_count = len(table.rows[header_row].cells)
+    for row_idx in range(header_row + 1, len(table.rows)):
+        cells = table.rows[row_idx].cells
+        if len(cells) != col_count or len({cell._tc for cell in cells}) != len(cells):
+            continue
+        if writable_row(cells) and not any(
+            f"table:{index}/row:{row_idx}/cell:{col}" in written_addresses
+            for col in range(col_count)
+        ):
+            return row_idx
+    if original is None or not original.rows:
+        return None
+    orig_last = original.rows[-1].cells
+    curr_last = table.rows[-1].cells
+    if (
+        len(orig_last) == len(curr_last) == col_count
+        and len({cell._tc for cell in orig_last}) == len(orig_last)
+        and not is_table_header(original.rows[-1]._tr)
+        and writable_row(orig_last)
+        and can_clone_row(original.rows[-1])
+    ):
+        return len(table.rows)
+    return None
+
+
 def docx_structure(path, original=None, written_addresses=frozenset(), *, allow_append=True):
     context = ""
     result = []
@@ -172,7 +208,11 @@ def docx_structure(path, original=None, written_addresses=frozenset(), *, allow_
             context = element.text
         elif isinstance(element, Table):
             matrix = regular_grid(element)
-            headers = header_labels(matrix[0]) if matrix else []
+            if matrix is not None:
+                header_row = 0 if header_labels(matrix[0]) else None
+                headers = header_labels(matrix[0]) if header_row is not None else []
+            else:
+                header_row, headers = _unmerged_header(element)
             index = len(result)
             original_table = None
             if allow_append:
@@ -180,19 +220,25 @@ def docx_structure(path, original=None, written_addresses=frozenset(), *, allow_
                     original_table = element
                 elif index < len(originals):
                     original_table = originals[index]
+            if not headers:
+                next_row = None
+            elif matrix is not None:
+                next_row = _next_row(element, matrix, original_table, index, written_addresses)
+            else:
+                next_row = _next_merged_row(
+                    element, header_row, original_table, index, written_addresses
+                )
             result.append(
                 {
                     "table": index,
                     "context": context[:300],
                     "headers": headers,
-                    "header_row": 0 if headers else None,
-                    "next_row": (
-                        _next_row(element, matrix, original_table, index, written_addresses)
-                        if headers
-                        else None
-                    ),
+                    "header_row": header_row,
+                    "next_row": next_row,
                     "row_index_base": 0,
-                    "data_rows": max(0, len(element.rows) - 1),
+                    "data_rows": max(
+                        0, len(element.rows) - (header_row + 1 if header_row is not None else 1)
+                    ),
                     "regular_grid": matrix is not None,
                 }
             )

@@ -1,6 +1,7 @@
 """Phase 1 regression tests: Host/Origin security, provider limits, storage isolation & classify."""
 
 import io
+import json
 import urllib.request
 
 import pytest
@@ -136,3 +137,48 @@ def test_classification_marks_failed_when_running_transition_errors(tmp_path, mo
     )
     assert store.classification(ws, job["id"])["status"] == "failed"
     assert io.BytesIO is not None
+
+
+def test_run_classification_concurrent_preserves_order_and_retries_empty(tmp_path):
+    from threading import Lock
+    from types import SimpleNamespace
+
+    store = Store(tmp_path)
+    ws = store.create_workspace("WS")["id"]
+    docs = [
+        store.add_document(ws, f"doc{i}.txt", "source", f"内容 {i}".encode())
+        for i in range(3)
+    ]
+    ids = [d["id"] for d in docs]
+    job = store.create_classification(ws, ids)
+    seen = {}
+    lock = Lock()
+
+    class RetryingFakeModel:
+        def invoke(self, messages):
+            content = messages[-1].content
+            idx = next(i for i in range(3) if f"doc{i}.txt" in content)
+            with lock:
+                attempt = seen.get(idx, 0)
+                seen[idx] = attempt + 1
+            if idx == 0 and attempt == 0:
+                return SimpleNamespace(text="")
+            return SimpleNamespace(
+                text=json.dumps(
+                    {
+                        "doc_type": f"类型{idx}",
+                        "data_types": ["文本"],
+                        "summary": f"摘要{idx}",
+                    },
+                    ensure_ascii=False,
+                )
+            )
+
+    classification.run_classification(
+        store, ws, job["id"], ids, Settings(data_dir=tmp_path, api_key=""), RetryingFakeModel()
+    )
+    done = store.classification(ws, job["id"])
+    assert done["status"] == "completed"
+    assert [item["document_id"] for item in done["items"]] == ids
+    assert all(item["recognition_source"] == "语义识别" for item in done["items"])
+    assert [item["doc_type"] for item in done["items"]] == ["类型0", "类型1", "类型2"]

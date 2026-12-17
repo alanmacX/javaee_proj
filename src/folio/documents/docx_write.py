@@ -5,6 +5,7 @@ from copy import deepcopy
 from docx import Document
 from docx.text.paragraph import Paragraph
 
+from folio.documents.docx_media import embed_images_in_docx, verify_embedded_images
 from folio.documents.docx_read import (
     can_clone_row,
     header_labels,
@@ -47,11 +48,20 @@ def batch_patches(doc, batches):
         index = batch["table"]
         if index is None or not 0 <= index < len(doc.tables):
             raise ValueError("Word 行批次须指定有效的 table")
-        matrix = regular_grid(doc.tables[index])
+        table = doc.tables[index]
+        matrix = regular_grid(table)
         header_row = batch["header_row"] if batch["header_row"] is not None else 0
-        if not matrix or not 0 <= header_row < len(matrix):
-            raise ValueError("Word 表格存在合并、缺列或无效表头")
-        labels = header_labels(matrix[header_row])
+        if matrix is not None:
+            if not 0 <= header_row < len(matrix):
+                raise ValueError("Word 表格存在合并、缺列或无效表头")
+            row_cells = matrix[header_row]
+        else:
+            if not 0 <= header_row < len(table.rows):
+                raise ValueError("Word 表格表头行超出范围")
+            row_cells = table.rows[header_row].cells
+            if len({cell._tc for cell in row_cells}) != len(row_cells):
+                raise ValueError("Word 表格表头行存在横向合并，请先指定未合并的表头行")
+        labels = header_labels(row_cells)
         if any(label not in labels for label in batch["headers"]):
             raise ValueError(f"列名不存在或不唯一：table:{index}")
         columns = [labels.index(label) for label in batch["headers"]]
@@ -106,10 +116,23 @@ def _expand_tables(doc, template, patches):
         count = len(table.rows)
         original_table = template.tables[index]
         original_grid = matrix if template is doc else regular_grid(original_table)
-        if not matrix or not original_grid or len(matrix[0]) != len(original_grid[0]):
-            raise ValueError(f"Word 表格与原模板的规则网格不一致：table:{index}")
-        blank_row = writable_row(original_grid[-1])
-        header_only = len(original_grid) == 1 and header_labels(original_grid[0])
+        if matrix is not None and original_grid is not None:
+            if len(matrix[0]) != len(original_grid[0]):
+                raise ValueError(f"Word 表格与原模板的规则网格不一致：table:{index}")
+            blank_row = writable_row(original_grid[-1])
+            header_only = len(original_grid) == 1 and header_labels(original_grid[0])
+        else:
+            # Merged-header tables: allow cloning when the bottom prototype row is unmerged.
+            last_orig = original_table.rows[-1].cells
+            last_curr = table.rows[-1].cells
+            if (
+                len(last_orig) != len(last_curr)
+                or len({c._tc for c in last_orig}) != len(last_orig)
+                or is_table_header(original_table.rows[-1]._tr)
+            ):
+                raise ValueError(f"Word 表格与原模板的行结构不一致：table:{index}")
+            blank_row = writable_row(last_orig)
+            header_only = False
         if not (blank_row or header_only):
             raise ValueError(f"Word 表格没有可安全扩展的空白行或表头：table:{index}")
         if min(rows) != count or len(rows) != max(rows) - count + 1 or len(rows) > 1000:
@@ -314,9 +337,20 @@ def docx_editable_cells(source, original, previous, generated, addresses):
 
 
 def write_docx(
-    source, target, patches, batches, *, original, revisions=None, generated=False, prior_patches=()
+    source,
+    target,
+    patches,
+    batches,
+    *,
+    original,
+    revisions=None,
+    generated=False,
+    prior_patches=(),
+    exemplar_mode: bool = False,
+    images: list[dict] | None = None,
 ):
     doc = Document(source)
+    initial_shapes = len(doc.inline_shapes)
     previous_by_address = defaultdict(list)
     for patch in prior_patches:
         previous_by_address[patch["address"]].append(patch)
@@ -345,37 +379,48 @@ def write_docx(
             if revisions is None:
                 _assert_writable_word_target(item, address, generated=generated)
                 original_item = originals.get(address, item)
-                original_paragraph, original_span = _paragraph_slot(
-                    original_item, patch.get("placeholder", ""), patch.get("slot_index")
-                )
-                paragraph_index = next(
-                    index
-                    for index, candidate in enumerate(_paragraphs(original_item))
-                    if candidate._p is original_paragraph._p
-                )
-                paragraphs = _paragraphs(item)
-                if paragraph_index >= len(paragraphs):
-                    raise ValueError("续填段落与原文件不一致")
-                paragraph = paragraphs[paragraph_index]
-                earlier = _local_entries(
-                    original_item, original_paragraph, previous_by_address.get(address, [])
-                )
-                (start, end), _ = continuation_slot(
-                    original_paragraph.text,
-                    paragraph.text,
-                    patch.get("placeholder", ""),
-                    slot_number(original_paragraph.text, original_span),
-                    earlier,
-                )
-                patch["slot_index"] = next(
-                    index
-                    for index, (candidate, span) in enumerate(word_slot_spans(original_item))
-                    if candidate._p is original_paragraph._p
-                    and span[0] <= original_span[0] <= original_span[1] <= span[1]
-                )
-                marker = original_paragraph.text[slice(*original_span)]
-                if marker.strip():
-                    patch["placeholder"] = marker
+                if (
+                    exemplar_mode
+                    and not patch.get("placeholder")
+                    and patch.get("slot_index") is None
+                    and not word_slot_spans(original_item)
+                ):
+                    paragraphs = _paragraphs(item)
+                    paragraph = next((p for p in paragraphs if p.text.strip()), paragraphs[0])
+                    start, end = 0, len(paragraph.text)
+                    patch["slot_index"] = 0
+                else:
+                    original_paragraph, original_span = _paragraph_slot(
+                        original_item, patch.get("placeholder", ""), patch.get("slot_index")
+                    )
+                    paragraph_index = next(
+                        index
+                        for index, candidate in enumerate(_paragraphs(original_item))
+                        if candidate._p is original_paragraph._p
+                    )
+                    paragraphs = _paragraphs(item)
+                    if paragraph_index >= len(paragraphs):
+                        raise ValueError("续填段落与原文件不一致")
+                    paragraph = paragraphs[paragraph_index]
+                    earlier = _local_entries(
+                        original_item, original_paragraph, previous_by_address.get(address, [])
+                    )
+                    (start, end), _ = continuation_slot(
+                        original_paragraph.text,
+                        paragraph.text,
+                        patch.get("placeholder", ""),
+                        slot_number(original_paragraph.text, original_span),
+                        earlier,
+                    )
+                    patch["slot_index"] = next(
+                        index
+                        for index, (candidate, span) in enumerate(word_slot_spans(original_item))
+                        if candidate._p is original_paragraph._p
+                        and span[0] <= original_span[0] <= original_span[1] <= span[1]
+                    )
+                    marker = original_paragraph.text[slice(*original_span)]
+                    if marker.strip():
+                        patch["placeholder"] = marker
             else:
                 paragraph, (start, end), _, kind = revisions.slot(
                     address, patch.get("placeholder", ""), patch.get("slot_index")
@@ -406,9 +451,17 @@ def write_docx(
             replace_span(paragraph, start, end, value)
             if paragraph.text != text[:start] + value + text[end:]:
                 raise ValueError(f"Word 文字写入校验失败：{address}")
+    if images:
+        embed_images_in_docx(doc, list(images), generated=generated)
+        for spec in images:
+            addr = str(spec.get("address") or "").strip()
+            if addr and addr != "append" and addr in targets:
+                changed.add(addr)
     doc.save(target)
     written = dict(word_targets(Document(target)))
     for address in changed:
         if address not in written or target_text(written[address]) != target_text(targets[address]):
             raise ValueError(f"写入 Word 后回读失败：{address}")
+    if images:
+        verify_embedded_images(target, initial_shapes + len(images))
     return patches, None

@@ -196,3 +196,55 @@ def test_table_numbers_bind_to_their_column_evidence(tmp_path, suffix, mode):
     if template_id:
         original = Path(store.document(workspace, template_id)["path"])
         assert original.read_bytes() == content.getvalue()
+
+
+def test_multi_citation_row_sources_narrows_unique_number_and_preserves_ambiguity(tmp_path):
+    from folio.documents.validation import DocumentValidationError
+
+    request = "姓名：高焱；学号：2306010123；成绩：94；第一期 100；第二期 200。"
+    store, workspace, ops = operations(tmp_path, request)
+    row = SummaryRow(
+        values=["高焱", "2306010123", 94],
+        sources=[citation("姓名：高焱"), citation("学号：2306010123"), citation("成绩：94")],
+    )
+    created = ops.create_table("成绩", ["姓名", "学号", "成绩"], [row], format="xlsx")
+    patches = json.loads(store.artifact(workspace, created["artifact_id"])["report"])["patches"]
+    assert [s["quote"] for s in patches[2]["sources"]] == ["成绩：94"]
+
+    book = Workbook()
+    book.active.append(["姓名", "学号", "成绩"])
+    buf = io.BytesIO()
+    book.save(buf)
+    book.close()
+    tpl_id = store.add_document(workspace, "tpl.xlsx", "template", buf.getvalue())["id"]
+    filled = ops.fill(
+        tpl_id,
+        batches=[
+            RowBatch(
+                sheet="Sheet",
+                start_row=2,
+                headers=["姓名", "学号", "成绩"],
+                rows=[
+                    TableRow(
+                        values=["高焱", "2306010123", 94],
+                        sources=[
+                            citation("姓名：高焱"),
+                            citation("学号：2306010123"),
+                            citation("成绩：94"),
+                        ],
+                    )
+                ],
+            )
+        ],
+    )
+    fill_patches = json.loads(store.artifact(workspace, filled["artifact_id"])["report"])["patches"]
+    assert [s["quote"] for s in fill_patches[2]["sources"]] == ["成绩：94"]
+
+    with pytest.raises(DocumentValidationError, match="数值引用存在歧义") as exc_info:
+        ops.create_table(
+            "歧义",
+            ["第一期"],
+            [SummaryRow(values=[100], sources=[citation("第一期 100；第二期 200")])],
+            format="xlsx",
+        )
+    assert exc_info.value.details["path"] == ["rows", 0, "values", 0]

@@ -5,6 +5,8 @@ from time import monotonic
 from pypdf import PdfReader, apply_configuration
 from pypdf.errors import LimitReachedError, PdfReadError
 
+from folio.documents.pdf_forms import read_pdf_form_fields
+
 MAX_PDF_PAGES = 500
 MAX_PDF_PARSE_SECONDS = 15.0
 _MAX_STREAM_BYTES = 20 * 1024 * 1024
@@ -72,5 +74,58 @@ def read_pdf(path: Path, add: Callable[[str, str], None], max_text: int) -> None
                     remaining -= len(text)
                     for block_num, block in enumerate(_page_blocks(text.strip())):
                         add(f"page:{page_num}/block:{block_num}", block)
+    except LimitReachedError as exc:
+        raise ValueError("PDF 结构或内容超出解析上限") from exc
+
+
+def pdf_structure(path: Path) -> dict:
+    """Return compact per-page structural summary (page count and text presence) for a PDF."""
+    try:
+        with (
+            apply_configuration(
+                page_tree_maximum_entries=2 * MAX_PDF_PAGES + 1,
+                maximum_declared_stream_length=_MAX_STREAM_BYTES,
+                array_based_stream_maximum_output_length=_MAX_STREAM_BYTES,
+                zlib_maximum_output_length=_MAX_STREAM_BYTES,
+                lzw_maximum_output_length=_MAX_STREAM_BYTES,
+                run_length_maximum_output_length=_MAX_STREAM_BYTES,
+                brotli_maximum_output_length=_MAX_STREAM_BYTES,
+                stream_decoding_work_maximum_length=2 * _MAX_STREAM_BYTES,
+                stream_parsing_work_maximum_count=1_000_000,
+            ),
+            path.open("rb") as file,
+        ):
+            if file.read(5) != b"%PDF-":
+                raise ValueError("无效的 PDF 文件头")
+            file.seek(0)
+            with PdfReader(file) as reader:
+                if reader.is_encrypted:
+                    raise ValueError("请先移除 PDF 密码保护再上传")
+                total = len(reader.pages)
+                if total > MAX_PDF_PAGES:
+                    raise ValueError(f"PDF 页数超过 {MAX_PDF_PAGES} 页上限")
+                pages = []
+                started = monotonic()
+                for page_num, page in enumerate(reader.pages[:200], 1):
+                    if monotonic() - started >= MAX_PDF_PARSE_SECONDS:
+                        break
+                    try:
+                        text = page.extract_text() or ""
+                    except (LimitReachedError, PdfReadError):
+                        text = ""
+                    pages.append(
+                        {
+                            "page": page_num,
+                            "chars": len(text),
+                            "has_text": bool(text.strip()),
+                        }
+                    )
+                form_fields = read_pdf_form_fields(path)
+                return {
+                    "page_count": total,
+                    "pages": pages,
+                    "truncated": total > len(pages),
+                    **({"form_fields": form_fields} if form_fields else {}),
+                }
     except LimitReachedError as exc:
         raise ValueError("PDF 结构或内容超出解析上限") from exc

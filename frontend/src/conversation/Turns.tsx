@@ -28,6 +28,7 @@ function taskStatusLabel(task: Task, stopping: boolean) {
   if (stopping) return "正在停止…";
   if (task.status === "queued") return "排队中";
   if (task.file_confirmation) return "等待文件确认";
+  if (task.session_confirmation) return "等待跨会话授权";
   if (task.status === "running") return "处理中";
   return formatDuration(task.duration_ms ?? task.result?.duration_ms);
 }

@@ -134,6 +134,7 @@ def _attach_wall_durations(store, workspace, tasks):
 def _interactions(store, workspace, task):
     if task["status"] == "running":
         task["file_confirmation"] = store.pending_files(workspace, task["id"])
+        task["session_confirmation"] = store.pending_sessions(workspace, task["id"])
     if task["status"] == "completed":
         task["memory_suggestions"] = store.memory_suggestions(workspace, task["id"])
 

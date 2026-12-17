@@ -90,6 +90,8 @@ def test_harness_upload_fill_download(tmp_path, suffix, address):
             "generate_table",
             "save_extraction",
             "edit_document",
+            "annotate_document",
+            "recall_session",
             "remember_user_fact",
             "task",
         }

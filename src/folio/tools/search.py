@@ -14,7 +14,16 @@ def _subterms(query: str) -> list[str]:
     return list(dict.fromkeys(parts + grams))
 
 
-def _row_context_map(blocks: list[dict]) -> dict[str, str]:
+def _row_key(address: str) -> str | None:
+    excel = EXCEL_ADDR_RE.match(address)
+    if excel:
+        return f"xl:{excel.group('sheet')}:{excel.group('row')}"
+    if address.startswith("table:") and "/row:" in address:
+        return address.rsplit("/cell:", 1)[0]
+    return None
+
+
+def _row_context_map(blocks: list[dict], *, target_rows: set[str] | None = None) -> dict[str, str]:
     """Group table cells by row so search hits expose sibling label/value pairs."""
     groups: dict[str, list[str]] = {}
     addr_to_group: dict[str, str] = {}
@@ -23,15 +32,11 @@ def _row_context_map(blocks: list[dict]) -> dict[str, str]:
         if not text:
             continue
         addr = b["address"]
-        excel = EXCEL_ADDR_RE.match(addr)
-        if excel:
-            key = f"xl:{excel.group('sheet')}:{excel.group('row')}"
-            groups.setdefault(key, []).append(f"{addr}={text[:80]}")
-            addr_to_group[addr] = key
-        elif addr.startswith("table:") and "/row:" in addr:
-            prefix = addr.rsplit("/cell:", 1)[0]
-            groups.setdefault(prefix, []).append(f"{addr}={text[:80]}")
-            addr_to_group[addr] = prefix
+        key = _row_key(addr)
+        if key is None or (target_rows is not None and key not in target_rows):
+            continue
+        groups.setdefault(key, []).append(f"{addr}={text[:80]}")
+        addr_to_group[addr] = key
     return {
         addr: " | ".join(groups[key][:8])
         for addr, key in addr_to_group.items()
@@ -40,16 +45,19 @@ def _row_context_map(blocks: list[dict]) -> dict[str, str]:
 
 
 def _add_row_context(store: Store, workspace: str, hits: list[dict]):
-    context_by_doc = {}
+    needed_rows: dict[str, set[str]] = {}
     for hit in hits:
         address = hit["address"]
         if not (EXCEL_ADDR_RE.fullmatch(address) or address.startswith("table:")):
             continue
-        document_id = hit["document_id"]
-        if document_id not in context_by_doc:
-            doc = store.document(workspace, document_id)
-            context_by_doc[document_id] = _row_context_map(doc["blocks"])
-        row_context = context_by_doc[document_id].get(address)
+        if key := _row_key(address):
+            needed_rows.setdefault(hit["document_id"], set()).add(key)
+    context_by_doc = {
+        doc_id: _row_context_map(store.document(workspace, doc_id)["blocks"], target_rows=keys)
+        for doc_id, keys in needed_rows.items()
+    }
+    for hit in hits:
+        row_context = context_by_doc.get(hit["document_id"], {}).get(hit["address"])
         if row_context:
             hit["row_context"] = row_context
 

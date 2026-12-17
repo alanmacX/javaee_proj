@@ -1,5 +1,5 @@
-import { ArrowLeft, ArrowUp, Download, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { ArrowLeft, ArrowUp, Download, MessageSquare, X } from "lucide-react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { Doc, Memory } from "../api";
 import { DocumentContent } from "../DocumentContent";
 import { Sheet } from "../Sheet";
@@ -13,6 +13,7 @@ import { MarkdownPreview } from "./MarkdownPreview";
 import { MemorySuggestions } from "./MemorySuggestions";
 import { CiteBar, formatCiteText, type CiteSelection } from "./CiteBar";
 import { PreviewPagination } from "./PreviewPagination";
+import { AnnotationDrawer, RenderedPagesView } from "./VisualAnnotationPanel";
 import {
   supportsArtifactEditing,
   useArtifactEditing,
@@ -59,8 +60,11 @@ export function PreviewDialog({
 }: PreviewProps) {
   const titleId = useId();
   const [previewTab, setPreviewTab] = useState<
-    "original" | "markdown" | "content" | "evidence" | "grid" | null
+    "original" | "rendered" | "markdown" | "content" | "evidence" | "grid" | null
   >(null);
+  const [showAnnotations, setShowAnnotations] = useState(false);
+  const [annotationCount, setAnnotationCount] = useState(0);
+  const [annotationAddress, setAnnotationAddress] = useState("");
   const [pageOffset, setOffset] = useState<number | null>(null);
   const [missingFocus, setMissingFocus] = useState(
     initialTarget.showMissing ? 1 : 0,
@@ -93,6 +97,7 @@ export function PreviewDialog({
   const name = preview?.name ?? version?.name ?? source?.name;
   const isPdf =
     target.kind === "document" && !!name?.toLowerCase().endsWith(".pdf");
+  const supportsRender = !!name && /\.(pdf|docx|xlsx)$/i.test(name);
   const isMarkdown = !!name?.toLowerCase().endsWith(".md");
   const documentTab =
     isPdf && !target.address
@@ -119,8 +124,14 @@ export function PreviewDialog({
           ? "evidence"
           : documentTab);
   const showOriginal = isPdf && tab === "original";
+  const showRendered = supportsRender && tab === "rendered";
   const showMarkdown = isMarkdown && tab === "markdown";
   const showContent = tab === "content";
+  const defaultAnnotationAddr =
+    annotationAddress ||
+    target.address ||
+    (isPdf ? "page:1" : name?.toLowerCase().endsWith(".xlsx") ? "Sheet1!A1" : "paragraph:0");
+  const handleCountChange = useCallback((count: number) => setAnnotationCount(count), []);
   const markdownUrl =
     target.kind === "artifact"
       ? `${base}/artifacts/${target.id}/download`
@@ -204,7 +215,7 @@ export function PreviewDialog({
               "任务未完成，已生成文件保留；继续处理前请核对内容"}
           </p>
         )}
-        {(isPdf || isMarkdown || preview?.report || hasGridView) && (
+        {(supportsRender || isMarkdown || preview?.report || hasGridView) && (
           <div className="preview-tabs" role="group" aria-label="视图切换">
             {hasGridView && (
               <button
@@ -224,6 +235,18 @@ export function PreviewDialog({
                 }}
               >
                 原件
+              </button>
+            )}
+            {supportsRender && (
+              <button
+                aria-pressed={tab === "rendered"}
+                onClick={() => {
+                  if (edit && !edit.commitPending()) return;
+                  setPreviewTab("rendered");
+                }}
+                disabled={saving}
+              >
+                页面渲染
               </button>
             )}
             {isMarkdown && (
@@ -260,19 +283,48 @@ export function PreviewDialog({
                 {preview.report.operations?.length ? "修改记录" : "来源"}
               </button>
             )}
+            <button
+              aria-pressed={showAnnotations}
+              onClick={() => setShowAnnotations((old) => !old)}
+              disabled={saving}
+            >
+              <MessageSquare className="icon-sm" />
+              批注{annotationCount > 0 ? ` (${annotationCount})` : ""}
+            </button>
           </div>
         )}
         <div
           className="preview-scroll"
           ref={scroll}
-          aria-busy={loading && !showOriginal && !showMarkdown}
+          aria-busy={loading && !showOriginal && !showMarkdown && !showRendered}
         >
+          {showAnnotations && (
+            <AnnotationDrawer
+              scope={scope}
+              targetKind={target.kind}
+              targetId={target.id}
+              defaultAddress={defaultAnnotationAddr}
+              onCountChange={handleCountChange}
+            />
+          )}
           {showOriginal ? (
             <iframe
               className="pdf-preview-frame"
               title={`${name} · PDF 原件`}
               src={`${base}/documents/${target.id}/download?inline=true${pdfPage ? `#page=${pdfPage}` : ""}`}
               tabIndex={0}
+            />
+          ) : showRendered ? (
+            <RenderedPagesView
+              scope={scope}
+              targetKind={target.kind}
+              targetId={target.id}
+              name={name}
+              initialPage={pdfPage ? Number(pdfPage) : 1}
+              onSelectPageAddress={(addr) => {
+                setAnnotationAddress(addr);
+                setShowAnnotations(true);
+              }}
             />
           ) : showMarkdown ? (
             <MarkdownPreview url={markdownUrl} name={name} />

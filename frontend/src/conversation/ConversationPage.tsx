@@ -9,7 +9,7 @@ import type { useWorkspaceResources } from "../workspace/useWorkspaceResources";
 import { Loading } from "../workspace/WorkspaceFeedback";
 import { Composer } from "./Composer";
 import { Desk } from "./Desk";
-import { FileWriteDialog } from "./TaskDecisions";
+import { FileWriteDialog, SessionLinkDialog } from "./TaskDecisions";
 import { Turns } from "./Turns";
 import type { useConversation } from "./useConversation";
 
@@ -127,6 +127,15 @@ export function ConversationPage({
           }
         />
       )}
+      {active?.session_confirmation && (
+        <SessionLinkDialog
+          key={active.session_confirmation.id}
+          confirmation={active.session_confirmation}
+          decide={(id, approved) =>
+            conversation.decide(active.id, "session", id, approved)
+          }
+        />
+      )}
       <Composer
         active={!!active}
         loadingTasks={loadingTasks}
@@ -139,6 +148,8 @@ export function ConversationPage({
           conversation.setSupplementaryDocuments([]);
         }}
         draft={draft}
+        thinkingMode={conversation.thinkingMode}
+        setThinkingMode={conversation.setThinkingMode}
         sending={sending}
         uploading={uploading}
         composerRef={composerRef}

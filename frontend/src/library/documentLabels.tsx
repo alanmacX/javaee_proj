@@ -1,4 +1,4 @@
-import { FileSpreadsheet, FileText } from "lucide-react";
+import { FileSpreadsheet, FileText, Image } from "lucide-react";
 import type { Doc } from "../api";
 
 export const documentRoleLabels = {
@@ -9,8 +9,11 @@ export const documentRoleLabels = {
 // The format labels used by the backend's structural metadata.
 const structuralTypes: Partial<Record<string, string>> = {
   docx: "Word 文档",
+  jpeg: "图片文件",
+  jpg: "图片文件",
   md: "Markdown 文档",
   pdf: "PDF 文档",
+  png: "图片文件",
   txt: "纯文本文档",
   xlsx: "Excel 工作簿",
 };
@@ -60,6 +63,7 @@ export function addressLabel(address: string) {
   const cell = address.match(/^table:(\d+)\/row:(\d+)\/cell:(\d+)$/);
   if (cell)
     return `表 ${Number(cell[1]) + 1} · ${Number(cell[2]) + 1} 行 ${Number(cell[3]) + 1} 列`;
+  if (/^image:\d+$/.test(address)) return "图片原件";
   return address.replace("!", " · ");
 }
 function docTone(name: string) {
@@ -77,11 +81,10 @@ export function DocIcon({
   name: string;
   size?: "sm" | "md";
 }) {
-  return name.toLowerCase().endsWith(".xlsx") ? (
-    <FileSpreadsheet className={`icon-${size}`} />
-  ) : (
-    <FileText className={`icon-${size}`} />
-  );
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".xlsx")) return <FileSpreadsheet className={`icon-${size}`} />;
+  if (/\.(png|jpe?g)$/.test(lower)) return <Image className={`icon-${size}`} />;
+  return <FileText className={`icon-${size}`} />;
 }
 
 export function DocBadge({

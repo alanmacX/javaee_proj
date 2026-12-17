@@ -50,7 +50,7 @@ function failedStep(step: ActivityStep) {
   );
 }
 function duration(value?: number) {
-  return value !== undefined && Number.isFinite(value)
+  return value !== undefined && Number.isFinite(value) && value >= 1000
     ? `${(value / 1000).toFixed(1)}s`
     : "";
 }
@@ -395,6 +395,23 @@ export function TaskActivity({
     (step) => step.event.kind === "tool_start" && !step.outcome,
   );
   const current = pending.at(-1);
+  const reads = steps.filter((step) =>
+    step.outcome && !failedStep(step) &&
+    ["list_documents", "read_document", "search_sources"].includes(step.event.payload.name || ""),
+  );
+  const readIds = new Set(reads.map((step) => step.event.seq));
+  const visible = steps.filter((step) => !readIds.has(step.event.seq));
+  const renderStep = (step: ActivityStep) => (
+    <StepDetails
+      key={step.event.seq}
+      step={step}
+      scope={scope}
+      active={active}
+      openPreview={openPreview}
+      linksReady={active || loaded}
+      taskStatus={task.status}
+    />
+  );
   const summaries = rows.filter(
     (event) =>
       event.kind === "model_summary" &&
@@ -414,7 +431,7 @@ export function TaskActivity({
         ) : (
           <ChevronRight className="icon-sm" />
         )}
-        处理过程与依据
+        活动
         {active ? (
           <span className="activity-current" role="status">
             {current
@@ -433,18 +450,14 @@ export function TaskActivity({
           )
         )}
       </summary>
-      <div>
-        {steps.map((step) => (
-          <StepDetails
-            key={step.event.seq}
-            step={step}
-            scope={scope}
-            active={active}
-            openPreview={openPreview}
-            linksReady={active || loaded}
-            taskStatus={task.status}
-          />
-        ))}
+      {open && <div className="activity-body">
+        {reads.length > 0 && (
+          <details className="activity-read-group">
+            <summary>查阅资料 <small>{reads.length} 条</small></summary>
+            {reads.map(renderStep)}
+          </details>
+        )}
+        {visible.map(renderStep)}
         {summaries.map((event) => (
           <section
             className="activity-model-summary"
@@ -464,7 +477,7 @@ export function TaskActivity({
             正在加载处理记录…
           </div>
         )}
-        {loaded && steps.length === 0 && <p>本轮未调用工具</p>}
+        {loaded && steps.length === 0 && summaries.length === 0 && <p>本轮没有文件操作</p>}
         {error && (
           <div>
             <p className="inline-error" role="alert">
@@ -475,7 +488,7 @@ export function TaskActivity({
             </button>
           </div>
         )}
-      </div>
+      </div>}
     </details>
   );
 }

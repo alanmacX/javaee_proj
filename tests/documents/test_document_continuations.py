@@ -246,3 +246,44 @@ def test_word_missing_paragraph_can_be_filled_then_confirmed(tmp_path):
     assert not revised["report"]["missing"]
     document = Document(store.artifact(workspace, revised["id"])["path"])
     assert document.paragraphs[1].text == "Department: Research"
+
+
+def test_edit_docx_styles_applies_multiple_scopes_in_single_pass(tmp_path):
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+    source, target = tmp_path / "report.docx", tmp_path / "edited.docx"
+    doc = Document()
+    doc.add_paragraph("主标题")
+    doc.add_paragraph("这是旧版文档助手原型正文。")
+    doc.save(source)
+
+    operations, count = edit_docx(
+        source,
+        target,
+        [("文档助手原型", "Folio 工作台")],
+        styles=[
+            {
+                "scope": "title",
+                "bold": True,
+                "alignment": "center",
+                "font_name": "黑体",
+                "font_size": 16,
+            },
+            {
+                "scope": "body",
+                "font_name": "宋体",
+                "font_size": 12,
+                "line_spacing": 1.5,
+                "first_line_indent_chars": 2,
+            },
+        ],
+    )
+    assert count == 1
+    assert len(operations) == 3
+    edited = Document(target)
+    assert edited.paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.CENTER
+    assert edited.paragraphs[0].runs[0].bold is True
+    assert edited.paragraphs[0].runs[0].font.size.pt == 16
+    assert edited.paragraphs[1].text == "这是旧版Folio 工作台正文。"
+    assert edited.paragraphs[1].runs[0].font.size.pt == 12
+    assert edited.paragraphs[1].paragraph_format.line_spacing == 1.5

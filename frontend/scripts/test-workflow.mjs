@@ -92,6 +92,9 @@ function mount(file, exportName, props, request, globals = {}) {
             useTaskStream: () => ({ eventHistory: {}, resumeTask() {} }),
           };
         if (name.endsWith("usePreview")) return {};
+        if (name.endsWith("uploadTransport")) return {
+          importDocument: globals.importDocument ?? (() => { throw new Error("Unexpected file import"); }),
+        };
         if (name.endsWith("/api"))
           return {
             json: (method, body) => ({ method, body: JSON.stringify(body) }),
@@ -549,12 +552,15 @@ test("upload retry reuses the operation ID after the server saved a lost respons
     "library/useLibraryActions.ts",
     "useLibraryActions",
     [options],
-    async (_, url, request) => {
-      assert.equal(url, "/documents");
-      ids.push(request.body.get("operation_id"));
+    () => { throw new Error("Unexpected API call"); },
+    { async importDocument(_, file, role, operationId, report) {
+      assert.equal(file.name, "sample.txt");
+      assert.equal(role, "source");
+      ids.push(operationId);
+      report(100);
       if (ids.length === 1) throw new Error("response lost");
       return { id: "already-saved" };
-    },
+    } },
   );
   let actions = hook.render();
   await actions.upload([new File(["test content"], "sample.txt")], "source");

@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" width="1200" height="760" role="img" aria-label="Folio Dedicated Harness vs Claude Code Benchmark on Nemotron 3 Ultra 550B">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b101b"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="folioBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="claudeBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#64748b"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1200" height="760" rx="20" fill="url(#bg)"/>
+  <rect x="24" y="24" width="1152" height="712" rx="16" fill="#0f172a" stroke="#1e293b" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="56" y="72" fill="#38bdf8" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif" font-size="13" font-weight="700" letter-spacing="1.4">HEAD-TO-HEAD HARNESS BENCHMARK  ·  OPENROUTER / NVIDIA/NEMOTRON-3-ULTRA-550B-A55B:FREE</text>
+  <text x="56" y="108" fill="#f8fafc" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif" font-size="28" font-weight="700">Folio 专用文档 Harness vs Claude Code（550B 推理模型实测）</text>
+  <text x="56" y="134" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif" font-size="14">相同模型、相同 OpenRouter 网关与样本集 · 实测任务完成率、轮次开销、Token 成本与当前暴露的瓶颈</text>
+
+  <!-- Legend -->
+  <g transform="translate(815, 74)">
+    <rect x="0" y="0" width="325" height="44" rx="10" fill="#1e293b" stroke="#334155"/>
+    <rect x="16" y="15" width="14" height="14" rx="4" fill="url(#folioBar)"/>
+    <text x="38" y="27" fill="#f1f5f9" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="600">Folio 专用 Harness</text>
+    <rect x="176" y="15" width="14" height="14" rx="4" fill="url(#claudeBar)"/>
+    <text x="198" y="27" fill="#cbd5e1" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="600">Claude Code v2.1.119</text>
+  </g>
+
+  <!-- KPI Strip -->
+  <g transform="translate(56, 160)">
+    <rect x="0" y="0" width="260" height="86" rx="12" fill="#131c2e" stroke="#1e293b"/>
+    <text x="20" y="28" fill="#94a3b8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600">5 项任务全量交付通过率</text>
+    <text x="20" y="62" fill="#34d399" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="28" font-weight="700">5/5 (100%)</text>
+    <text x="168" y="62" fill="#64748b" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="15">vs 2/5</text>
+
+    <rect x="280" y="0" width="260" height="86" rx="12" fill="#131c2e" stroke="#1e293b"/>
+    <text x="300" y="28" fill="#94a3b8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600">工具调用 vs 通用轮次（越少越省）</text>
+    <text x="300" y="62" fill="#38bdf8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="26" font-weight="700">11 tools</text>
+    <text x="412" y="62" fill="#64748b" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="14">vs 37 turns(前4项)</text>
+
+    <rect x="560" y="0" width="260" height="86" rx="12" fill="#131c2e" stroke="#1e293b"/>
+    <text x="580" y="28" fill="#94a3b8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600">专项能力峰值提速（任务 3–5）</text>
+    <text x="580" y="62" fill="#22d3ee" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="26" font-weight="700">1.7×–33×+</text>
+    <text x="720" y="62" fill="#64748b" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13">0 次重试</text>
+
+    <rect x="840" y="0" width="248" height="86" rx="12" fill="#131c2e" stroke="#1e293b"/>
+    <text x="860" y="28" fill="#94a3b8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600">Claude Code 前 4 项 Token 消耗</text>
+    <text x="860" y="62" fill="#f8fafc" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="26" font-weight="700">728.0k</text>
+    <text x="954" y="62" fill="#94a3b8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="14">tok · $2.34 eq.</text>
+  </g>
+
+  <!-- Main Bar Chart Panel -->
+  <g transform="translate(56, 272)">
+    <rect x="0" y="0" width="1088" height="388" rx="14" fill="#0b1220" stroke="#1e293b"/>
+
+    <!-- Grid lines (0s .. 180s -> scale 1s = 3px, start x = 310) -->
+    <g stroke="#1e293b" stroke-dasharray="4 4">
+      <line x1="310" y1="36" x2="310" y2="348"/>
+      <line x1="400" y1="36" x2="400" y2="348"/>
+      <line x1="490" y1="36" x2="490" y2="348"/>
+      <line x1="580" y1="36" x2="580" y2="348"/>
+      <line x1="670" y1="36" x2="670" y2="348"/>
+      <line x1="760" y1="36" x2="760" y2="348"/>
+      <line x1="850" y1="36" x2="850" y2="348"/>
+    </g>
+    <g fill="#64748b" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" text-anchor="middle">
+      <text x="310" y="366">0s</text>
+      <text x="400" y="366">30s</text>
+      <text x="490" y="366">60s</text>
+      <text x="580" y="366">90s</text>
+      <text x="670" y="366">120s</text>
+      <text x="760" y="366">150s</text>
+      <text x="850" y="366">180s</text>
+    </g>
+
+    <!-- Row 1: Word 多源填表 -->
+    <g transform="translate(0, 46)">
+      <text x="24" y="16" fill="#f8fafc" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="14" font-weight="600">1. Word 多源填表</text>
+      <text x="24" y="36" fill="#94a3b8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">准确率 12/14 (85.7%) 持平</text>
+      <rect x="310" y="0" width="293" height="18" rx="5" fill="url(#folioBar)"/>
+      <text x="613" y="14" fill="#38bdf8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="700">97.58s（3 tools · 2 次引用校验重试）</text>
+      <rect x="310" y="23" width="134" height="18" rx="5" fill="url(#claudeBar)"/>
+      <text x="454" y="37" fill="#cbd5e1" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">44.66s（13 turns · 193.3k tok · $0.64）</text>
+      <rect x="970" y="7" width="96" height="26" rx="13" fill="#451a03" stroke="#d97706"/>
+      <text x="1018" y="24" fill="#fcd34d" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="700" text-anchor="middle">重试慢 2.2×</text>
+    </g>
+
+    <!-- Row 2: Excel 多源填表 -->
+    <g transform="translate(0, 108)">
+      <text x="24" y="16" fill="#f8fafc" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="14" font-weight="600">2. Excel 多源填表</text>
+      <text x="24" y="36" fill="#94a3b8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">8/8 (100%) · 保留 =AVERAGE 公式</text>
+      <rect x="310" y="0" width="371" height="18" rx="5" fill="url(#folioBar)"/>
+      <text x="691" y="14" fill="#38bdf8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="700">123.69s（5 tools · 3 次批次校验重试）</text>
+      <rect x="310" y="23" width="129" height="18" rx="5" fill="url(#claudeBar)"/>
+      <text x="449" y="37" fill="#cbd5e1" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">42.92s（13 turns · 253.7k tok · $0.82）</text>
+      <rect x="970" y="7" width="96" height="26" rx="13" fill="#451a03" stroke="#d97706"/>
+      <text x="1018" y="24" fill="#fcd34d" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="700" text-anchor="middle">重试慢 2.9×</text>
+    </g>
+
+    <!-- Row 3: Word 编辑与中文排版 -->
+    <g transform="translate(0, 170)">
+      <text x="24" y="16" fill="#f8fafc" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="14" font-weight="600">3. Word 编辑与中文排版</text>
+      <text x="24" y="36" fill="#94a3b8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">Folio PASS vs Claude 字体 FAIL</text>
+      <rect x="310" y="0" width="31" height="18" rx="5" fill="url(#folioBar)"/>
+      <text x="351" y="14" fill="#38bdf8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="700">10.38s（1 tool · 0 错误 · 格式 PASS）</text>
+      <rect x="310" y="23" width="85" height="18" rx="5" fill="url(#claudeBar)"/>
+      <text x="405" y="37" fill="#fca5a5" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">28.21s（6 turns · 155.0k tok · 黑体格式 FAIL）</text>
+      <rect x="970" y="7" width="96" height="26" rx="13" fill="#064e3b" stroke="#10b981"/>
+      <text x="1018" y="24" fill="#6ee7b7" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="700" text-anchor="middle">2.7× 更快</text>
+    </g>
+
+    <!-- Row 4: 范例文档语义克隆 -->
+    <g transform="translate(0, 232)">
+      <text x="24" y="16" fill="#f8fafc" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="14" font-weight="600">4. 范例文档语义克隆</text>
+      <text x="24" y="36" fill="#94a3b8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">Folio 3/3 字段 vs Claude 0/3</text>
+      <rect x="310" y="0" width="41" height="18" rx="5" fill="url(#folioBar)"/>
+      <text x="361" y="14" fill="#38bdf8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="700">13.63s（1 tool · exemplar_mode · 3/3）</text>
+      <rect x="310" y="23" width="68" height="18" rx="5" fill="url(#claudeBar)"/>
+      <text x="388" y="37" fill="#fca5a5" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">22.83s（5 turns · 126.0k tok · 0/3 未改写）</text>
+      <rect x="970" y="7" width="96" height="26" rx="13" fill="#064e3b" stroke="#10b981"/>
+      <text x="1018" y="24" fill="#6ee7b7" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="700" text-anchor="middle">1.7× · 3/3</text>
+    </g>
+
+    <!-- Row 5: 跨会话授权联动 -->
+    <g transform="translate(0, 294)">
+      <text x="24" y="16" fill="#f8fafc" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="14" font-weight="600">5. 跨会话授权联动复用</text>
+      <text x="24" y="36" fill="#94a3b8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">ask permission 后直取前序产物</text>
+      <rect x="310" y="0" width="16" height="18" rx="5" fill="url(#folioBar)"/>
+      <text x="336" y="14" fill="#38bdf8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="700">5.46s（1 recall_session · 3/3 命中）</text>
+      <rect x="310" y="23" width="260" height="18" rx="5" fill="#334155" stroke="#ef4444" stroke-dasharray="4 3"/>
+      <text x="580" y="37" fill="#fca5a5" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">180s 超时未完成（无跨会话缓存 · 前 4 项耗尽免费日额）</text>
+      <rect x="970" y="7" width="96" height="26" rx="13" fill="#064e3b" stroke="#10b981"/>
+      <text x="1018" y="24" fill="#6ee7b7" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="700" text-anchor="middle">&gt;33× 更快</text>
+    </g>
+  </g>
+
+  <!-- Footer Note -->
+  <text x="56" y="694" fill="#94a3b8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">实测发现（nvidia/nemotron-3-ultra-550b-a55b:free）：Folio 5 项全通过（11 次工具调用），而 Claude Code 仅前 2 项正确、排版与克隆失败且第 5 项超时（37 轮消耗 728k tokens）；</text>
+  <text x="56" y="714" fill="#cbd5e1" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12">但暴露出填表瓶颈：550B 推理模型单轮约 30s，任务 1–2 触发 citation_quote_mismatch / invalid_row_batch 重试后总耗时反超 Claude Code（97.6s vs 44.7s），为后续优化明确了根因。</text>
+</svg>

@@ -30,6 +30,8 @@ INDEXES = (
     "CREATE INDEX IF NOT EXISTS memories_by_document ON memories(workspace,document_id)",
     "CREATE INDEX IF NOT EXISTS active_classifications ON classifications(workspace) "
     "WHERE status IN ('queued','running')",
+    "CREATE INDEX IF NOT EXISTS annotations_by_target "
+    "ON annotations(workspace,target_kind,target_id,created_at)",
 )
 
 
@@ -63,7 +65,7 @@ class Database:
                     duration_ms INTEGER,
                     base_artifact_id TEXT,
                     allow_memory INTEGER NOT NULL DEFAULT 0,
-                    supplementary_document_ids TEXT NOT NULL DEFAULT '[]'
+                    supplementary_document_ids TEXT NOT NULL DEFAULT '[]', thinking_mode TEXT
                 );
                 CREATE TABLE IF NOT EXISTS events (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT NOT NULL,
@@ -147,7 +149,22 @@ class Database:
                     error TEXT,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
                 );
+                CREATE TABLE IF NOT EXISTS annotations (
+                    id TEXT PRIMARY KEY,
+                    workspace TEXT NOT NULL,
+                    target_kind TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    address TEXT NOT NULL,
+                    quote TEXT NOT NULL DEFAULT '',
+                    content TEXT NOT NULL,
+                    author TEXT NOT NULL DEFAULT '用户',
+                    color TEXT NOT NULL DEFAULT 'amber',
+                    status TEXT NOT NULL DEFAULT 'open',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
             """)
+            if "thinking_mode" not in {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}:
+                conn.execute("ALTER TABLE tasks ADD COLUMN thinking_mode TEXT")
             for statement in INDEXES:
                 conn.execute(statement)
 

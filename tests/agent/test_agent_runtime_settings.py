@@ -13,6 +13,8 @@ from folio.config import Settings
     [
         ("https://api.deepseek.com/v1", "low", None),
         ("https://api.openai.com/v1", "default", None),
+        ("https://api.openai.com/v1", "medium", None),
+        ("https://api.openai.com/v1", "high", None),
         ("https://api.deepseek.com/v1", "enabled", {"type": "enabled"}),
         ("https://models.example.test/v1", "disabled", {"type": "disabled"}),
         ("http://127.0.0.1:11434/v1", "default", None),
@@ -36,7 +38,8 @@ def test_task_model_applies_runtime_settings(url, thinking, wire_thinking):
     assert model.root_client.max_retries == 3
     payload = model._get_request_payload([HumanMessage(content="question")])
     assert payload.get("extra_body", {}).get("thinking") == wire_thinking
-    assert payload.get("reasoning_effort") == ("low" if thinking == "low" else None)
+    expected_effort = thinking if thinking in {"low", "medium", "high"} else None
+    assert payload.get("reasoning_effort") == expected_effort
     token_keys = {"max_tokens", "max_completion_tokens"} & payload.keys()
     assert len(token_keys) == 1 and payload[next(iter(token_keys))] == 4096
 
@@ -202,3 +205,100 @@ def test_loop_guard_blocks_third_consecutive_identical_call():
     )
     assert guard.wrap_tool_call(req2, handler).content == "ok"
     assert calls == 3
+
+
+def test_utility_model_uses_low_reasoning_effort_and_retries():
+    from folio.agent import utility_model
+
+    model = utility_model(
+        Settings(
+            model="reasoning-model",
+            api_key="test",
+            base_url="https://gateway.example.test/v1",
+            thinking_mode="low",
+            max_retries=2,
+        ),
+        timeout=25,
+        max_tokens=2048,
+    )
+    payload = model._get_request_payload([HumanMessage(content="classify")])
+    assert payload.get("reasoning_effort") == "low"
+    assert "thinking" not in (payload.get("extra_body") or {})
+    assert model.max_retries == 1
+
+    subagent = utility_model(
+        Settings(
+            model="reasoning-model",
+            api_key="test",
+            base_url="https://gateway.example.test/v1",
+            thinking_mode="low",
+            max_retries=2,
+        ),
+        timeout=60,
+        max_tokens=4096,
+        max_retries=2,
+    )
+    assert subagent.max_retries == 2
+
+
+def test_task_context_preinjects_source_previews_and_respects_budget(tmp_path):
+    from folio.store import Store
+    from folio.tools import DocumentTools
+
+    store = Store(tmp_path)
+    ws = store.create_workspace("Test")["id"]
+    small_a = store.add_document(ws, "a.txt", "source", "姓名：高焱\n学号：2306010123".encode())
+    small_b = store.add_document(ws, "b.txt", "source", "成绩：94".encode())
+    huge = store.add_document(
+        ws, "huge.txt", "source", ("内容段落\n" * 80).encode("utf-8")
+    )
+    mem_doc = store.remember(ws, "偏好", "简练")
+
+    tools = DocumentTools(store, ws, "t1")
+    ctx = tools.task_context(None, None, supplementary_document_ids=[small_b["id"]])
+    preview_ids = [item["id"] for item in ctx["source_previews"]]
+    assert preview_ids == [small_b["id"], small_a["id"]]
+    assert huge["id"] not in preview_ids
+    assert mem_doc["document_id"] not in preview_ids
+    assert ctx["source_previews"][1]["blocks"][0]["address"] == "line:0/offset:0"
+
+
+def test_loop_guard_injects_recovery_hint_after_consecutive_errors():
+    from types import SimpleNamespace
+
+    from folio.agent_policy import LoopGuardMiddleware
+
+    guard = LoopGuardMiddleware(max_repeats=5, max_consecutive_errors=3)
+
+    def err_handler(req):
+        return ToolMessage(
+            content='{"error":"bad","error_info":{"code":"evidence_value_mismatch"}}',
+            tool_call_id=req.tool_call["id"],
+            name=req.tool_call["name"],
+            status="error",
+        )
+
+    def ok_handler(req):
+        return ToolMessage(
+            content="ok",
+            tool_call_id=req.tool_call["id"],
+            name=req.tool_call["name"],
+        )
+
+    for idx in range(1, 4):
+        req = SimpleNamespace(
+            tool_call={"id": f"c{idx}", "name": "generate_table", "args": {"n": idx}}
+        )
+        res = guard.wrap_tool_call(req, err_handler)
+        if idx < 3:
+            assert "已连续失败" not in res.content
+        else:
+            assert "已连续失败 3 次" in res.content
+
+    ok_req = SimpleNamespace(tool_call={"id": "c4", "name": "generate_table", "args": {"n": 4}})
+    assert guard.wrap_tool_call(ok_req, ok_handler).content == "ok"
+    after_reset = guard.wrap_tool_call(
+        SimpleNamespace(tool_call={"id": "c5", "name": "generate_table", "args": {"n": 5}}),
+        err_handler,
+    )
+    assert "已连续失败" not in after_reset.content

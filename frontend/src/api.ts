@@ -98,20 +98,55 @@ export type TaskStatus =
   | "cancelled"
   | "recovery_failed";
 export type FileConfirmation = { id: number; files: { id: string; name: string }[] };
+export type SessionConfirmation = {
+  id: number;
+  sessions: { id: string; title: string; task_count: number; artifact_names: string[] }[];
+};
 export type MemorySuggestion = { id: number; label: string; value: string };
 export type Task = {
+  thinking_mode?: ThinkingMode | null;
   id: string;
   conversation_id?: string | null;
   request: string;
   status: TaskStatus;
   result: { message: string; duration_ms?: number } | null;
   file_confirmation?: FileConfirmation | null;
+  session_confirmation?: SessionConfirmation | null;
   memory_suggestions?: MemorySuggestion[];
   error: string | null;
   artifacts: Artifact[];
   created_at: string;
   conversation_title?: string;
   duration_ms?: number | null;
+};
+export type AnnotationColor = "amber" | "blue" | "green" | "rose";
+export type AnnotationItem = {
+  id: string;
+  workspace: string;
+  target_kind: "document" | "artifact";
+  target_id: string;
+  address: string;
+  quote: string;
+  content: string;
+  author: string;
+  color: AnnotationColor;
+  status: "open" | "resolved";
+  created_at: string;
+};
+export type RenderInfo = {
+  supported: boolean;
+  name?: string;
+  page_count: number;
+  pages: { page: number; url: string }[];
+  availability: { pdf: boolean; office: boolean };
+};
+export type AnnotationExportResult = {
+  id: string;
+  name: string;
+  file: string;
+  annotation_count: number;
+  operations: string[];
+  download_url: string;
 };
 export type Conversation = {
   id: string;
@@ -159,13 +194,14 @@ export type SeedResult = {
   added_memories: number;
   default_template_id: string | null;
 };
+export type ThinkingMode = "disabled" | "low" | "medium" | "high" | "default" | "enabled";
 export type RuntimeSettings = {
   max_steps: number;
   model_timeout: number;
   max_input_tokens: number;
   max_output_tokens: number;
   max_retries: number;
-  thinking_mode: "low" | "default" | "disabled" | "enabled";
+  thinking_mode: ThinkingMode;
   log_level: "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL";
 };
 export type RuntimeNumberField = Exclude<

@@ -358,7 +358,7 @@ export function WorkspaceView({
         type="file"
         multiple
         ref={library.sourceInput}
-        accept=".docx,.xlsx,.md,.txt,.pdf"
+        accept=".docx,.xlsx,.md,.txt,.pdf,.png,.jpg,.jpeg"
         onChange={(event) =>
           event.target.files && library.upload(event.target.files, "source")
         }

@@ -88,12 +88,14 @@ def inspect_delivery(path: Path, report, *, original=None):
     for patch in report.get("patches") or ():
         previous[patch["address"]].append(patch)
     targets = report.get("missing_targets") or {}
-    raw_docx_texts = (
-        {addr: item.text for addr, item in word_targets(Document(path))}
-        if path.suffix.lower() == ".docx"
-        else {}
-    )
-    for address, text in _texts(path):
+    if path.suffix.lower() == ".docx":
+        docx_targets = list(word_targets(Document(path)))
+        raw_docx_texts = {addr: item.text for addr, item in docx_targets}
+        text_items = ((addr, target_text(item)) for addr, item in docx_targets)
+    else:
+        raw_docx_texts = {}
+        text_items = _texts(path)
+    for address, text in text_items:
         if not text.strip():
             continue
         scan_text = raw_docx_texts.get(address, text)

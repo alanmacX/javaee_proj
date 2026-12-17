@@ -2,14 +2,16 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field, StrictBool, StrictFloat, StrictInt, StrictStr
 
+from folio.config import ThinkingMode
 from folio.errors import ArtifactSuperseded
 from folio.routers.dependencies import RuntimeDep
 from folio.services.artifacts import edit_artifact, task_detail
 from folio.services.artifacts import read_artifact as artifact_preview
 from folio.services.delivery import download_check
+from folio.services.documents import render_target_page_file, render_target_pages
 from folio.services.runtime import JobQueueFull
 from folio.services.task_events import task_event_stream
-from folio.services.tasks import ModelNotConfigured, resume_file_write
+from folio.services.tasks import ModelNotConfigured, resume_file_write, resume_session_link
 from folio.services.tasks import submit_task as enqueue_task
 from folio.services.trace import event_references
 
@@ -23,6 +25,7 @@ class TaskInput(BaseModel):
     clear_template: bool = False
     base_artifact_id: str | None = None
     allow_memory: bool = False
+    thinking_mode: ThinkingMode | None = None
     operation_id: str | None = Field(default=None, min_length=1, max_length=200)
     supplementary_document_ids: list[str] = Field(default_factory=list, max_length=100)
 
@@ -55,7 +58,7 @@ def submit_task(workspace: str, body: TaskInput, runtime: RuntimeDep):
             body.conversation_id,
             body.clear_template,
             base_artifact_id=body.base_artifact_id,
-            allow_memory=body.allow_memory,
+            allow_memory=body.allow_memory, thinking_mode=body.thinking_mode,
             operation_id=body.operation_id,
             supplementary_document_ids=body.supplementary_document_ids,
         )
@@ -79,6 +82,15 @@ def get_task(workspace: str, task_id: str, runtime: RuntimeDep):
 def confirm_files(workspace: str, task_id: str, body: InteractionDecision, runtime: RuntimeDep):
     try:
         resume_file_write(runtime, workspace, task_id, body.id, body.approved)
+    except JobQueueFull as exc:
+        raise HTTPException(429, str(exc)) from exc
+    return task_detail(runtime.store, workspace, task_id)
+
+
+@router.post("/tasks/{task_id}/session-confirmation", status_code=202)
+def confirm_sessions(workspace: str, task_id: str, body: InteractionDecision, runtime: RuntimeDep):
+    try:
+        resume_session_link(runtime, workspace, task_id, body.id, body.approved)
     except JobQueueFull as exc:
         raise HTTPException(429, str(exc)) from exc
     return task_detail(runtime.store, workspace, task_id)
@@ -142,6 +154,32 @@ def read_artifact(
     workspace: str, artifact_id: str, runtime: RuntimeDep, offset: int = 0, limit: int = 60
 ):
     return artifact_preview(runtime.store, workspace, artifact_id, offset, limit)
+
+
+@router.get("/artifacts/{artifact_id}/render")
+def render_artifact(
+    workspace: str, artifact_id: str, runtime: RuntimeDep, dpi: int = 150, max_pages: int = 20
+):
+    return render_target_pages(
+        runtime.store, workspace, "artifact", artifact_id, dpi=dpi, max_pages=max_pages
+    )
+
+
+@router.get("/artifacts/{artifact_id}/pages/{page}")
+def render_artifact_page(
+    workspace: str,
+    artifact_id: str,
+    page: int,
+    runtime: RuntimeDep,
+    dpi: int = 150,
+    max_pages: int = 20,
+):
+    image = render_target_page_file(
+        runtime.store, workspace, "artifact", artifact_id, page, dpi=dpi, max_pages=max_pages
+    )
+    return FileResponse(
+        image, media_type="image/png", headers={"X-Content-Type-Options": "nosniff"}
+    )
 
 
 @router.post("/artifacts/{artifact_id}/edit", status_code=201)

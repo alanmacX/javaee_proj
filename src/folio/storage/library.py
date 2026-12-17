@@ -2,6 +2,8 @@ import json
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
+from shutil import copyfileobj
+from typing import BinaryIO
 
 from folio.documents.xlsx_display import searchable_block_text
 from folio.errors import ConversationBusy, NotFoundError
@@ -196,7 +198,7 @@ class DocumentRecords:
         return sorted(results, key=lambda hit: hit["score"], reverse=True)[:limit]
 
     def add_document(
-        self, workspace: str, name: str, role: str, content: bytes,
+        self, workspace: str, name: str, role: str, content: bytes | BinaryIO,
         *, operation_id: str | None = None,
     ):
         if operation_id is not None:
@@ -207,14 +209,20 @@ class DocumentRecords:
             return document
 
     def add_document_once(
-        self, workspace: str, name: str, role: str, content: bytes, operation_id: str,
+        self, workspace: str, name: str, role: str, content: bytes | BinaryIO, operation_id: str,
         *, reuse_existing_name: bool = False, restore_archived: bool = False,
     ):
         """Parse outside write transactions; atomically commit a receipt and its document."""
         self.workspace(workspace)
-        fingerprint = sha256(
-            json.dumps([name, role], ensure_ascii=False).encode("utf-8") + b"\0" + content
-        ).hexdigest()
+        digest = sha256(json.dumps([name, role], ensure_ascii=False).encode("utf-8") + b"\0")
+        if isinstance(content, bytes):
+            digest.update(content)
+        else:
+            content.seek(0)
+            while chunk := content.read(1024 * 1024):
+                digest.update(chunk)
+            content.seek(0)
+        fingerprint = digest.hexdigest()
 
         def replay(conn):
             old = conn.execute(
@@ -276,7 +284,7 @@ class DocumentRecords:
         )
 
     @contextmanager
-    def _prepared_document(self, workspace: str, name: str, role: str, content: bytes):
+    def _prepared_document(self, workspace: str, name: str, role: str, content: bytes | BinaryIO):
         from folio.documents import TEMPLATE_FORMATS, parse
         from folio.documents.metadata import structural_metadata
 
@@ -295,7 +303,12 @@ class DocumentRecords:
                     "INSERT INTO pending_document_imports VALUES (?,?,?)",
                     (workspace, document, str(path)),
                 )
-            path.write_bytes(content)
+            if isinstance(content, bytes):
+                path.write_bytes(content)
+            else:
+                content.seek(0)
+                with path.open("wb") as output:
+                    copyfileobj(content, output, length=1024 * 1024)
             blocks = parse(path)
             meta = structural_metadata(name, role, blocks)
             prepared.update({
@@ -343,7 +356,7 @@ class DocumentRecords:
 
     @contextmanager
     def _document_transaction(
-        self, workspace: str, name: str, role: str, content: bytes
+        self, workspace: str, name: str, role: str, content: bytes | BinaryIO
     ):
         with self._prepared_document(workspace, name, role, content) as prepared:
             with self.connect() as conn:

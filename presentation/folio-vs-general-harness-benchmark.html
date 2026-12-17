@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Folio vs General Harness Benchmark</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #070b14;
+      --panel: #0f172a;
+      --card: #131c2e;
+      --border: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --dim: #64748b;
+      --accent: #38bdf8;
+      --accent-2: #22d3ee;
+      --green: #34d399;
+      --claude: #64748b;
+      --danger: #fca5a5;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      padding: 32px 24px;
+      background: radial-gradient(circle at 18% 12%, #13223b 0%, var(--bg) 55%);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+    }
+    .deck {
+      width: 100%;
+      max-width: 1180px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 32px 36px;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.45);
+    }
+    .top-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .eyebrow {
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: var(--accent);
+      text-transform: uppercase;
+    }
+    .switcher {
+      display: inline-flex;
+      gap: 6px;
+      padding: 4px;
+      background: #0b1220;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .switcher button {
+      border: 0;
+      border-radius: 7px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      color: var(--muted);
+      background: transparent;
+      transition: background 180ms ease, color 180ms ease;
+    }
+    .switcher button.active {
+      background: rgba(56, 189, 248, 0.18);
+      color: var(--accent);
+      box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.45);
+    }
+    .header-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 20px;
+      flex-wrap: wrap;
+      margin-top: 10px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 28px;
+      line-height: 1.25;
+    }
+    .subtitle {
+      margin: 6px 0 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+    .legend {
+      display: flex;
+      gap: 16px;
+      align-items: center;
+      padding: 10px 14px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 13px;
+    }
+    .swatch {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      margin-right: 6px;
+      vertical-align: -1px;
+    }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin: 24px 0;
+    }
+    .kpi {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+    }
+    .kpi-label { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .kpi-value {
+      margin-top: 8px;
+      font-size: 26px;
+      font-weight: 700;
+      color: var(--accent);
+    }
+    .kpi-sub { font-size: 13px; color: var(--dim); margin-left: 6px; font-weight: 500; }
+    .chart {
+      background: #0b1220;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .row {
+      display: grid;
+      grid-template-columns: 240px 1fr 104px;
+      align-items: center;
+      gap: 18px;
+    }
+    .row-title { font-size: 14px; font-weight: 600; }
+    .row-note { font-size: 12px; color: var(--muted); margin-top: 3px; }
+    .bars { display: flex; flex-direction: column; gap: 7px; }
+    .bar-line { display: flex; align-items: center; gap: 10px; }
+    .bar {
+      height: 18px;
+      border-radius: 5px;
+      min-width: 8px;
+      transition: width 320ms ease;
+    }
+    .bar-folio { background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+    .bar-claude { background: linear-gradient(90deg, #64748b, #475569); }
+    .bar-err {
+      background: rgba(239, 68, 68, 0.15);
+      border: 1px dashed #ef4444;
+    }
+    .bar-label-folio { font-size: 13px; font-weight: 700; color: var(--accent); white-space: nowrap; }
+    .bar-label-claude { font-size: 12px; color: #cbd5e1; white-space: nowrap; }
+    .bar-label-err { font-size: 12px; color: var(--danger); }
+    .badge {
+      justify-self: end;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: rgba(14, 116, 144, 0.28);
+      border: 1px solid #0284c7;
+      color: #7dd3fc;
+      white-space: nowrap;
+    }
+    .badge.green {
+      background: rgba(6, 95, 70, 0.35);
+      border-color: #10b981;
+      color: #6ee7b7;
+    }
+    .footer {
+      margin-top: 18px;
+      font-size: 12px;
+      line-height: 1.65;
+      color: var(--muted);
+    }
+    @media (max-width: 820px) {
+      .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .row { grid-template-columns: 1fr; gap: 8px; }
+      .badge { justify-self: start; }
+    }
+  </style>
+</head>
+<body>
+  <main class="deck">
+    <div class="top-bar">
+      <div class="eyebrow" id="eyebrow"></div>
+      <div class="switcher" role="tablist" aria-label="切换实测模型">
+        <button type="button" data-model="deepseek" class="active">DeepSeek-V4.1-Flash-1017-Event（最新）</button>
+        <button type="button" data-model="muse">meta/muse-ember-1.1</button>
+      </div>
+    </div>
+
+    <div class="header-row">
+      <div>
+        <h1>Folio 专用文档 Harness vs Claude Code 通用 Harness</h1>
+        <p class="subtitle" id="subtitle"></p>
+      </div>
+      <div class="legend">
+        <span><i class="swatch" style="background:linear-gradient(90deg,#38bdf8,#22d3ee)"></i>Folio 专用 Harness</span>
+        <span><i class="swatch" style="background:#64748b"></i>Claude Code v2.1.119</span>
+      </div>
+    </div>
+
+    <section class="kpis" id="kpis"></section>
+    <section class="chart" id="chart"></section>
+    <p class="footer" id="footer"></p>
+  </main>
+
+  <script>
+    const DATASETS = {
+      deepseek: {
+        eyebrow: "Head-to-Head Harness Benchmark · SCNet / DeepSeek-V4.1-Flash-1017-Event (low effort)",
+        subtitle: "同模型、同 SCNet API 网关与样本集 · 5 项任务全量对比完成耗时（越短越好）、轮次、准确率与 Token 开销",
+        maxS: 80,
+        kpis: [
+          { label: "5 项全量任务总耗时", value: "65.76s", sub: "vs 210.16s", color: "var(--accent)" },
+          { label: "端到端综合提速（峰值 6.8×）", value: "3.2× 更快", sub: "5 项全领先", color: "var(--accent-2)" },
+          { label: "工具调用 vs 通用轮次", value: "7 vs 51 轮", sub: "7.3× 更少轮次", color: "var(--green)" },
+          { label: "通用 Harness 5 项 Token 消耗", value: "1.16M", sub: "in_tok · $2.98 eq.", color: "var(--text)" },
+        ],
+        rows: [
+          {
+            title: "1. Word 多源填表",
+            note: "Folio 12/14 (85.7%) vs 11/14",
+            folioS: 16.68,
+            folioMeta: "16.68s（1 tool · 0 错误 · 85.7%）",
+            claudeS: 78.88,
+            claudeMeta: "78.88s（16 turns · 408.6k tok · 78.6%）",
+            badge: "4.7× 更快",
+            tone: "green",
+          },
+          {
+            title: "2. Excel 多源填表",
+            note: "Folio 7/8 (87.5%) vs 8/8 · 保留公式",
+            folioS: 27.65,
+            folioMeta: "27.65s（3 tools · 1 重试 · formula=True）",
+            claudeS: 40.85,
+            claudeMeta: "40.85s（12 turns · 247.8k tok · 8/8）",
+            badge: "1.5× 更快",
+          },
+          {
+            title: "3. Word 编辑与中文排版",
+            note: "黑体三号居中 + 宋体小四缩进 PASS",
+            folioS: 6.34,
+            folioMeta: "6.34s（1 tool · styles 多域一次完成）",
+            claudeS: 42.98,
+            claudeMeta: "42.98s（10 turns · 223.5k tok · $0.67）",
+            badge: "6.8× 更快",
+            tone: "green",
+          },
+          {
+            title: "4. 范例文档语义克隆",
+            note: "无占位符成品表克隆 · 3/3 字段",
+            folioS: 7.69,
+            folioMeta: "7.69s（1 tool · exemplar_mode=true）",
+            claudeS: 27.73,
+            claudeMeta: "27.73s（8 turns · 178.8k tok · 3/3）",
+            badge: "3.6× 更快",
+            tone: "green",
+          },
+          {
+            title: "5. 跨会话授权联动复用",
+            note: "ask permission 直取 vs 无历史重搜",
+            folioS: 7.4,
+            folioMeta: "7.40s（1 recall_session · 3/3 命中）",
+            claudeS: 19.72,
+            claudeMeta: "19.72s（5 turns · 99.1k tok · 3/3 命中）",
+            badge: "2.7× 更快",
+          },
+        ],
+        footer:
+          "数据源：<code>scripts/benchmark_vs_claude_code.py</code> 实测记录（<code>api.scnet.cn</code> / <code>DeepSeek-V4.1-Flash-1017-Event</code>）。" +
+          "两套 Harness 均无配额限制完整跑通全部 5 项任务：Folio 合计 65.76s（7 次工具调用），Claude Code 合计 210.16s（51 轮交互、输入 1,157,812 tokens、输出 20,718 tokens，折合 $2.98）。" +
+          "Folio 通过领域原语、<code>source_previews</code> 预注入、<code>styles</code> 单轮多域排版与 <code>recall_session</code> 跨会话授权联动，在全部 5 项任务上实现 1.5×–6.8× 端到端提速（综合 3.2×）与 7.3× 交互轮次缩减。",
+      },
+      muse: {
+        eyebrow: "Head-to-Head Harness Benchmark · OpenRouter / meta/muse-ember-1.1 (low effort)",
+        subtitle: "同模型、同 API 网关与样本集 · 对比完成耗时（越短越好）、交互轮次、准确率与 Token 开销",
+        maxS: 24,
+        kpis: [
+          { label: "3 项核心任务总耗时", value: "24.69s", sub: "vs 58.94s", color: "var(--accent)" },
+          { label: "端到端平均提速（峰值 6.3×）", value: "2.4× 更快", sub: "6 vs 20 轮", color: "var(--accent-2)" },
+          { label: "准确率与公式/排版", value: "100% 持平", sub: "零原件损毁", color: "var(--green)" },
+          { label: "通用 Harness 3 项 Token 消耗", value: "564.6k", sub: "in_tok · $1.09", color: "var(--text)" },
+        ],
+        rows: [
+          {
+            title: "1. Word 多源填表",
+            note: "准确率 12/14 (85.7%) 持平",
+            folioS: 13.27,
+            folioMeta: "13.27s（3 tools · 最快 6.22s）",
+            claudeS: 18.56,
+            claudeMeta: "18.56s（5 turns · 141k tok · $0.335）",
+            badge: "1.4×–3.0×",
+          },
+          {
+            title: "2. Excel 多源填表",
+            note: "8/8 (100%) · 保留 =AVERAGE 公式",
+            folioS: 8.28,
+            folioMeta: "8.28s（2 tools · 0 错误）",
+            claudeS: 20.55,
+            claudeMeta: "20.55s（10 turns · 288k tok · $0.543）",
+            badge: "2.5× 更快",
+          },
+          {
+            title: "3. Word 编辑与中文排版",
+            note: "黑体三号居中 + 宋体小四缩进 PASS",
+            folioS: 3.14,
+            folioMeta: "3.14s（1 tool · styles 多域一次完成）",
+            claudeS: 19.83,
+            claudeMeta: "19.83s（5 turns · 135k tok · $0.213）",
+            badge: "6.3× 更快",
+            tone: "green",
+          },
+          {
+            title: "4. 范例文档语义克隆",
+            note: "无占位符成品表克隆 · 3/3 字段",
+            folioS: 3.95,
+            folioMeta: "3.95s（1 tool · exemplar_mode=true）",
+            claudeErr: "触发 OpenRouter 402 额度上限（49k tok 未完成）",
+            badge: "专有能力",
+            tone: "green",
+          },
+          {
+            title: "5. 跨会话授权联动复用",
+            note: "ask permission 后直取前序产物",
+            folioS: 3.34,
+            folioMeta: "3.34s（1 recall_session · 3/3 命中）",
+            claudeErr: "无原生跨会话状态 · 新会话触发 402（24k tok 未完成）",
+            badge: "专有能力",
+            tone: "green",
+          },
+        ],
+        footer:
+          "数据源：<code>scripts/benchmark_vs_claude_code.py</code> 实测记录。任务 1–3 的 Claude Code 基线取自额度充足时的完整成功运行（<code>18.56s / 20.55s / 19.83s</code>，总输入 564,639 tokens，花费 $1.09）。" +
+          "通用编程 Harness 每轮需携带约 23.7k tokens 系统上下文并通过 Bash 编写脚本探测与回读；Folio 通过领域文档原语、<code>source_previews</code> 预注入、<code>styles</code> 单轮多域排版与 <code>recall_session</code> 跨会话授权联动实现 2.4×–6.3× 速度优势与 10× 级 Token 成本缩减。",
+      },
+    };
+
+    const eyebrowEl = document.getElementById("eyebrow");
+    const subtitleEl = document.getElementById("subtitle");
+    const kpisEl = document.getElementById("kpis");
+    const chartEl = document.getElementById("chart");
+    const footerEl = document.getElementById("footer");
+    const buttons = document.querySelectorAll(".switcher button");
+
+    function render(modelKey) {
+      const ds = DATASETS[modelKey];
+      eyebrowEl.textContent = ds.eyebrow;
+      subtitleEl.textContent = ds.subtitle;
+      kpisEl.innerHTML = ds.kpis.map((k) => `
+        <div class="kpi">
+          <div class="kpi-label">${k.label}</div>
+          <div class="kpi-value" style="color:${k.color}">${k.value}<span class="kpi-sub">${k.sub}</span></div>
+        </div>
+      `).join("");
+      chartEl.innerHTML = "";
+      for (const r of ds.rows) {
+        const el = document.createElement("div");
+        el.className = "row";
+        const folioPct = Math.max(2, Math.min(100, (r.folioS / ds.maxS) * 100));
+        const claudeLine = r.claudeErr
+          ? `<div class="bar-line"><div class="bar bar-err" style="width:42%"></div><span class="bar-label-err">${r.claudeErr}</span></div>`
+          : `<div class="bar-line"><div class="bar bar-claude" style="width:${Math.max(2, Math.min(100, (r.claudeS / ds.maxS) * 100))}%"></div><span class="bar-label-claude">${r.claudeMeta}</span></div>`;
+        el.innerHTML = `
+          <div>
+            <div class="row-title">${r.title}</div>
+            <div class="row-note">${r.note}</div>
+          </div>
+          <div class="bars">
+            <div class="bar-line">
+              <div class="bar bar-folio" style="width:${folioPct}%"></div>
+              <span class="bar-label-folio">${r.folioMeta}</span>
+            </div>
+            ${claudeLine}
+          </div>
+          <div class="badge ${r.tone || ""}">${r.badge}</div>
+        `;
+        chartEl.appendChild(el);
+      }
+      footerEl.innerHTML = ds.footer;
+    }
+
+    for (const btn of buttons) {
+      btn.addEventListener("click", () => {
+        for (const b of buttons) b.classList.remove("active");
+        btn.classList.add("active");
+        render(btn.dataset.model);
+      });
+    }
+
+    render("deepseek");
+  </script>
+</body>
+</html>

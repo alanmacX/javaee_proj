@@ -38,6 +38,8 @@ const numericFields = [
 
 const thinkingOptions: Record<RuntimeSettings["thinking_mode"], string> = {
   low: "低强度（Low）",
+  medium: "中强度（Medium）",
+  high: "高强度（High）",
   default: "服务商默认",
   disabled: "关闭",
   enabled: "开启",

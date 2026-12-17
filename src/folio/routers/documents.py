@@ -1,15 +1,25 @@
 from pathlib import Path
+from tempfile import SpooledTemporaryFile
 from typing import Literal
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from folio.documents import SUPPORTED
+from folio.documents import SUPPORTED, TEMPLATE_FORMATS
 from folio.routers.dependencies import RuntimeDep
 from folio.services.classification import submit_classification as enqueue_classification
-from folio.services.documents import read_document_page, set_document_role, upload_document
+from folio.services.documents import (
+    annotation_export_file,
+    export_target_annotations,
+    read_document_page,
+    render_target_page_file,
+    render_target_pages,
+    set_document_role,
+    upload_document,
+)
+from folio.services.imports import ImportsBusy
 from folio.services.runtime import JobQueueFull
 
 router = APIRouter(prefix="/api/workspaces/{workspace}")
@@ -21,6 +31,26 @@ class ClassifyInput(BaseModel):
 
 class RoleUpdateInput(BaseModel):
     role: Literal["source", "template"]
+
+
+class AnnotationCreateInput(BaseModel):
+    target_kind: Literal["document", "artifact"] = "document"
+    target_id: str = Field(min_length=1, max_length=128)
+    address: str = Field(min_length=1, max_length=256)
+    content: str = Field(min_length=1, max_length=4000)
+    quote: str = Field(default="", max_length=1000)
+    color: Literal["amber", "blue", "green", "rose"] = "amber"
+
+
+class AnnotationPatchInput(BaseModel):
+    content: str | None = Field(default=None, min_length=1, max_length=4000)
+    status: Literal["open", "resolved"] | None = None
+    color: Literal["amber", "blue", "green", "rose"] | None = None
+
+
+class AnnotationExportInput(BaseModel):
+    target_kind: Literal["document", "artifact"] = "document"
+    target_id: str = Field(min_length=1, max_length=128)
 
 
 @router.get("/documents")
@@ -51,6 +81,53 @@ async def upload(
     )
 
 
+@router.post("/documents/imports", status_code=202)
+async def import_document(
+    workspace: str,
+    runtime: RuntimeDep,
+    request: Request,
+    name: str = Query(min_length=1, max_length=255),
+    role: Literal["source", "template"] = Query("source"),
+    operation_id: str = Query(min_length=1, max_length=200),
+):
+    await run_in_threadpool(runtime.store.workspace, workspace)
+    # Query parameters are already URL-decoded by the framework.
+    name = Path(name.replace("\\", "/")).name
+    suffix = Path(name).suffix.lower()
+    if suffix not in (TEMPLATE_FORMATS if role == "template" else SUPPORTED):
+        raise HTTPException(415, "不支持此文件格式")
+    limit = runtime.max_upload_bytes
+    length = request.headers.get("content-length", "")
+    if length.isascii() and length.isdecimal() and int(length) > limit:
+        raise HTTPException(413, "文件体积超出限制")
+    file = SpooledTemporaryFile(max_size=1024 * 1024)
+    size = 0
+    handed_off = False
+    try:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > limit:
+                raise HTTPException(413, "文件体积超出限制")
+            if chunk:
+                await run_in_threadpool(file.write, chunk)
+        if not size:
+            raise HTTPException(422, "文件为空，无法上传")
+        result = runtime.imports.submit(workspace, name, role, file, size, operation_id)
+        handed_off = True
+        return result
+    except ImportsBusy as exc:
+        raise HTTPException(429, str(exc)) from exc
+    finally:
+        if not handed_off:
+            file.close()
+
+
+@router.get("/documents/imports/{job_id}")
+def import_status(workspace: str, job_id: str, runtime: RuntimeDep):
+    runtime.store.workspace(workspace)
+    return runtime.imports.get(workspace, job_id)
+
+
 @router.get("/documents/{document_id}")
 def read_document(
     workspace: str,
@@ -66,11 +143,18 @@ def read_document(
 @router.get("/documents/{document_id}/download")
 def download_document(workspace: str, document_id: str, runtime: RuntimeDep, inline: bool = False):
     document = runtime.store.document(workspace, document_id, with_blocks=False)
-    if inline and Path(document["path"]).suffix == ".pdf":
+    suffix = Path(document["path"]).suffix.lower()
+    inline_types = {
+        ".pdf": "application/pdf",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+    }
+    if inline and suffix in inline_types:
         return FileResponse(
             document["path"],
             filename=document["name"],
-            media_type="application/pdf",
+            media_type=inline_types[suffix],
             content_disposition_type="inline",
             headers={"X-Content-Type-Options": "nosniff"},
         )
@@ -107,3 +191,85 @@ def active_classification(workspace: str, runtime: RuntimeDep):
 @router.get("/classify/{job_id}")
 def get_classification(workspace: str, job_id: str, runtime: RuntimeDep):
     return runtime.store.classification(workspace, job_id)
+
+
+@router.get("/documents/{document_id}/render")
+def render_document(
+    workspace: str, document_id: str, runtime: RuntimeDep, dpi: int = 150, max_pages: int = 20
+):
+    return render_target_pages(
+        runtime.store, workspace, "document", document_id, dpi=dpi, max_pages=max_pages
+    )
+
+
+@router.get("/documents/{document_id}/pages/{page}")
+def render_document_page(
+    workspace: str,
+    document_id: str,
+    page: int,
+    runtime: RuntimeDep,
+    dpi: int = 150,
+    max_pages: int = 20,
+):
+    image = render_target_page_file(
+        runtime.store, workspace, "document", document_id, page, dpi=dpi, max_pages=max_pages
+    )
+    return FileResponse(
+        image, media_type="image/png", headers={"X-Content-Type-Options": "nosniff"}
+    )
+
+
+@router.get("/annotations")
+def list_annotations(
+    workspace: str,
+    runtime: RuntimeDep,
+    target_kind: Literal["document", "artifact"] = "document",
+    target_id: str = Query(min_length=1, max_length=128),
+):
+    return runtime.store.annotations(workspace, target_kind, target_id)
+
+
+@router.post("/annotations", status_code=201)
+def create_annotation(workspace: str, body: AnnotationCreateInput, runtime: RuntimeDep):
+    return runtime.store.add_annotation(
+        workspace,
+        body.target_kind,
+        body.target_id,
+        body.address,
+        body.content,
+        quote=body.quote,
+        color=body.color,
+    )
+
+
+@router.patch("/annotations/{annotation_id}")
+def update_annotation(
+    workspace: str, annotation_id: str, body: AnnotationPatchInput, runtime: RuntimeDep
+):
+    return runtime.store.update_annotation(
+        workspace,
+        annotation_id,
+        content=body.content,
+        status=body.status,
+        color=body.color,
+    )
+
+
+@router.delete("/annotations/{annotation_id}")
+def delete_annotation(workspace: str, annotation_id: str, runtime: RuntimeDep):
+    runtime.store.delete_annotation(workspace, annotation_id)
+    return {"id": annotation_id, "deleted": annotation_id}
+
+
+@router.post("/annotations/export", status_code=201)
+def export_annotations(workspace: str, body: AnnotationExportInput, runtime: RuntimeDep):
+    return export_target_annotations(runtime.store, workspace, body.target_kind, body.target_id)
+
+
+@router.get("/annotations/exports/{filename}")
+def download_annotation_export(
+    workspace: str, filename: str, runtime: RuntimeDep, name: str | None = None
+):
+    path = annotation_export_file(runtime.store, workspace, filename)
+    download_name = Path(name).name if name else path.name
+    return FileResponse(path, filename=download_name)

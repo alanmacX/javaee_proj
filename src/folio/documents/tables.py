@@ -40,6 +40,7 @@ def generate_summary_table(
     rows: list[list[object]],
     sheet_name: str = "汇总表",
     notes: str = "",
+    summary_formulas: dict[int, str] | None = None,
 ):
     """Create a publication-ready Excel (.xlsx) or Word (.docx) summary table from scratch."""
     if not columns or not rows:
@@ -106,8 +107,37 @@ def generate_summary_table(
                 cell.border = grid_border
             sheet.row_dimensions[r_offset].height = max(21, min(96, max_lines * 18))
 
+        has_summary = bool(summary_formulas)
+        if summary_formulas:
+            allowed_fns = {"SUM", "AVERAGE", "MAX", "MIN", "COUNT"}
+            sum_row = len(rows) + 3
+            end_data_row = len(rows) + 2
+            for col_idx, fn_name in summary_formulas.items():
+                idx = int(col_idx)
+                fn_upper = str(fn_name).upper()
+                if not 0 <= idx < col_count or fn_upper not in allowed_fns:
+                    raise ValueError(f"无效的汇总公式列或函数：{col_idx} -> {fn_name}")
+            for c_idx in range(1, col_count + 1):
+                cell = sheet.cell(row=sum_row, column=c_idx)
+                cell.fill = header_fill
+                cell.font = header_font
+                cell.border = grid_border
+                zero_idx = c_idx - 1
+                if zero_idx in summary_formulas or str(zero_idx) in summary_formulas:
+                    fn_upper = str(
+                        summary_formulas.get(zero_idx) or summary_formulas.get(str(zero_idx))
+                    ).upper()
+                    col_letter = get_column_letter(c_idx)
+                    cell.value = f"={fn_upper}({col_letter}3:{col_letter}{end_data_row})"
+                    cell.alignment = Alignment(horizontal="right", vertical="center")
+                elif c_idx == 1:
+                    cell.value = "合计"
+                    cell.data_type = "s"
+                    cell.alignment = Alignment(horizontal="center", vertical="center")
+            sheet.row_dimensions[sum_row].height = 24
+
         if notes.strip():
-            note_row = len(rows) + 3
+            note_row = len(rows) + (4 if has_summary else 3)
             sheet.cell(row=note_row, column=1, value=f"说明：{notes.strip()}").font = note_font
             if col_count > 1:
                 sheet.merge_cells(f"A{note_row}:{last_col}{note_row}")
