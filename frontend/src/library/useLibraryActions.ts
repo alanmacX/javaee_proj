@@ -143,12 +143,17 @@ export function useLibraryActions({
       }
       if (scope.signal.aborted) return;
       const CONCURRENCY = 4;
+      const queueOrder = progress
+        .map((item, idx) => ({ idx, size: item.file.size }))
+        .sort((a, b) => a.size - b.size)
+        .map((entry) => entry.idx);
       let cursor = 0;
       async function uploadNext() {
         while (!scope.signal.aborted) {
-          const index = cursor;
+          const pos = cursor;
           cursor += 1;
-          if (index >= progress.length) return;
+          if (pos >= queueOrder.length) return;
+          const index = queueOrder[pos];
           const item = progress[index];
           if (item.status === "done") continue;
           const validationError = validateUploadFile(item.file, role);

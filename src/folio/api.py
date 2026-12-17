@@ -5,6 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import Headers
 
 from folio.config import Settings
 from folio.errors import ConversationBusy, NotFoundError
@@ -64,30 +65,50 @@ async def invalid_request(request: Request, exc: RequestValidationError):
     return JSONResponse(status_code=422, content={"detail": detail})
 
 
+class RequestBoundaryGuardMiddleware:
+    """Pure ASGI host & same-origin guard without BaseHTTPMiddleware stream buffering."""
+
+    def __init__(self, app, allowed_hosts: set[str]):
+        self.app = app
+        self.allowed_hosts = allowed_hosts
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        parsed_host = _parse_host(headers.get("host", ""))
+        if "*" not in self.allowed_hosts:
+            if parsed_host is None or parsed_host[0] not in self.allowed_hosts:
+                resp = JSONResponse(status_code=403, content={"detail": "不允许的 Host 访问"})
+                await resp(scope, receive, send)
+                return
+        method = str(scope.get("method") or "GET").upper()
+        if method in _MUTATING_METHODS:
+            fetch_site = headers.get("sec-fetch-site", "").strip().lower()
+            if fetch_site and fetch_site not in {"same-origin", "none"}:
+                resp = JSONResponse(status_code=403, content={"detail": "禁止跨站修改请求"})
+                await resp(scope, receive, send)
+                return
+            origin = headers.get("origin", "").strip()
+            if origin:
+                scheme = str(scope.get("scheme") or "http")
+                if parsed_host is None or not _same_origin(
+                    origin, scheme, parsed_host[0], parsed_host[1]
+                ):
+                    resp = JSONResponse(status_code=403, content={"detail": "禁止跨站修改请求"})
+                    await resp(scope, receive, send)
+                    return
+        await self.app(scope, receive, send)
+
+
 def create_app(settings: Settings | None = None, model=None):
     resolved_settings = settings or Settings()
     allowed_hosts = _normalize_allowed_hosts(resolved_settings.allowed_hosts)
     runtime = Runtime(resolved_settings, model)
     app = FastAPI(title="Folio Document Agent", version="0.3.0", lifespan=runtime.lifespan)
     app.state.runtime = runtime
-
-    @app.middleware("http")
-    async def request_boundary_guard(request: Request, call_next):
-        parsed_host = _parse_host(request.headers.get("host", ""))
-        if "*" not in allowed_hosts:
-            if parsed_host is None or parsed_host[0] not in allowed_hosts:
-                return JSONResponse(status_code=403, content={"detail": "不允许的 Host 访问"})
-        if request.method.upper() in _MUTATING_METHODS:
-            fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
-            if fetch_site and fetch_site not in {"same-origin", "none"}:
-                return JSONResponse(status_code=403, content={"detail": "禁止跨站修改请求"})
-            origin = request.headers.get("origin", "").strip()
-            if origin:
-                if parsed_host is None or not _same_origin(
-                    origin, request.url.scheme, parsed_host[0], parsed_host[1]
-                ):
-                    return JSONResponse(status_code=403, content={"detail": "禁止跨站修改请求"})
-        return await call_next(request)
+    app.add_middleware(RequestBoundaryGuardMiddleware, allowed_hosts=allowed_hosts)
 
     app.add_exception_handler(NotFoundError, not_found)
     app.add_exception_handler(ValueError, invalid)

@@ -20,12 +20,13 @@ function sendFile(
     const xhr = new XMLHttpRequest();
     const abort = () => xhr.abort();
     xhr.open("POST", url);
+    xhr.timeout = 120_000;
     xhr.responseType = "json";
     xhr.setRequestHeader("Content-Type", "application/octet-stream");
     xhr.upload.onprogress = ({ loaded, total, lengthComputable }) => {
-      if (lengthComputable && total > 0) report(Math.min(99, Math.floor(loaded * 100 / total)));
+      if (lengthComputable && total > 0) report(Math.min(95, Math.floor(loaded * 95 / total)));
     };
-    xhr.upload.onload = () => report(100);
+    xhr.upload.onload = () => report(95);
     xhr.onload = () => {
       if (xhr.status === 202 && xhr.response?.id) return resolve(xhr.response);
       const fallback =
@@ -34,6 +35,7 @@ function sendFile(
         `上传失败（HTTP ${xhr.status}）`;
       reject(new Error(typeof xhr.response?.detail === "string" ? xhr.response.detail : fallback));
     };
+    xhr.ontimeout = () => reject(new Error("上传等待服务器响应超时，请重试"));
     xhr.onerror = () => reject(new Error("上传连接中断，请重试"));
     xhr.onabort = () => reject(new DOMException("已取消", "AbortError"));
     xhr.onloadend = () => signal.removeEventListener("abort", abort);

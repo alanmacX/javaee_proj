@@ -108,7 +108,8 @@ async def import_document(
     length = request.headers.get("content-length", "")
     if length.isascii() and length.isdecimal() and int(length) > limit:
         raise HTTPException(413, "文件体积超出限制")
-    file = SpooledTemporaryFile(max_size=1024 * 1024)
+    spool_limit = 8 * 1024 * 1024
+    file = SpooledTemporaryFile(max_size=spool_limit)
     size = 0
     handed_off = False
     try:
@@ -117,7 +118,10 @@ async def import_document(
             if size > limit:
                 raise HTTPException(413, "文件体积超出限制")
             if chunk:
-                await run_in_threadpool(file.write, chunk)
+                if size <= spool_limit:
+                    file.write(chunk)
+                else:
+                    await run_in_threadpool(file.write, chunk)
         if not size:
             raise HTTPException(422, "文件为空，无法上传")
         result = runtime.imports.submit(workspace, name, role, file, size, operation_id)
