@@ -1,5 +1,6 @@
 """Generate realistic university-grade dual-session cases for 刘夫妻 into cases/zjut/."""
 
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -14,9 +15,23 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from PIL import Image, ImageDraw, ImageFont
 
 from folio.documents.convert import office_to_pdf
-from folio.documents.word_text import set_east_asia_font
 
 ROOT = Path(__file__).resolve().parents[1] / "cases" / "zjut"
+
+
+def _apply_font(run, east_asia: str = "宋体", ascii_font: str = "Arial") -> None:
+    """Use a clean ASCII font alongside CJK so LibreOffice PDF export preserves exact digits."""
+    run.font.name = ascii_font
+    rpr = run._element.get_or_add_rPr()
+    rfonts = rpr.find(qn("w:rFonts"))
+    if rfonts is None:
+        rfonts = OxmlElement("w:rFonts")
+        rpr.insert(0, rfonts)
+    for theme_attr in ("w:asciiTheme", "w:hAnsiTheme", "w:eastAsiaTheme", "w:cstheme"):
+        rfonts.attrib.pop(qn(theme_attr), None)
+    rfonts.set(qn("w:ascii"), ascii_font)
+    rfonts.set(qn("w:hAnsi"), ascii_font)
+    rfonts.set(qn("w:eastAsia"), east_asia)
 
 
 def _add_para(
@@ -40,7 +55,7 @@ def _add_para(
     run.font.size = Pt(size)
     if color is not None:
         run.font.color.rgb = RGBColor(*color)
-    set_east_asia_font(run, font_name)
+    _apply_font(run, font_name)
     return p
 
 
@@ -75,7 +90,7 @@ def _set_cell(
     run = p.add_run(text)
     run.bold = bold
     run.font.size = Pt(size)
-    set_east_asia_font(run, "黑体" if bold else "宋体")
+    _apply_font(run, "黑体" if bold else "宋体")
     if fill:
         _shade_cell(cell, fill)
 
@@ -216,7 +231,7 @@ def _build_awards_bundle_pdf(output_pdf: Path) -> None:
         r1 = p.add_run("\n第十七届蓝桥杯全国软件和信息技术专业人才大赛\n\n获  奖  证  书\n\n")
         r1.bold = True
         r1.font.size = Pt(15)
-        set_east_asia_font(r1, "黑体")
+        _apply_font(r1, "黑体")
 
         body_lines = [
             "浙江工业大学  刘夫妻  同学：",
@@ -226,15 +241,18 @@ def _build_awards_bundle_pdf(output_pdf: Path) -> None:
             "特发此证，以资鼓励。",
             "",
             "证书编号：LQ2026ZJ0418          获奖日期：2026-05-18",
-            "颁发单位：工业和信息化部人才交流中心（蓝桥杯大赛组委会）\n",
+            "颁发单位：工业和信息化部人才交流中心（蓝桥杯大赛组委会）",
+            "学院备案：计算机科学与技术学院、软件学院    专业班级：软件工程2301班",
+            "学号：202306010118    指导教师：陈明远\n",
         ]
         for line in body_lines:
             bp = cell.add_paragraph()
             bp.alignment = WD_ALIGN_PARAGRAPH.CENTER
             br = bp.add_run(line)
             br.bold = line == "浙江省赛区一等奖"
-            br.font.size = Pt(13 if line == "浙江省赛区一等奖" else 11)
-            set_east_asia_font(br, "黑体" if line == "浙江省赛区一等奖" else "宋体")
+            is_meta = line.startswith(("学院备案：", "学号："))
+            br.font.size = Pt(13 if line == "浙江省赛区一等奖" else (9.5 if is_meta else 11))
+            _apply_font(br, "黑体" if line == "浙江省赛区一等奖" else "宋体")
 
         doc.add_page_break()
 
@@ -461,7 +479,7 @@ def _build_invoices_pdf(output_pdf: Path) -> None:
         _set_cell(inv.rows[0].cells[0], "购买方名称", bold=True, fill="EDF2F8")
         _set_cell(inv.rows[0].cells[1], "浙江工业大学")
         _set_cell(inv.rows[0].cells[2], "纳税人识别号", bold=True, fill="EDF2F8")
-        _set_cell(inv.rows[0].cells[3], "12330000470003224U")
+        _set_cell(inv.rows[0].cells[3], "12330000470003224U", size=9.0)
         _set_cell(inv.rows[1].cells[0], "货物或应税劳务名称", bold=True, fill="EDF2F8")
         _set_cell(inv.rows[1].cells[1], "金额（不含税）", bold=True, fill="EDF2F8")
         _set_cell(inv.rows[1].cells[2], "税率", bold=True, fill="EDF2F8")
@@ -596,6 +614,12 @@ def _build_baoxiao_booking_docx(output_docx: Path) -> None:
         center=True,
     )
     _add_para(doc, "预约单号：系统自动生成        币种：人民币（元）", size=9.5)
+    _add_para(
+        doc,
+        "填表说明：1. 发票抬头须为“浙江工业大学”；2. 报账摘要须写清专利申请号、发明名称、"
+        "经费本编号及项目编号；3. 金额按发票价税合计填报，并在表内附发票凭证截图。",
+        size=9.5,
+    )
     table = doc.add_table(rows=7, cols=4)
     table.style = "Table Grid"
     table.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -640,23 +664,23 @@ def _build_baoxiao_booking_docx(output_docx: Path) -> None:
 
 
 def build_all(base_dir: Path = ROOT) -> list[Path]:
-    s1 = base_dir / "session1_zongce"
-    s2 = base_dir / "session2_baoxiao"
-    s1.mkdir(parents=True, exist_ok=True)
-    s2.mkdir(parents=True, exist_ok=True)
+    files_dir = base_dir / "files"
+    files_dir.mkdir(parents=True, exist_ok=True)
 
-    # Remove legacy .txt files since users paste text directly via UI or chat
-    for old_txt in list(s1.glob("*.txt")) + list(s2.glob("*.txt")):
-        old_txt.unlink()
+    # Clean up legacy split subdirectories so Finder Cmd+A grabs all 7 files in one shot
+    for legacy in ("session1_zongce", "session2_baoxiao"):
+        legacy_dir = base_dir / legacy
+        if legacy_dir.exists():
+            shutil.rmtree(legacy_dir)
 
     outputs = [
-        s1 / "浙江工业大学计算机学院本科学生综合素质测评办法（创新实践加分细则）.pdf",
-        s1 / "刘夫妻_2025-2026学年竞赛与专利证明汇编.pdf",
-        s1 / "刘夫妻_竞赛证书原件照片.png",
-        s1 / "浙江工业大学本科生综合素质测评（创新与竞赛专利类）申请表.docx",
-        s2 / "刘夫妻_2026年专利与竞赛费用发票凭证.pdf",
-        s2 / "浙江工业大学专利与竞赛经费报销明细表_去年范例.xlsx",
-        s2 / "浙江工业大学计划财务处网上预约报账单（专利与竞赛类）.docx",
+        files_dir / "浙江工业大学计算机学院本科学生综合素质测评办法（创新实践加分细则）.pdf",
+        files_dir / "刘夫妻_2025-2026学年竞赛与专利证明汇编.pdf",
+        files_dir / "刘夫妻_竞赛证书原件照片.png",
+        files_dir / "浙江工业大学本科生综合素质测评（创新与竞赛专利类）申请表.docx",
+        files_dir / "刘夫妻_2026年专利与竞赛费用发票凭证.pdf",
+        files_dir / "浙江工业大学专利与竞赛经费报销明细表_去年范例.xlsx",
+        files_dir / "浙江工业大学计划财务处网上预约报账单（专利与竞赛类）.docx",
     ]
     _build_zongce_rules_pdf(outputs[0])
     _build_awards_bundle_pdf(outputs[1])
