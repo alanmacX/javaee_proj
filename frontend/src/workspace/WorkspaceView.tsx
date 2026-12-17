@@ -40,13 +40,7 @@ type Props = {
   appearance: ReturnType<typeof useAppearance>;
   directory: Pick<
     ReturnType<typeof useWorkspaceDirectory>,
-    | "workspaces"
-    | "provider"
-    | "setProvider"
-    | "changeWorkspace"
-    | "workspaceCreating"
-    | "workspaceSaving"
-    | "setWorkspaceCreating"
+    "provider" | "setProvider"
   >;
 };
 
@@ -68,7 +62,7 @@ export function WorkspaceView({
     sidebarCollapsed,
     setSidebarCollapsed,
   } = navigation;
-  const { workspaces, provider, setProvider, changeWorkspace } = directory;
+  const { provider, setProvider } = directory;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [inspector, setInspector] = useState(false);
@@ -282,7 +276,7 @@ export function WorkspaceView({
       memory.memoryEdit ||
       removal.target ||
       library.removal.target
-    ) || directory.workspaceCreating !== null;
+    );
   useEffect(() => {
     if (
       focusRequest === handledFocus.current ||
@@ -316,7 +310,6 @@ export function WorkspaceView({
     openConversation,
     sending: conversation.sending,
     submitting:
-      directory.workspaceSaving ||
       removal.busy ||
       library.removal.busy ||
       memory.memorySaving ||
@@ -329,7 +322,6 @@ export function WorkspaceView({
       library.removal.cancelRemoval();
       memory.setMemoryEdit(null);
       supplement.cancelSupplement();
-      directory.setWorkspaceCreating(null);
     },
     resources,
     fail,
@@ -347,19 +339,14 @@ export function WorkspaceView({
     inspector &&
     !!inspectorArtifact &&
     inspectorExpanded;
-  const currentWorkspaceName =
-    workspaces.find((item) => item.id === scope.id)?.name || "空间";
   const searchAction = <SpotlightTrigger onClick={spotlight.show} />;
   const sidebar = (
     <WorkspaceSidebar
-      workspace={scope.id}
-      workspaces={workspaces}
       conversations={resources.conversations}
       selected={conversation.selected}
       hasTasks={hasTasks}
       active={!!conversation.active}
       sending={conversation.sending}
-      uploading={library.uploading}
       narrowScreen={narrowScreen}
       sidebarCollapsed={sidebarCollapsed || effectiveExpanded}
       setSidebarOpen={setSidebarOpen}
@@ -367,10 +354,6 @@ export function WorkspaceView({
       newConversation={() => openConversation()}
       chooseConversation={openConversation}
       requestRemoval={removal.requestRemoval}
-      onWorkspaceChange={(id) => {
-        setSidebarOpen(false);
-        changeWorkspace(id);
-      }}
     />
   );
 
@@ -443,7 +426,6 @@ export function WorkspaceView({
             sidebarCollapsed={sidebarCollapsed || effectiveExpanded}
             selected={conversation.selected}
             currentTitle={conversation.currentTitle}
-            currentWorkspaceName={currentWorkspaceName}
             provider={provider}
             hasTasks={hasTasks}
             inspector={inspector}

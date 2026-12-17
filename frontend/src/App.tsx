@@ -1,6 +1,5 @@
 import { EnvironmentGlass } from "./EnvironmentGlass";
 import { useAppearance } from "./settings/useAppearance";
-import { CreateWorkspaceDialog } from "./workspace/CreateWorkspaceDialog";
 import { NavigationRail } from "./workspace/NavigationRail";
 import { ErrorBanner, Loading } from "./workspace/WorkspaceFeedback";
 import { WorkspaceView } from "./workspace/WorkspaceView";
@@ -11,17 +10,7 @@ export default function App() {
   const directory = useWorkspaceDirectory();
   const appearance = useAppearance();
   const navigation = useNavigation();
-  const {
-    scope,
-    loading,
-    error,
-    setError,
-    workspaceCreating,
-    setWorkspaceCreating,
-    workspaceSaving,
-    workspaceError,
-    createWorkspace,
-  } = directory;
+  const { scope, loading, error, setError } = directory;
 
   return (
     <div className={`app page-${navigation.page}`}>
@@ -60,17 +49,6 @@ export default function App() {
             </div>
           )}
         </main>
-      )}
-      {workspaceCreating !== null && (
-        <CreateWorkspaceDialog
-          workspaceCreating={workspaceCreating}
-          setWorkspaceCreating={setWorkspaceCreating}
-          workspaceSaving={workspaceSaving}
-          workspaceError={workspaceError}
-          createWorkspaceSubmit={async (event) => {
-            if (await createWorkspace(event)) navigation.navigate("agent");
-          }}
-        />
       )}
     </div>
   );

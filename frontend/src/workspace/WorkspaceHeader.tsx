@@ -14,7 +14,6 @@ type HeaderProps = {
   sidebarCollapsed: boolean;
   selected: string;
   currentTitle: string;
-  currentWorkspaceName: string;
   provider: Provider | null;
   hasTasks: boolean;
   inspector: boolean;
@@ -30,7 +29,6 @@ export function WorkspaceHeader({
   sidebarCollapsed,
   selected,
   currentTitle,
-  currentWorkspaceName,
   provider,
   hasTasks,
   inspector,
@@ -43,7 +41,7 @@ export function WorkspaceHeader({
   const heading = selected
     ? currentTitle
     : sidebarCollapsed && !narrowScreen
-      ? currentWorkspaceName
+      ? "Folio"
       : "工作台";
   const modelLabel = provider?.configured ? provider.model : "连接模型";
 

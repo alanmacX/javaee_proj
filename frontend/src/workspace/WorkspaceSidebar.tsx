@@ -1,5 +1,4 @@
 import {
-  BookOpen,
   MessageSquare,
   PanelLeftClose,
   Plus,
@@ -9,18 +8,14 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import type { Conversation, Workspace } from "../api";
-import { GlassSelect } from "../GlassSelect";
+import type { Conversation } from "../api";
 
 type SidebarProps = {
-  workspaces: Workspace[];
-  workspace: string;
   conversations: Conversation[];
   selected: string;
   hasTasks: boolean;
   active: boolean;
   sending: boolean;
-  uploading: boolean;
   narrowScreen: boolean;
   sidebarCollapsed: boolean;
   setSidebarOpen: (open: boolean) => void;
@@ -28,18 +23,14 @@ type SidebarProps = {
   newConversation: () => void;
   chooseConversation: (conversation: Conversation) => void;
   requestRemoval: (conversation: Conversation) => void;
-  onWorkspaceChange: (id: string) => void;
 };
 
 export function WorkspaceSidebar({
-  workspaces,
-  workspace,
   conversations,
   selected,
   hasTasks,
   active,
   sending,
-  uploading,
   narrowScreen,
   sidebarCollapsed,
   setSidebarOpen,
@@ -47,7 +38,6 @@ export function WorkspaceSidebar({
   newConversation,
   chooseConversation,
   requestRemoval,
-  onWorkspaceChange,
 }: SidebarProps) {
   const [query, setQuery] = useState("");
   return (
@@ -134,19 +124,6 @@ export function WorkspaceSidebar({
           !conversations.some((c) => c.title.includes(query)) && (
             <p className="sidebar-empty">无匹配对话</p>
           )}
-      </div>
-      <div className="sidebar-bottom">
-        <BookOpen className="icon-sm" />
-        <GlassSelect
-          label="选择空间"
-          value={workspace}
-          onChange={onWorkspaceChange}
-          disabled={sending || uploading}
-          options={[
-            ...workspaces.map((w) => ({ value: w.id, label: w.name })),
-            { value: "__create__", label: "＋ 新建空间" },
-          ]}
-        />
       </div>
     </aside>
   );
