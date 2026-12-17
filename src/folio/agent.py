@@ -160,6 +160,13 @@ def build_agent(
         model = _task_model(settings)
     if tools.vision_model is None and model is not None:
         tools.vision_model = model
+    if tools.review_model is None and live_runtime:
+        tools.review_model = utility_model(
+            settings,
+            timeout=20,
+            max_tokens=min(settings.max_output_tokens, 1024),
+            max_retries=1,
+        )
     subagent_model = (
         utility_model(
             settings,

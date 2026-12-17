@@ -110,6 +110,19 @@ class ReadOperations:
         if offset < 0:
             raise ValueError("offset 须大于或等于 0")
         limit = clamp_read_limit(limit)
+        cache = getattr(self, "_read_cache", None)
+        cache_key = (
+            (document_id, offset, limit, include_structure)
+            if kind == "document" and not vision and not compare_to_id
+            else None
+        )
+        if cache is not None and cache_key is not None and cache_key in cache:
+            return {
+                "id": document_id,
+                "offset": offset,
+                "cached": True,
+                "notice": "该文档此区间本轮已读取过，请直接复用上文内容，勿重复读取。",
+            }
         if kind == "artifact":
             artifact = self.store.artifact(self.workspace, document_id)
             path = Path(artifact["path"])
@@ -173,6 +186,8 @@ class ReadOperations:
                 page=vision_page,
                 prompt=vision_prompt,
             )
+        if cache is not None and cache_key is not None:
+            cache.add(cache_key)
         return payload
 
     def search(self, queries: list[str], limit: int = 20):

@@ -1,0 +1,253 @@
+import io
+import json
+from types import SimpleNamespace
+
+import pytest
+from langchain_core.messages import AIMessage
+from openpyxl import Workbook
+from workflow_support import ScriptedModel, wait_task
+
+from folio.api import create_app
+from folio.config import Settings
+from folio.documents.validation import DocumentValidationError
+from folio.store import Store
+from folio.tools import DocumentTools
+from folio.tools.models import Citation, Patch, RowBatch, TableRow
+from folio.tools.reviewer import review_write_discrepancies
+
+
+class _StubReviewModel:
+    def __init__(self, reply_or_exc):
+        self._reply = reply_or_exc
+        self.calls = 0
+        self.payloads = []
+
+    def invoke(self, messages):
+        self.calls += 1
+        self.payloads.append(messages)
+        if isinstance(self._reply, Exception):
+            raise self._reply
+        content = (
+            self._reply
+            if isinstance(self._reply, str)
+            else json.dumps(self._reply, ensure_ascii=False)
+        )
+        return SimpleNamespace(text=content, content=content)
+
+
+def _table_template() -> bytes:
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "获奖清单"
+    sheet["A1"] = "序号"
+    sheet["B1"] = "奖项名称"
+    buf = io.BytesIO()
+    book.save(buf)
+    return buf.getvalue()
+
+
+def _kv_template() -> bytes:
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "登记表"
+    sheet["A1"] = "姓名"
+    sheet["B1"] = ""
+    buf = io.BytesIO()
+    book.save(buf)
+    return buf.getvalue()
+
+
+def test_review_write_discrepancies_verdicts_and_fail_open():
+    discrepancies = [
+        {
+            "path": ["batches", 0, "rows", 0, "values", 0],
+            "address": "序号",
+            "value": 1,
+            "rule_issue": "数值不匹配",
+        },
+        {
+            "path": ["patches", 0],
+            "address": "证书号",
+            "value": "ZS-01",
+            "rule_issue": "原文未逐字匹配",
+        },
+        {"path": ["patches", 1], "address": "金额", "value": 9999, "rule_issue": "数值不匹配"},
+    ]
+    fenced = (
+        "```json\n"
+        + json.dumps(
+            {
+                "decisions": [
+                    {"id": 0, "verdict": "approve", "note": ""},
+                    {"id": 1, "verdict": "notice", "note": "证书号格式略有省略，请人工核对"},
+                    {"id": 2, "verdict": "reject", "note": "原文金额为 100，非 9999"},
+                ]
+            },
+            ensure_ascii=False,
+        )
+        + "\n```"
+    )
+    notices, rejections = review_write_discrepancies(_StubReviewModel(fenced), discrepancies)
+    assert notices == ["证书号格式略有省略，请人工核对"]
+    assert rejections == [(["patches", 1], "原文金额为 100，非 9999")]
+
+    notices_err, rej_err = review_write_discrepancies(
+        _StubReviewModel(RuntimeError("upstream down")), discrepancies[:1]
+    )
+    assert len(notices_err) == 1 and "待人工核对" in notices_err[0]
+    assert rej_err == []
+
+    notices_bad, rej_bad = review_write_discrepancies(
+        _StubReviewModel("not json at all"), discrepancies[:1]
+    )
+    assert len(notices_bad) == 1 and "待人工核对" in notices_bad[0]
+    assert rej_bad == []
+
+
+def test_fill_with_llm_reviewer_allows_row_index_and_soft_notices(tmp_path):
+    store = Store(tmp_path)
+    ws = store.create_workspace("test")["id"]
+    source = store.add_document(ws, "proof.md", "source", "获奖：第十届软件杯一等奖".encode())
+    form = store.add_document(ws, "list.xlsx", "template", _table_template())
+    task = store.create_task(ws, "填写获奖清单", form["id"])
+
+    reviewer = _StubReviewModel(
+        {
+            "decisions": [
+                {"id": 0, "verdict": "notice", "note": "年份后缀略有补充，请核对原文"},
+                {"id": 1, "verdict": "approve", "note": "自增序号"},
+            ]
+        }
+    )
+    tools = DocumentTools(store, ws, task["id"], review_model=reviewer)
+    result = tools.fill(
+        form["id"],
+        batches=[
+            RowBatch(
+                sheet="获奖清单",
+                headers=["序号", "奖项名称"],
+                start_row=2,
+                rows=[
+                    TableRow(
+                        values=[1, "第十届软件杯一等奖"],
+                        sources=[
+                            Citation(
+                                document_id=source["id"],
+                                address="line:0/offset:0",
+                                quote="获奖：第十届软件杯一等奖（2025）",
+                            )
+                        ],
+                    )
+                ],
+            )
+        ],
+    )
+    assert result["artifact_id"]
+    assert "年份后缀略有补充，请核对原文" in result["report"]["notices"]
+    assert reviewer.calls == 1
+    events = [e for e in store.events(ws, task["id"]) if e["kind"] == "review"]
+    assert len(events) == 1
+    assert events[0]["payload"] == {"checked": 2, "notices": 1, "rejected": 0}
+
+
+def test_fill_whitespace_quote_difference_skips_reviewer_llm(tmp_path):
+    store = Store(tmp_path)
+    ws = store.create_workspace("test")["id"]
+    source = store.add_document(ws, "info.md", "source", "姓名：  张三   软件工程".encode())
+    form = store.add_document(ws, "kv.xlsx", "template", _kv_template())
+    task = store.create_task(ws, "填姓名", form["id"])
+
+    reviewer = _StubReviewModel({"decisions": []})
+    tools = DocumentTools(store, ws, task["id"], review_model=reviewer)
+    result = tools.fill(
+        form["id"],
+        patches=[
+            Patch(
+                address="登记表!B1",
+                value="张三",
+                sources=[
+                    Citation(
+                        document_id=source["id"],
+                        address="line:0/offset:0",
+                        quote="姓名： 张三 软件工程",
+                    )
+                ],
+            )
+        ],
+    )
+    assert result["artifact_id"]
+    assert reviewer.calls == 0
+
+
+def test_fill_with_llm_reviewer_rejects_fabrication(tmp_path):
+    store = Store(tmp_path)
+    ws = store.create_workspace("test")["id"]
+    source = store.add_document(ws, "info.md", "source", "经费：100元".encode())
+    form = store.add_document(ws, "kv.xlsx", "template", _kv_template())
+    task = store.create_task(ws, "填经费", form["id"])
+
+    reviewer = _StubReviewModel(
+        {"decisions": [{"id": 0, "verdict": "reject", "note": "该金额与原文 100 元不符"}]}
+    )
+    tools = DocumentTools(store, ws, task["id"], review_model=reviewer)
+    with pytest.raises(DocumentValidationError) as exc_info:
+        tools.fill(
+            form["id"],
+            patches=[
+                Patch(
+                    address="登记表!B1",
+                    value=9999,
+                    data_type="number",
+                    sources=[
+                        Citation(
+                            document_id=source["id"],
+                            address="line:0/offset:0",
+                            quote="经费：100元",
+                        )
+                    ],
+                )
+            ],
+        )
+    assert exc_info.value.details["code"] == "llm_review_rejected"
+    assert "该金额与原文 100 元不符" in str(exc_info.value)
+
+
+def test_read_document_dedup_returns_cached_marker(tmp_path):
+    store = Store(tmp_path)
+    ws = store.create_workspace("test")["id"]
+    source = store.add_document(ws, "notes.md", "source", "第一行\n第二行".encode())
+    task = store.create_task(ws, "读取", None)
+    tools = DocumentTools(store, ws, task["id"])
+
+    first = tools.read(source["id"], offset=0, limit=60)
+    assert len(first["blocks"]) == 2
+
+    second = tools.read(source["id"], offset=0, limit=60)
+    assert second["cached"] is True
+    assert "勿重复读取" in second["notice"]
+
+    different_structure = tools.read(source["id"], offset=0, limit=60, include_structure=True)
+    assert "structure" in different_structure
+
+
+def test_confirmed_memories_context_includes_direct_citation_fields(tmp_path):
+    from fastapi.testclient import TestClient
+
+    model = ScriptedModel(
+        model="deepseek-chat",
+        api_key="test",
+        profile={"max_input_tokens": 64000},
+        responses=[AIMessage(content="收到")],
+    )
+    app = create_app(Settings(data_dir=tmp_path), model=model)
+    with TestClient(app) as client:
+        ws = client.post("/api/workspaces", json={"name": "默认工作台"}).json()["id"]
+        app.state.store.remember(ws, "学号", "2024001", category="个人身份")
+        task = client.post(
+            f"/api/workspaces/{ws}/tasks",
+            json={"instruction": "查看常用信息"},
+        ).json()["id"]
+        assert wait_task(client, f"/api/workspaces/{ws}", task)["status"] == "completed"
+        system_prompt = "\n".join(model.system_inputs[-1])
+        assert '"address": "line:0/offset:0"' in system_prompt
+        assert '"quote": "学号：2024001"' in system_prompt

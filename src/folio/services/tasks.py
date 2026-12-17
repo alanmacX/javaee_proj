@@ -203,7 +203,14 @@ def _execute_task(store, task, settings, model, cancellation, connection, *, res
         context["selected_base_artifact_id"] = task["base_artifact_id"]
     context["supplementary_document_ids"] = task.get("supplementary_document_ids") or []
     context["confirmed_memories"] = [
-        {key: memory[key] for key in ("label", "value", "category", "document_id")}
+        {
+            "label": memory["label"],
+            "value": memory["value"],
+            "category": memory["category"],
+            "document_id": memory["document_id"],
+            "address": "line:0/offset:0",
+            "quote": f"{memory['label']}：{memory['value']}",
+        }
         for memory in store.memories(workspace)
     ]
     checkpointer = _TaskCheckpointer(connection)

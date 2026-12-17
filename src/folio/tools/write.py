@@ -40,12 +40,20 @@ from folio.tools.models import (
     RowBatch,
     SummaryRow,
 )
+from folio.tools.reviewer import prepare_review, run_llm_review, verify_patch_collecting
 from folio.tools.source_rows import read_source_rows
 
 
 class WriteOperations:
-    def cite(self, citations, *, target_id=None):
-        verify_citations(self.store, self.workspace, self.task, citations, target_id=target_id)
+    def cite(self, citations, *, target_id=None, collect_quote_issues=None):
+        verify_citations(
+            self.store,
+            self.workspace,
+            self.task,
+            citations,
+            target_id=target_id,
+            collect_quote_issues=collect_quote_issues,
+        )
 
     def publish(self, path, artifact, report, name, *, records=()):
         if path.suffix.lower() in DELIVERY_FORMATS:
@@ -143,22 +151,17 @@ class WriteOperations:
             else batch
             for batch in batches
         ]
-        self.cite(
-            (
-                citation
-                for entry in chain(patches, *(batch.rows for batch in row_batches))
-                for citation in chain(
-                    entry.sources,
-                    *(getattr(entry, "cell_sources", {}) or {}).values(),
-                )
-            ),
-            target_id=template_id,
+        review_model, discrepancies, cite_for_fill = prepare_review(self, target_id=template_id)
+        cite_for_fill(
+            citation
+            for entry in chain(patches, *(batch.rows for batch in row_batches))
+            for citation in chain(
+                entry.sources, *(getattr(entry, "cell_sources", {}) or {}).values()
+            )
         )
         for p_idx, patch in enumerate(patches):
-            verify_patch_with_path(
-                patch,
-                lambda citations: self.cite(citations, target_id=template_id),
-                ["patches", p_idx],
+            verify_patch_collecting(
+                patch, cite_for_fill, ["patches", p_idx], discrepancies, verify_patch_with_path
             )
         verified_batches = []
         for b_idx, batch in enumerate(row_batches):
@@ -174,7 +177,7 @@ class WriteOperations:
                     sources = effective_row_sources(row, index, value, kind)
                     if index not in row.cell_sources and sources is not row.sources:
                         narrowed_cells[index] = sources
-                    verify_patch_with_path(
+                    verify_patch_collecting(
                         Patch(
                             address=f"batches[{b_idx}].rows[{r_idx}].values[{index}] ({header})",
                             value=value,
@@ -182,8 +185,10 @@ class WriteOperations:
                             sources=sources,
                             derivation=row.derivations.get(index),
                         ),
-                        lambda citations: self.cite(citations, target_id=template_id),
+                        cite_for_fill,
                         ["batches", b_idx, "rows", r_idx, "values", index],
+                        discrepancies,
+                        verify_patch_with_path,
                     )
                 updated_rows.append(
                     row.model_copy(update={"cell_sources": narrowed_cells})
@@ -192,6 +197,7 @@ class WriteOperations:
                 )
             verified_batches.append(batch.model_copy(update={"rows": updated_rows}))
         row_batches = verified_batches
+        notices = run_llm_review(self, review_model, discrepancies or [], notices)
         entries = [patch.model_dump() for patch in patches]
         plans = [batch.model_dump(exclude={"source"}) for batch in row_batches]
         evidence_contexts = {
@@ -334,7 +340,8 @@ class WriteOperations:
             raise ValueError("请提供表头列名与至少一行数据")
         if any(len(row.values) != len(columns) for row in rows):
             raise ValueError("每行数据必须与列数一致")
-        self.cite(
+        review_model, discrepancies, cite_for_table = prepare_review(self)
+        cite_for_table(
             citation
             for row in rows
             for citation in chain(row.sources, *row.cell_sources.values())
@@ -345,16 +352,19 @@ class WriteOperations:
                 kind = scalar_type(value)
                 sources = effective_row_sources(row, index, value, kind)
                 resolved_cell_sources[r_idx, index] = sources
-                verify_patch_with_path(
+                verify_patch_collecting(
                     Patch(
                         address=f"rows[{r_idx}].values[{index}] ({col_name})",
                         value=value,
                         sources=sources,
                         derivation=row.derivations.get(index),
                     ),
-                    self.cite,
+                    cite_for_table,
                     ["rows", r_idx, "values", index],
+                    discrepancies,
+                    verify_patch_with_path,
                 )
+        review_notices = run_llm_review(self, review_model, discrepancies or [], None)
         artifact, output = self.output_path(suffix)
         safe_sheet = re.sub(r"[\\/*?:\[\]]", "_", sheet_name.strip())[:31] or "汇总表"
         raw_rows = [r.values for r in rows]
@@ -390,6 +400,7 @@ class WriteOperations:
             "columns": columns,
             "patches": patches_report,
             "missing": missing or [],
+            **({"notices": review_notices} if review_notices else {}),
         }
         try:
             generate_summary_table(

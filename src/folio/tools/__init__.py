@@ -18,12 +18,15 @@ class DocumentTools(ReadOperations, WriteOperations):
         *,
         suggest_memories=False,
         vision_model=None,
+        review_model=None,
     ):
         self.store = store
         self.workspace = workspace
         self.task = task
         self.suggest_memories = suggest_memories
         self.vision_model = vision_model
+        self.review_model = review_model
+        self._read_cache: set[tuple] = set()
 
     def as_tools(self, actor: str = "folio"):
         return register_tools(self, actor)

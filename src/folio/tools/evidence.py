@@ -148,8 +148,18 @@ def _load_evidence(store, workspace, task_id, document_id, files):
     )
 
 
+def _normalize_ws(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def verify_citations(
-    store: Store, workspace: str, task_id: str, citations: Iterable[Citation], *, target_id=None
+    store: Store,
+    workspace: str,
+    task_id: str,
+    citations: Iterable[Citation],
+    *,
+    target_id=None,
+    collect_quote_issues: list[dict] | None = None,
 ):
     normalized = []
     with _verification_context(store, workspace, task_id) as (documents, files):
@@ -188,15 +198,35 @@ def verify_citations(
                     f"{document.address_hint()}。"
                 )
             address, text, cells = resolved
-            if citation.quote not in text:
+            if citation.quote not in text and _normalize_ws(citation.quote) not in _normalize_ws(
+                text
+            ):
                 if any(cell.get("cell_type") in {"f", "array_result"} and citation.quote in {
                     str(cell.get("cached_raw_value")), cell.get("cached_display_text")
                 } for cell in cells):
                     raise ValueError("该值仅来自未经重算核验的公式缓存，请引用基础数据或重算结果值")
-                raise ValueError(
-                    f"引用原文不匹配：{document.name} · {citation.address}，"
-                    "原文片段不在该地址中。"
-                    f"该位置的内容开头：{text[:120]!r}"
+                if collect_quote_issues is None:
+                    raise ValueError(
+                        f"引用原文不匹配：{document.name} · {citation.address}，"
+                        "原文片段不在该地址中。"
+                        f"该位置的内容开头：{text[:120]!r}"
+                    )
+                collect_quote_issues.append(
+                    {
+                        "path": ["sources"],
+                        "address": f"{document.name} · {citation.address}",
+                        "value": citation.quote,
+                        "rule_issue": "引用原文未完全逐字匹配",
+                        "sources": [
+                            {
+                                "document": document.name,
+                                "document_id": document_id,
+                                "address": address,
+                                "quote": citation.quote,
+                                "actual_text": text[:600],
+                            }
+                        ],
+                    }
                 )
             citation._verified_text = text
             citation._xlsx_cells = cells
