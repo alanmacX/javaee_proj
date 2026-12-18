@@ -270,6 +270,7 @@ export type AgentEvent = {
     name?: string;
     actor?: string;
     text?: string;
+    done?: boolean;
     subagent_type?: string;
     description?: string;
     error?: string;

@@ -317,3 +317,53 @@ def test_fill_docx_multiple_images_same_placeholder_and_document_edit_base(tmp_p
     assert filled["artifact_id"]
     assert filled["report"]["base_artifact_id"] == edited["artifact_id"]
 
+
+def test_streaming_reasoning_deltas_coalesced_and_redacted(tmp_path):
+    from fastapi.testclient import TestClient
+    from langchain_core.messages import AIMessageChunk
+    from langchain_core.outputs import ChatGenerationChunk
+
+    class StreamingReasoningModel(ScriptedModel):
+        def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+            yield ChatGenerationChunk(
+                message=AIMessageChunk(
+                    content="",
+                    additional_kwargs={"reasoning_content": "先检查文档并验证 secret="},
+                )
+            )
+            yield ChatGenerationChunk(
+                message=AIMessageChunk(
+                    content="",
+                    additional_kwargs={
+                        "reasoning_content": (
+                            "sk-test-key-12345，这段推理内容比较长足以触发流式分段输出。"
+                        )
+                    },
+                )
+            )
+            yield ChatGenerationChunk(message=AIMessageChunk(content="处理完成。"))
+
+    model = StreamingReasoningModel(
+        model="deepseek-chat",
+        api_key="sk-test-key-12345",
+        profile={"max_input_tokens": 64000},
+    )
+    app = create_app(Settings(data_dir=tmp_path, api_key="sk-test-key-12345"), model=model)
+    with TestClient(app) as client:
+        ws = client.post("/api/workspaces", json={"name": "默认工作台"}).json()["id"]
+        task = client.post(
+            f"/api/workspaces/{ws}/tasks",
+            json={"instruction": "检查一下"},
+        ).json()["id"]
+        assert wait_task(client, f"/api/workspaces/{ws}", task)["status"] == "completed"
+        events = app.state.store.events(ws, task)
+        deltas = [e["payload"] for e in events if e["kind"] == "reasoning_delta"]
+        full_events = [e for e in events if e["kind"] == "reasoning"]
+        joined = "".join(d["text"] for d in deltas)
+        assert "先检查文档" in joined
+        assert "sk-test-key-12345" not in joined
+        assert "[密钥已隐藏]" in joined
+        assert any(d.get("done") for d in deltas)
+        assert full_events == []
+
+

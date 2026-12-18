@@ -83,9 +83,10 @@ async def task_event_stream(
                     yield message("done", {})
                     return
             idle += 1
-            if idle >= 16:
+            active_run = current["status"] == "running"
+            if idle >= (60 if active_run else 16):
                 yield ": heartbeat\n\n"
                 idle = 0
-            await sleep(0.75)
+            await sleep(0.2 if active_run else 0.75)
 
     return stream()

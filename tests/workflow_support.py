@@ -1,9 +1,10 @@
 import io
+import json
 import time
 
 from docx import Document
-from langchain_core.messages import AIMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
 from langchain_openai import ChatOpenAI
 from openpyxl import Workbook
 
@@ -30,6 +31,29 @@ class ScriptedModel(ChatOpenAI):
         response = self.responses[self.calls]
         self.calls += 1
         return ChatResult(generations=[ChatGeneration(message=response)])
+
+    def _stream(self, messages, stop=None, run_manager=None, **kwargs):
+        result = self._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+        msg = result.generations[0].message
+        tool_call_chunks = [
+            {
+                "name": tc["name"],
+                "args": json.dumps(tc.get("args", {}), ensure_ascii=False),
+                "id": tc.get("id", ""),
+                "index": idx,
+            }
+            for idx, tc in enumerate(getattr(msg, "tool_calls", None) or ())
+        ]
+        yield ChatGenerationChunk(
+            message=AIMessageChunk(
+                content=msg.content,
+                additional_kwargs=dict(getattr(msg, "additional_kwargs", None) or {}),
+                response_metadata=dict(getattr(msg, "response_metadata", None) or {}),
+                usage_metadata=getattr(msg, "usage_metadata", None),
+                tool_call_chunks=tool_call_chunks,
+                **({"id": msg.id} if getattr(msg, "id", None) else {}),
+            )
+        )
 
 
 def call(name, args, number):

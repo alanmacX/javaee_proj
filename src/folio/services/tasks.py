@@ -241,27 +241,81 @@ def _execute_task(store, task, settings, model, cancellation, connection, *, res
         entry = Command(resume=True) if resume else {
             "messages": [{"role": "user", "content": content_payload}]
         }
+        reasoning_buf: list[str] = []
+        reasoning_streamed = 0
+        last_flush = perf_counter()
+        streamed_this_step = False
+
+        def _flush_reasoning(*, force: bool = False) -> None:
+            nonlocal last_flush, reasoning_streamed
+            if not reasoning_buf:
+                return
+            pending_len = sum(len(part) for part in reasoning_buf)
+            if not force and pending_len < 40 and perf_counter() - last_flush < 0.25:
+                return
+            chunk = "".join(reasoning_buf)
+            reasoning_buf.clear()
+            last_flush = perf_counter()
+            if settings.api_key:
+                chunk = chunk.replace(settings.api_key, "[密钥已隐藏]")
+            remaining = 12_000 - reasoning_streamed
+            if remaining <= 0 or not chunk:
+                return
+            if len(chunk) > remaining:
+                chunk = chunk[:remaining]
+            reasoning_streamed += len(chunk)
+            store.event(workspace, task_id, "reasoning_delta", {"text": chunk})
+
         with closing(
             agent.stream(
                 entry,
                 config,
-                stream_mode="updates",
+                stream_mode=["updates", "messages"],
                 subgraphs=True,
             )
         ) as updates:
-            for namespace, update in updates:
+            for namespace, mode, data in updates:
                 cancellation.check()
-                for payload in update.values():
+                if mode == "messages":
+                    if not isinstance(data, tuple) or len(data) != 2:
+                        continue
+                    chunk_msg, _meta = data
+                    if not namespace and getattr(chunk_msg, "type", "") in {
+                        "AIMessageChunk",
+                        "ai",
+                    }:
+                        delta = (
+                            getattr(chunk_msg, "additional_kwargs", None) or {}
+                        ).get("reasoning_content")
+                        if isinstance(delta, str) and delta:
+                            reasoning_buf.append(delta)
+                            streamed_this_step = True
+                            _flush_reasoning()
+                    continue
+                if mode != "updates" or not isinstance(data, dict):
+                    continue
+                _flush_reasoning(force=True)
+                for payload in data.values():
                     if not isinstance(payload, dict):
                         continue
                     for message in payload.get("messages", []):
                         if message.type == "ai":
                             if usage := _message_usage(message):
                                 store.event(workspace, task_id, "usage", usage)
-                            if not namespace and (
-                                reasoning := model_reasoning_text(message, settings)
-                            ):
-                                store.event(workspace, task_id, "reasoning", {"text": reasoning})
+                            if not namespace:
+                                if streamed_this_step:
+                                    store.event(
+                                        workspace,
+                                        task_id,
+                                        "reasoning_delta",
+                                        {"text": "", "done": True},
+                                    )
+                                    streamed_this_step = False
+                                    reasoning_streamed = 0
+                                elif reasoning := model_reasoning_text(message, settings):
+                                    store.event(
+                                        workspace, task_id, "reasoning", {"text": reasoning}
+                                    )
                             if not namespace and (
                                 summary := provider_public_summary(message, settings)
                             ):
@@ -276,6 +330,7 @@ def _execute_task(store, task, settings, model, cancellation, connection, *, res
                                         "subagent_type": call["args"].get("subagent_type", ""),
                                         "summary": "委派核对资料或待填表格",
                                     })
+        _flush_reasoning(force=True)
 
     try:
         _run_stream(user_content)
@@ -373,7 +428,7 @@ def run_task(
                 raise TaskCancelled()
             # Raise checkpoint busy_timeout after cancellable prepare so long-running
             # LangGraph checkpoint writes do not fail on 1s lock contention.
-            connection.execute("PRAGMA busy_timeout=5000")
+            connection.execute("PRAGMA busy_timeout=3000")
             logger.info(
                 "Task started workspace=%s task_id=%s queue_ms=%.1f",
                 workspace,
