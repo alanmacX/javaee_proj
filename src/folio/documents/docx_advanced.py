@@ -9,7 +9,7 @@ from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
-from docx.shared import Pt
+from docx.shared import Cm, Pt
 from docx.text.paragraph import Paragraph
 
 from folio.documents.docx_media import embed_images_in_docx, verify_embedded_images
@@ -272,6 +272,67 @@ def verify_track_changes(output_path: Path) -> None:
     verified = Document(output_path)
     if not verified.element.xpath(".//w:ins | .//w:del"):
         raise ValueError("Word 修订痕迹回读校验失败")
+
+
+def apply_table_layout(doc: Document, rules: list[dict]) -> list[str]:
+    """Adjust Word table column widths and/or prevent table rows from splitting across pages."""
+    operations: list[str] = []
+    for rule in rules:
+        table_idx = int(rule["table"])
+        if not 0 <= table_idx < len(doc.tables):
+            raise ValueError(f"Word 表格索引超出范围：{table_idx}")
+        table = doc.tables[table_idx]
+        col_widths = rule.get("column_widths_cm")
+        prevent_split = bool(rule.get("prevent_row_split"))
+        row_indices = rule.get("row_indices")
+        if not col_widths and not prevent_split:
+            raise ValueError("table_layouts 须指定 column_widths_cm 或 prevent_row_split")
+
+        parts = []
+        if col_widths is not None:
+            widths = [float(w) for w in col_widths]
+            col_count = len(table.columns)
+            if len(widths) != col_count or any(not 0.5 <= w <= 25.0 for w in widths):
+                raise ValueError(
+                    f"table:{table_idx} 列宽须为 {col_count} 个 0.5–25.0 cm 数值"
+                )
+            table.autofit = False
+            grid_cols = table._tbl.xpath("./w:tblGrid/w:gridCol")
+            for idx, w in enumerate(widths):
+                twips = int(round(w * 567))
+                if idx < len(grid_cols):
+                    grid_cols[idx].set(qn("w:w"), str(twips))
+                table.columns[idx].width = Cm(w)
+            for row in table.rows:
+                seen_tcs: set[int] = set()
+                for c_idx, cell in enumerate(row.cells):
+                    if id(cell._tc) in seen_tcs:
+                        continue
+                    seen_tcs.add(id(cell._tc))
+                    tc_pr = cell._tc.tcPr
+                    span = 1
+                    if tc_pr is not None:
+                        gs = tc_pr.find(qn("w:gridSpan"))
+                        if gs is not None and gs.get(qn("w:val")):
+                            span = int(gs.get(qn("w:val")))
+                    cell.width = Cm(sum(widths[c_idx : c_idx + span]))
+            parts.append("列宽 " + "/".join(f"{w:.1f}cm" for w in widths))
+
+        if prevent_split:
+            if row_indices is not None:
+                targets = sorted({int(r) for r in row_indices})
+                if any(r < 0 or r >= len(table.rows) for r in targets):
+                    raise ValueError(f"table:{table_idx} 行索引超出范围")
+            else:
+                targets = list(range(len(table.rows)))
+            for r_idx in targets:
+                tr_pr = table.rows[r_idx]._tr.get_or_add_trPr()
+                if tr_pr.find(qn("w:cantSplit")) is None:
+                    tr_pr.append(OxmlElement("w:cantSplit"))
+            parts.append(f"禁止跨页断行（{len(targets)} 行）")
+
+        operations.append(f"调整 table:{table_idx} 布局（{', '.join(parts)}）")
+    return operations
 
 
 def _shade_cell(cell, fill_hex: str) -> None:

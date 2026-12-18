@@ -217,3 +217,49 @@ class RowBatch(BaseModel):
         ):
             raise ValueError("行值须与列数一致且每行至少有一个值")
         return self
+
+
+class ImageAdjust(BaseModel):
+    address: str | None = Field(
+        default=None, description="目标段落或表格单元格地址（省略则调整文档中所有嵌入图片）"
+    )
+    image_index: int | None = Field(
+        default=None, ge=0, description="目标位置内第几张图片（从 0 起；省略则调整该位置全部图片）"
+    )
+    width_cm: float | None = Field(
+        default=None, gt=0.5, le=20.0, description="目标宽度（厘米，保持宽高比等比缩放）"
+    )
+    fit_cell: bool = Field(
+        default=False, description="若图片位于表格单元格内，自动缩放到单元格可用宽度以内避免越界"
+    )
+    alignment: Literal["left", "center", "right"] | None = Field(
+        default=None, description="图片所在段落的水平对齐方式"
+    )
+
+
+class TableLayoutRule(BaseModel):
+    table: int = Field(ge=0, description="Word 表格索引（0 起）")
+    column_widths_cm: list[float] | None = Field(
+        default=None, description="各列宽度（厘米，数量须等于表格列数）"
+    )
+    prevent_row_split: bool = Field(
+        default=False, description="禁止表格行跨页断开（设置 Word w:cantSplit）"
+    )
+    row_indices: list[int] | None = Field(
+        default=None, description="仅对指定 0-based 行设置防跨页断开；省略则作用于全表"
+    )
+
+
+class PageSetupRule(BaseModel):
+    sheet: str | None = Field(
+        default=None, description="目标工作表名（省略则作用于所有工作表）"
+    )
+    orientation: Literal["portrait", "landscape"] | None = Field(
+        default=None, description="页面方向：portrait 纵向 / landscape 横向"
+    )
+    fit_to_width: int | None = Field(
+        default=None, ge=0, le=20, description="缩放适应页宽（1 表示所有列缩到一页宽，0 表示不限）"
+    )
+    fit_to_height: int | None = Field(
+        default=None, ge=0, le=20, description="缩放适应页高（0 表示纵向自动分页）"
+    )

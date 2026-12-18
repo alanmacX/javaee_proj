@@ -54,8 +54,10 @@ SYSTEM_PROMPT = """你是 Folio，用户的本地个人文档助手。用简练�
   是用户指定的底稿）。Word 同段/同格重复空位按 word_slots 中的原始 slot_index（从 0 起）填写。
 - 无模板汇总用 generate_table（Excel 支持 summary_formulas 汇总公式行，Word 支持 sections 构建
   多章节报告）；结构化入库用 save_extraction；排版改写、跨格式转换与页面编排用 edit_document：
-  Word 支持局部替换、增删段、克隆/删表格行、复选框勾选（checkboxes）、原生修订（track_changes）、
-  多区域排版与嵌图；Excel 支持安全删行、重命名/复制工作表、数字格式、冻结窗格、自适应列宽与嵌图；
+  Word 支持局部替换、增删段、克隆/删表格行、调列宽与防跨页断行（table_layouts）、
+  复选框勾选（checkboxes）、原生修订（track_changes）、多区域排版、嵌图与原地调图（adjust_images）；
+  Excel 支持删行、改/复制工作表、数字格式、冻结窗格、自适应列宽、
+  打印方向与缩至一页（page_setup）与嵌图；
   PDF 支持删页、提取重排、旋转、AcroForm 表单填写及跨格式合并；传 export_pdf=true 可将 Word/Excel/
   图片导出定稿 PDF 并合并附件。跨格式批注用 annotate_document。
 

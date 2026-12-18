@@ -95,6 +95,7 @@ def edit_xlsx(
     freeze_panes: dict[str, str] | None = None,
     auto_fit: bool = False,
     images: list[dict] | None = None,
+    page_setup: list[dict] | None = None,
 ) -> tuple[list[str], int]:
     """Safely edit an Excel workbook copy while protecting headers and formulas."""
     operations: list[str] = []
@@ -188,6 +189,41 @@ def edit_xlsx(
 
         if images:
             operations.extend(embed_images_in_xlsx(book, list(images)))
+
+        for spec in page_setup or ():
+            target_name = spec.get("sheet")
+            if target_name is not None:
+                if target_name not in book.sheetnames:
+                    raise ValueError(f"不存在的工作表：{target_name}")
+                sheets = [book[target_name]]
+                label = f"「{target_name}」"
+            else:
+                sheets = list(book.worksheets)
+                label = "全部工作表"
+            orientation = spec.get("orientation")
+            fit_w = spec.get("fit_to_width")
+            fit_h = spec.get("fit_to_height")
+            if orientation is None and fit_w is None and fit_h is None:
+                raise ValueError("page_setup 须指定 orientation、fit_to_width 或 fit_to_height")
+            parts = []
+            for ws in sheets:
+                if orientation == "landscape":
+                    ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
+                elif orientation == "portrait":
+                    ws.page_setup.orientation = ws.ORIENTATION_PORTRAIT
+                if fit_w is not None or fit_h is not None:
+                    ws.sheet_properties.pageSetUpPr.fitToPage = True
+                    if fit_w is not None:
+                        ws.page_setup.fitToWidth = int(fit_w)
+                    if fit_h is not None:
+                        ws.page_setup.fitToHeight = int(fit_h)
+            if orientation:
+                parts.append("横向" if orientation == "landscape" else "纵向")
+            if fit_w is not None or fit_h is not None:
+                fw = fit_w if fit_w is not None else "-"
+                fh = fit_h if fit_h is not None else "-"
+                parts.append(f"缩放={fw}x{fh}")
+            operations.append(f"设置{label}打印页面（{', '.join(parts)}）")
 
         if not operations:
             raise ValueError("未指定任何有效的 Excel 修改操作")

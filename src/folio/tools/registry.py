@@ -7,9 +7,11 @@ from folio.tools.events import record_tool, validation_error
 from folio.tools.models import (
     AnnotationInput,
     CheckboxToggle,
+    ImageAdjust,
     ImageEmbed,
     MissingItem,
     NumberFormatRule,
+    PageSetupRule,
     Patch,
     ReplacementPair,
     RowBatch,
@@ -17,6 +19,7 @@ from folio.tools.models import (
     SheetRowDelete,
     StyleRule,
     SummaryRow,
+    TableLayoutRule,
     TableRowClone,
     TableRowDelete,
     TrackChange,
@@ -258,8 +261,10 @@ def register_tools(ops, actor: str):
         merge_document_ids: list[str] | None = None,
         delete_paragraphs: list[int] | None = None,
         images: list[ImageEmbed] | None = None,
+        adjust_images: list[ImageAdjust] | None = None,
         clone_rows: list[TableRowClone] | None = None,
         delete_table_rows: list[TableRowDelete] | None = None,
+        table_layouts: list[TableLayoutRule] | None = None,
         checkboxes: list[CheckboxToggle] | None = None,
         track_changes: list[TrackChange] | None = None,
         delete_rows: list[SheetRowDelete] | None = None,
@@ -268,15 +273,16 @@ def register_tools(ops, actor: str):
         number_formats: list[NumberFormatRule] | None = None,
         freeze_panes: dict[str, str] | None = None,
         auto_fit: bool = False,
+        page_setup: list[PageSetupRule] | None = None,
         export_pdf: bool = False,
     ) -> dict:
         """Publish an edited/converted copy (.docx/.xlsx/.md/.txt/.pdf/images) from instructions.
 
         Word (.docx): text replacements, insert/append/delete_paragraphs, clone_rows,
-        delete_table_rows, checkboxes (☐/☑), track_changes (native <w:del>/<w:ins>),
-        images (page screenshots or uploaded images), and typography/styles.
+        delete_table_rows, table_layouts (column widths, cantSplit), checkboxes (☐/☑),
+        track_changes, images, adjust_images (resize/fit_cell/align existing images), and styles.
         Excel (.xlsx): delete_rows (protects headers/formulas), rename_sheets, copy_sheets,
-        number_formats, freeze_panes, auto_fit, and images.
+        number_formats, freeze_panes, auto_fit, page_setup (landscape/fitToWidth), and images.
         PDF (.pdf): delete_pages, keep_pages (extract/reorder), rotate_pages (90/180/270),
         form_values (AcroForm fields), and merge_document_ids (.pdf/.docx/.xlsx/images).
         Set export_pdf=true on .docx/.xlsx/images to export a finished PDF (optionally merged
@@ -325,8 +331,10 @@ def register_tools(ops, actor: str):
                 merge_document_ids=merge_document_ids,
                 delete_paragraphs=delete_paragraphs,
                 images=images,
+                adjust_images=adjust_images,
                 clone_rows=clone_rows,
                 delete_table_rows=delete_table_rows,
+                table_layouts=table_layouts,
                 checkboxes=checkboxes,
                 track_changes=track_changes,
                 delete_rows=delete_rows,
@@ -335,6 +343,7 @@ def register_tools(ops, actor: str):
                 number_formats=number_formats,
                 freeze_panes=freeze_panes,
                 auto_fit=auto_fit,
+                page_setup=page_setup,
                 export_pdf=export_pdf,
             )
         )

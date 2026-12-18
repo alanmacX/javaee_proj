@@ -452,4 +452,77 @@ def test_exemplar_preview_dict_rich_table_and_cell_image_width_clamp(tmp_path):
     assert narrow_doc.inline_shapes[0].width <= Cm(4.65)
 
 
+def test_edit_document_layout_primitives_adjust_images_table_layout_and_page_setup(tmp_path):
+    from docx import Document as DocxDocument
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml.ns import qn
+    from docx.shared import Cm
+    from openpyxl import load_workbook
+    from PIL import Image
+
+    from folio.tools.models import ImageAdjust, PageSetupRule, TableLayoutRule
+
+    img_path = tmp_path / "shot.png"
+    Image.new("RGB", (600, 300), (40, 100, 180)).save(img_path, format="PNG")
+
+    docx_obj = DocxDocument()
+    tbl = docx_obj.add_table(rows=2, cols=2)
+    tbl.cell(0, 0).text = "项目"
+    tbl.cell(0, 1).text = "证明"
+    tbl.cell(1, 0).text = "截图"
+    tbl.cell(1, 1).width = Cm(6.0)
+    tbl.cell(1, 1).paragraphs[0].add_run().add_picture(str(img_path), width=Cm(10.0))
+    docx_buf = io.BytesIO()
+    docx_obj.save(docx_buf)
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "明细"
+    sheet["A1"] = "序号"
+    sheet["B1"] = "内容"
+    sheet["A2"] = 1
+    sheet["B2"] = "测试"
+    xlsx_buf = io.BytesIO()
+    book.save(xlsx_buf)
+
+    store = Store(tmp_path)
+    ws = store.create_workspace("layout")["id"]
+    doc_rec = store.add_document(ws, "form.docx", "template", docx_buf.getvalue())
+    xls_rec = store.add_document(ws, "sheet.xlsx", "template", xlsx_buf.getvalue())
+    task = store.create_task(ws, "微调格式", doc_rec["id"])
+    tools = DocumentTools(store, ws, task["id"])
+
+    edited_docx = tools.edit(
+        doc_rec["id"],
+        adjust_images=[
+            ImageAdjust(
+                address="table:0/row:1/cell:1",
+                image_index=0,
+                width_cm=9.0,
+                fit_cell=True,
+                alignment="center",
+            )
+        ],
+        table_layouts=[
+            TableLayoutRule(table=0, column_widths_cm=[4.0, 6.0], prevent_row_split=True)
+        ],
+    )
+    out_docx = DocxDocument(store.artifact(ws, edited_docx["artifact_id"])["path"])
+    assert out_docx.inline_shapes[0].width <= Cm(5.65)
+    assert out_docx.tables[0].cell(1, 1).paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.CENTER
+    assert out_docx.tables[0].rows[1]._tr.trPr.find(qn("w:cantSplit")) is not None
+
+    edited_xlsx = tools.edit(
+        xls_rec["id"],
+        page_setup=[PageSetupRule(orientation="landscape", fit_to_width=1, fit_to_height=0)],
+    )
+    out_book = load_workbook(store.artifact(ws, edited_xlsx["artifact_id"])["path"])
+    out_ws = out_book["明细"]
+    assert out_ws.page_setup.orientation == out_ws.ORIENTATION_LANDSCAPE
+    assert out_ws.sheet_properties.pageSetUpPr.fitToPage is True
+    assert out_ws.page_setup.fitToWidth == 1
+    assert out_ws.page_setup.fitToHeight == 0
+
+
+
 

@@ -153,11 +153,12 @@ def resolve_pdf_merges(
 
 def _has_docx_edits(
     pairs, paragraph, bold, alignment, append_paragraphs, styles, delete_paragraphs,
-    images, clone_rows, delete_table_rows, checkboxes, track_changes, options,
+    images, adjust_images, clone_rows, delete_table_rows, table_layouts, checkboxes,
+    track_changes, options,
 ) -> bool:
     return bool(
-        pairs or append_paragraphs or styles or delete_paragraphs or images
-        or clone_rows or delete_table_rows or checkboxes or track_changes
+        pairs or append_paragraphs or styles or delete_paragraphs or images or adjust_images
+        or clone_rows or delete_table_rows or table_layouts or checkboxes or track_changes
         or any(
             v is not None and v != ""
             for v in (paragraph, bold, alignment, *options.values())
@@ -166,11 +167,12 @@ def _has_docx_edits(
 
 
 def _has_xlsx_edits(
-    delete_rows, rename_sheets, copy_sheets, number_formats, freeze_panes, auto_fit, images
+    delete_rows, rename_sheets, copy_sheets, number_formats, freeze_panes,
+    auto_fit, images, page_setup,
 ) -> bool:
     return bool(
         delete_rows or rename_sheets or copy_sheets or number_formats
-        or freeze_panes or auto_fit or images
+        or freeze_panes or auto_fit or images or page_setup
     )
 
 
@@ -206,8 +208,10 @@ def apply_document_edit(
     opts = dict(options)
     rotate_pages = opts.pop("rotate_pages", None)
     form_values = opts.pop("form_values", None)
+    adjust_images = opts.pop("adjust_images", None)
     clone_rows = opts.pop("clone_rows", None)
     delete_table_rows = opts.pop("delete_table_rows", None)
+    table_layouts = opts.pop("table_layouts", None)
     checkboxes = opts.pop("checkboxes", None)
     track_changes = opts.pop("track_changes", None)
     delete_rows = opts.pop("delete_rows", None)
@@ -216,6 +220,7 @@ def apply_document_edit(
     number_formats = opts.pop("number_formats", None)
     freeze_panes = opts.pop("freeze_panes", None)
     auto_fit = bool(opts.pop("auto_fit", False))
+    page_setup = opts.pop("page_setup", None)
     options = opts
     suffix = source.suffix.lower()
     merge_paths = (
@@ -235,8 +240,8 @@ def apply_document_edit(
         try:
             if suffix == ".docx" and _has_docx_edits(
                 pairs, paragraph, bold, alignment, append_paragraphs, styles,
-                delete_paragraphs, images, clone_rows, delete_table_rows, checkboxes,
-                track_changes, options,
+                delete_paragraphs, images, adjust_images, clone_rows, delete_table_rows,
+                table_layouts, checkboxes, track_changes, options,
             ):
                 staged_path = output.with_suffix(".staged.docx")
                 ops, count, image_records = apply_document_edit(
@@ -248,8 +253,10 @@ def apply_document_edit(
                     export_pdf=False,
                     options={
                         **options,
+                        "adjust_images": adjust_images,
                         "clone_rows": clone_rows,
                         "delete_table_rows": delete_table_rows,
+                        "table_layouts": table_layouts,
                         "checkboxes": checkboxes,
                         "track_changes": track_changes,
                     },
@@ -257,7 +264,7 @@ def apply_document_edit(
                 source_for_pdf = staged_path
             elif suffix == ".xlsx" and _has_xlsx_edits(
                 delete_rows, rename_sheets, copy_sheets, number_formats,
-                freeze_panes, auto_fit, images,
+                freeze_panes, auto_fit, images, page_setup,
             ):
                 staged_path = output.with_suffix(".staged.xlsx")
                 ops, count, image_records = apply_document_edit(
@@ -273,6 +280,7 @@ def apply_document_edit(
                         "number_formats": number_formats,
                         "freeze_panes": freeze_panes,
                         "auto_fit": auto_fit,
+                        "page_setup": page_setup,
                     },
                 )
                 source_for_pdf = staged_path
@@ -288,10 +296,10 @@ def apply_document_edit(
 
     if suffix == ".pdf":
         if (
-            pairs or styles or append_paragraphs or images or delete_paragraphs
-            or clone_rows or delete_table_rows or checkboxes or track_changes
+            pairs or styles or append_paragraphs or images or adjust_images or delete_paragraphs
+            or clone_rows or delete_table_rows or table_layouts or checkboxes or track_changes
             or delete_rows or rename_sheets or copy_sheets or number_formats
-            or freeze_panes or auto_fit
+            or freeze_panes or auto_fit or page_setup
             or any(
                 v is not None and v != "" for v in (paragraph, bold, alignment, *options.values())
             )
@@ -310,7 +318,7 @@ def apply_document_edit(
         if (
             delete_pages or keep_pages is not None or rotate_pages or form_values
             or merge_document_ids or delete_rows or rename_sheets or copy_sheets
-            or number_formats or freeze_panes or auto_fit
+            or number_formats or freeze_panes or auto_fit or page_setup
         ):
             raise ValueError(
                 "Word 文档不支持 PDF/Excel 专属参数（如需转 PDF 并合并请传 export_pdf=true）"
@@ -323,8 +331,10 @@ def apply_document_edit(
         operations, count = edit_docx(
             source, output, pairs, paragraph=paragraph, bold=bold, alignment=alignment,
             append_paragraphs=append_paragraphs, delete_paragraphs=delete_paragraphs,
-            images=image_specs, clone_rows=_dump_list(clone_rows),
+            images=image_specs, adjust_images=_dump_list(adjust_images),
+            clone_rows=_dump_list(clone_rows),
             delete_table_rows_spec=_dump_list(delete_table_rows),
+            table_layouts=_dump_list(table_layouts),
             checkboxes=_dump_list(checkboxes), track_changes=_dump_list(track_changes),
             styles=styles, **options,
         )
@@ -332,8 +342,8 @@ def apply_document_edit(
 
     if suffix == ".xlsx":
         if (
-            pairs or styles or append_paragraphs or delete_paragraphs
-            or clone_rows or delete_table_rows or checkboxes or track_changes
+            pairs or styles or append_paragraphs or delete_paragraphs or adjust_images
+            or clone_rows or delete_table_rows or table_layouts or checkboxes or track_changes
             or delete_pages or keep_pages is not None or rotate_pages or form_values
             or merge_document_ids
             or any(
@@ -342,7 +352,7 @@ def apply_document_edit(
         ):
             raise ValueError(
                 "Excel 支持 delete_rows、rename_sheets、copy_sheets、number_formats、"
-                "freeze_panes、auto_fit、images 与 export_pdf"
+                "freeze_panes、auto_fit、page_setup、images 与 export_pdf"
             )
         image_specs, image_records = (
             resolve_image_embeds(store, workspace, images, target_id=document_id)
@@ -353,7 +363,7 @@ def apply_document_edit(
             source, output, delete_rows=_dump_list(delete_rows),
             rename_sheets=rename_sheets, copy_sheets=_dump_list(copy_sheets),
             number_formats=_dump_list(number_formats), freeze_panes=freeze_panes,
-            auto_fit=auto_fit, images=image_specs,
+            auto_fit=auto_fit, images=image_specs, page_setup=_dump_list(page_setup),
         )
         return operations, count, image_records
 
@@ -364,9 +374,10 @@ def apply_document_edit(
 
     if (
         styles or delete_pages or keep_pages is not None or rotate_pages or form_values
-        or merge_document_ids or images or delete_paragraphs or clone_rows or delete_table_rows
-        or checkboxes or track_changes or delete_rows or rename_sheets or copy_sheets
-        or number_formats or freeze_panes or auto_fit
+        or merge_document_ids or images or adjust_images or delete_paragraphs or clone_rows
+        or delete_table_rows or table_layouts or checkboxes or track_changes or delete_rows
+        or rename_sheets or copy_sheets or number_formats or freeze_panes or auto_fit
+        or page_setup
         or any(v is not None and v != "" for v in (paragraph, bold, alignment, *options.values()))
     ):
         raise ValueError("纯文本文件支持文字替换和文末追加")

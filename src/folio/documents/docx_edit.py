@@ -4,13 +4,18 @@ from docx import Document
 from docx.text.paragraph import Paragraph
 
 from folio.documents.docx_advanced import (
+    apply_table_layout,
     apply_track_changes,
     clone_table_rows,
     delete_table_rows,
     toggle_checkboxes,
     verify_track_changes,
 )
-from folio.documents.docx_media import embed_images_in_docx, verify_embedded_images
+from folio.documents.docx_media import (
+    adjust_images_in_docx,
+    embed_images_in_docx,
+    verify_embedded_images,
+)
 from folio.documents.docx_read import target_text, word_targets
 from folio.documents.word_text import apply_paragraph_style, replace_text
 
@@ -153,8 +158,10 @@ def edit_docx(
     insert_text="",
     delete_paragraphs=None,
     images=None,
+    adjust_images=None,
     clone_rows=None,
     delete_table_rows_spec=None,
+    table_layouts=None,
     checkboxes=None,
     track_changes=None,
     styles=None,
@@ -236,6 +243,12 @@ def edit_docx(
     initial_shapes = len(book.inline_shapes)
     if images:
         operations.extend(embed_images_in_docx(book, list(images)))
+
+    if adjust_images:
+        operations.extend(adjust_images_in_docx(book, list(adjust_images)))
+
+    if table_layouts:
+        operations.extend(apply_table_layout(book, list(table_layouts)))
 
     if checkboxes:
         operations.extend(toggle_checkboxes(book, list(checkboxes)))
