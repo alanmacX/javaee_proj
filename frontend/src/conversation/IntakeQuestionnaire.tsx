@@ -182,3 +182,127 @@ export function IntakeQuestionnaire({
     </form>
   );
 }
+
+const SESSION_PROFILE_FIELDS: { label: string; category: string; placeholder: string }[] = [
+  { label: "姓名", category: "个人身份", placeholder: "如：张三" },
+  { label: "学号 / 工号", category: "个人身份", placeholder: "如：202306010118" },
+  { label: "学院 / 单位", category: "个人身份", placeholder: "如：计算机科学与技术学院" },
+  { label: "专业 / 班级", category: "个人身份", placeholder: "如：软件工程 2301 班" },
+  { label: "联系电话", category: "联系方式", placeholder: "如：13857102345" },
+  { label: "电子邮箱", category: "联系方式", placeholder: "如：name@example.edu.cn" },
+];
+
+export function SessionIntakeCard({
+  scope,
+  memoriesEmpty,
+  onSavedMemories,
+}: {
+  scope: WorkspaceScope;
+  memoriesEmpty: boolean;
+  onSavedMemories: () => void;
+}) {
+  const [dismissed, setDismissed] = useState(false);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  if (!memoriesEmpty || dismissed) return null;
+
+  const filled = SESSION_PROFILE_FIELDS.filter(
+    (field) => (values[field.label] ?? "").trim().length > 0,
+  );
+
+  async function handleSave(event: FormEvent) {
+    event.preventDefault();
+    if (saving || scope.signal.aborted) return;
+    if (!filled.length) {
+      setError("请至少填写一项后再保存，或先跳过。");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      for (const field of filled) {
+        const value = values[field.label].trim();
+        await workspaceRequest(
+          scope,
+          "/memories",
+          json("PUT", { label: field.label, value, category: field.category }),
+        );
+      }
+      if (scope.signal.aborted) return;
+      onSavedMemories();
+      setDismissed(true);
+    } catch (reason) {
+      if (!scope.signal.aborted) {
+        setError(reason instanceof Error ? reason.message : "保存失败，请重试");
+      }
+    } finally {
+      if (!scope.signal.aborted) setSaving(false);
+    }
+  }
+
+  return (
+    <form
+      className="intake-card"
+      onSubmit={(event) => void handleSave(event)}
+      aria-label="首次填写常用信息"
+    >
+      <div className="intake-header">
+        <div className="intake-title">
+          <ClipboardList className="icon-md" />
+          <div>
+            <strong>常用信息还是空的，先填一下常用资料？</strong>
+            <p>填完后后续填表和写文书可直接引用，不用每轮重复翻找；也可先跳过直接开始。</p>
+          </div>
+        </div>
+      </div>
+      <div className="intake-fields-grid">
+        {SESSION_PROFILE_FIELDS.map((field) => (
+          <label className="intake-field" key={field.label}>
+            <span>{field.label}</span>
+            <input
+              type="text"
+              disabled={saving}
+              placeholder={field.placeholder}
+              value={values[field.label] ?? ""}
+              onChange={(event) => {
+                setError("");
+                setValues((prev) => ({ ...prev, [field.label]: event.target.value }));
+              }}
+            />
+          </label>
+        ))}
+      </div>
+      <div className="intake-footer">
+        <div className="intake-actions">
+          <button
+            type="button"
+            className="secondary"
+            disabled={saving}
+            onClick={() => setDismissed(true)}
+          >
+            跳过
+          </button>
+          <button
+            type="submit"
+            className="primary"
+            disabled={saving || !filled.length}
+          >
+            {saving ? (
+              <LoaderCircle className="spin icon-sm" />
+            ) : (
+              <CheckCircle2 className="icon-sm" />
+            )}
+            保存到常用信息
+          </button>
+        </div>
+      </div>
+      {error && (
+        <p className="inline-error" role="alert">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}

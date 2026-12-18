@@ -101,6 +101,11 @@ export function ConversationPage({
           </>
         ) : (
           <Desk
+            scope={scope}
+            memoriesEmpty={memories.length === 0}
+            onSavedMemories={() => {
+              void resources.refresh();
+            }}
             templates={templates}
             sources={sources}
             uploading={uploading}

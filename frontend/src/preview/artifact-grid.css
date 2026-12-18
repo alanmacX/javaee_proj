@@ -524,6 +524,12 @@ th.artifact-grid-cell {
 
 .artifact-grid-cell[data-pending] {
   background: var(--material-artifact-grid-pending);
+  box-shadow: var(--elevation-artifact-grid-pending);
+}
+
+.artifact-grid-cell[data-reviewable]:not([data-pending]) {
+  background: var(--material-artifact-grid-reviewed);
+  box-shadow: var(--elevation-artifact-grid-reviewed);
 }
 
 .artifact-grid-cell[data-unsaved] {

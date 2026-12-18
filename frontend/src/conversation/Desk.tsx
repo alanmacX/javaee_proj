@@ -5,8 +5,13 @@ import type { Doc } from "../api";
 import { DocBadge } from "../library/documentLabels";
 import type { OpenPreview } from "../preview/usePreview";
 import type { Page } from "../workspace/NavigationRail";
+import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
+import { SessionIntakeCard } from "./IntakeQuestionnaire";
 
 type DeskProps = {
+  scope: WorkspaceScope;
+  memoriesEmpty: boolean;
+  onSavedMemories: () => void;
   templates: Doc[];
   sources: Doc[];
   uploading: boolean;
@@ -22,6 +27,9 @@ type DeskProps = {
 };
 
 export function Desk({
+  scope,
+  memoriesEmpty,
+  onSavedMemories,
   templates,
   sources,
   uploading,
@@ -75,6 +83,11 @@ export function Desk({
       onDragLeave={() => setDragging(false)}
       onDrop={onDrop}
     >
+      <SessionIntakeCard
+        scope={scope}
+        memoriesEmpty={memoriesEmpty}
+        onSavedMemories={onSavedMemories}
+      />
       <section
         className="desk-panel desk-library desk-suggest-only"
         aria-labelledby="desk-suggest-title"

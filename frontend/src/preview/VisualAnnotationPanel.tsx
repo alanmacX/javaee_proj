@@ -39,17 +39,34 @@ const COLOR_OPTIONS: { value: AnnotationColor; label: string }[] = [
 ];
 
 function popoverPosition(bbox: AnnotationBBox) {
-  const openLeft = bbox.x + bbox.w > 0.56;
-  const topPct = Math.min(Math.max(bbox.y, 0.02), 0.62) * 100;
-  return openLeft
-    ? {
-        top: `${topPct}%`,
-        right: `${Math.max(2, (1 - bbox.x) * 100 + 1.5)}%`,
-      }
-    : {
-        top: `${topPct}%`,
-        left: `${Math.min(72, (bbox.x + bbox.w) * 100 + 1.5)}%`,
-      };
+  const rightSpace = 1 - (bbox.x + bbox.w);
+  const leftSpace = bbox.x;
+  const bottomSpace = 1 - (bbox.y + bbox.h);
+  const clampedTop = Math.min(Math.max(bbox.y, 0.02), 0.56) * 100;
+
+  if (rightSpace >= 0.42) {
+    return {
+      top: `${clampedTop}%`,
+      left: `${(bbox.x + bbox.w) * 100 + 1.2}%`,
+    };
+  }
+  if (leftSpace >= 0.42) {
+    return {
+      top: `${clampedTop}%`,
+      right: `${(1 - bbox.x) * 100 + 1.2}%`,
+    };
+  }
+  const leftAlign = `${Math.min(Math.max(bbox.x * 100, 3), 48)}%`;
+  if (bottomSpace >= 0.3) {
+    return {
+      top: `${Math.min(68, (bbox.y + bbox.h) * 100 + 1.5)}%`,
+      left: leftAlign,
+    };
+  }
+  return {
+    bottom: `${Math.min(68, (1 - bbox.y) * 100 + 1.5)}%`,
+    left: leftAlign,
+  };
 }
 
 export function RenderedPagesView({

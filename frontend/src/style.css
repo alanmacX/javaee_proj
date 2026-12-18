@@ -5089,6 +5089,11 @@ body {
   grid-template-columns: repeat(auto-fit, minmax(var(--layout-memory-min), 1fr));
   gap: var(--space-3);
 }
+.intake-fields-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--space-46), 1fr));
+  gap: var(--space-3);
+}
 .intake-field {
   display: grid;
   gap: var(--space-1);
