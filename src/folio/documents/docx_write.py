@@ -300,7 +300,10 @@ def docx_editable_cells(source, original, previous, generated, addresses):
     )
     editable = {}
     for address in addresses:
-        entries = revisions.candidates(address)
+        try:
+            entries = revisions.candidates(address)
+        except ValueError:
+            continue
         choices = entries or [None]
         slots = []
         for entry in choices:

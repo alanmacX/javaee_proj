@@ -331,6 +331,8 @@ def generate_rich_docx(
     set_east_asia_font(title_run, "黑体")
 
     for block in sections:
+        if not isinstance(block, dict):
+            raise ValueError("Word 章节块须为对象")
         if heading := str(block.get("heading") or "").strip():
             level = max(1, min(3, int(block.get("level") or 1)))
             hp = doc.add_heading(level=level)
@@ -348,6 +350,8 @@ def generate_rich_docx(
             br.font.size = Pt(12)
             set_east_asia_font(br, "宋体")
         if tbl_spec := block.get("table"):
+            if not isinstance(tbl_spec, dict):
+                raise ValueError("Word 表格块须为对象")
             cols = [str(c) for c in tbl_spec.get("columns") or []]
             rows = list(tbl_spec.get("rows") or [])
             if not cols:
@@ -365,8 +369,13 @@ def generate_rich_docx(
                 run.font.size = Pt(10.5)
                 set_east_asia_font(run, "黑体")
             for r_idx, row_vals in enumerate(rows, start=1):
+                if not isinstance(row_vals, (list, tuple, dict)):
+                    raise ValueError("Word 表格行须为列表或对象")
                 for c_idx in range(len(cols)):
-                    val = row_vals[c_idx] if c_idx < len(row_vals) else ""
+                    if isinstance(row_vals, dict):
+                        val = row_vals.get(cols[c_idx], "")
+                    else:
+                        val = row_vals[c_idx] if c_idx < len(row_vals) else ""
                     cell = table.rows[r_idx].cells[c_idx]
                     run = cell.paragraphs[0].add_run("" if val is None else str(val))
                     run.font.size = Pt(10.5)

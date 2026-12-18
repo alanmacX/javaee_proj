@@ -95,7 +95,9 @@ def _grid_cells(grids):
 def _preview_edits(store, workspace, path, report, grids, previous, generated):
     cells = _grid_cells(grids)
     missing = _missing_cells(path, grids, report)
-    original = _original_template(store, workspace, report, path)
+    original = (
+        None if report.get("exemplar_mode") else _original_template(store, workspace, report, path)
+    )
     editable_cells = xlsx_editable_cells if path.suffix.lower() == ".xlsx" else docx_editable_cells
     candidates = cells.keys() | missing.values()
     editable = editable_cells(path, original, previous, generated, candidates)
@@ -249,7 +251,11 @@ def edit_artifact(store: Store, workspace: str, artifact_id: str, edits, resolve
                 output,
                 edits,
                 (),
-                original=_original_template(store, workspace, report, path),
+                original=(
+                    None
+                    if report.get("exemplar_mode")
+                    else _original_template(store, workspace, report, path)
+                ),
                 revisions=previous,
                 generated=report.get("kind") == "generated_table",
             )

@@ -81,6 +81,11 @@ def embed_images_in_docx(
                 cap_run.add_break()
                 cap_run.add_text(caption)
         else:
+            cell_width = getattr(item, "width", None)
+            if cell_width:
+                max_cell_cm = float(cell_width) / 360_000.0 - 0.4
+                if max_cell_cm >= 2.0:
+                    width_cm = min(width_cm, max_cell_cm)
             if replace_placeholder:
                 replaced = sum(
                     replace_text(p, replace_placeholder, "")

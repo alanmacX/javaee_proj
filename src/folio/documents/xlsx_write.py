@@ -298,7 +298,10 @@ def xlsx_editable_cells(source, original, previous, generated, addresses):
                 continue
             original_cell = revisions.original_cell(sheet, row, col)
             template_text = _cell_text(original_cell) if original_cell is not None else None
-            entries = revision_candidates(previous, address, template_text)
+            try:
+                entries = revision_candidates(previous, address, template_text)
+            except ValueError:
+                continue
             choices = entries or [None]
             slots = []
             for entry in choices:

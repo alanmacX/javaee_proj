@@ -367,3 +367,89 @@ def test_streaming_reasoning_deltas_coalesced_and_redacted(tmp_path):
         assert full_events == []
 
 
+def test_exemplar_preview_dict_rich_table_and_cell_image_width_clamp(tmp_path):
+    from docx import Document as DocxDocument
+    from docx.shared import Cm
+    from PIL import Image
+
+    from folio.documents.docx_advanced import generate_rich_docx
+    from folio.documents.docx_media import embed_images_in_docx
+    from folio.services.artifacts import read_artifact
+
+    book = Workbook()
+    ws_sheet = book.active
+    ws_sheet.title = "明细"
+    ws_sheet["A1"] = "项目"
+    ws_sheet["B1"] = "金额"
+    ws_sheet["A2"] = "去年比赛"
+    ws_sheet["B2"] = 100
+    xlsx_buf = io.BytesIO()
+    book.save(xlsx_buf)
+
+    store = Store(tmp_path)
+    ws = store.create_workspace("test")["id"]
+    src = store.add_document(ws, "src.md", "source", "项目：今年比赛，金额：200".encode())
+    tpl = store.add_document(ws, "exemplar.xlsx", "template", xlsx_buf.getvalue())
+    task = store.create_task(ws, "克隆", tpl["id"])
+    tools = DocumentTools(store, ws, task["id"])
+    filled = tools.fill(
+        tpl["id"],
+        exemplar_mode=True,
+        patches=[
+            Patch(
+                address="明细!A2",
+                value="今年比赛",
+                sources=[
+                    Citation(
+                        document_id=src["id"],
+                        address="line:0/offset:0",
+                        quote="项目：今年比赛",
+                    )
+                ],
+            ),
+            Patch(
+                address="明细!B2",
+                value=200,
+                data_type="number",
+                sources=[
+                    Citation(
+                        document_id=src["id"],
+                        address="line:0/offset:0",
+                        quote="金额：200",
+                    )
+                ],
+            ),
+        ],
+    )
+    preview = read_artifact(store, ws, filled["artifact_id"], 0, 60)
+    assert preview["grids"]
+
+    rich_out = tmp_path / "rich.docx"
+    generate_rich_docx(
+        rich_out,
+        title="报账说明",
+        sections=[
+            {
+                "heading": "清单",
+                "table": {
+                    "columns": ["名称", "金额"],
+                    "rows": [{"名称": "专利代理费", "金额": 3200}],
+                },
+            }
+        ],
+    )
+    assert "专利代理费" in DocxDocument(rich_out).tables[0].cell(1, 0).text
+
+    img_path = tmp_path / "pic.png"
+    Image.new("RGB", (400, 200), (20, 60, 120)).save(img_path, format="PNG")
+    narrow_doc = DocxDocument()
+    tbl = narrow_doc.add_table(rows=1, cols=1)
+    tbl.cell(0, 0).width = Cm(5.0)
+    embed_images_in_docx(
+        narrow_doc,
+        [{"image_path": str(img_path), "address": "table:0/row:0/cell:0", "width_cm": 16.0}],
+    )
+    assert narrow_doc.inline_shapes[0].width <= Cm(4.65)
+
+
+
