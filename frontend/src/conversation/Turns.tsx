@@ -12,7 +12,23 @@ import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import { IntakeQuestionnaire } from "./IntakeQuestionnaire";
 import { MemoryDecisionCard } from "./TaskDecisions";
 import { TaskActivity } from "./TaskActivity";
+import { ThinkingPanel } from "./ThinkingPanel";
 import { running, type TaskEventHistory } from "./taskEvents";
+
+function visibleTurnArtifacts(artifacts?: Artifact[]): Artifact[] {
+  if (!artifacts?.length) return [];
+  const latestByGroup = new Map<string, Artifact>();
+  for (const artifact of artifacts) {
+    const sourceId = artifact.report?.document_id ?? artifact.report?.template_id;
+    const ext = artifact.name.includes(".")
+      ? artifact.name.split(".").pop()!.toLowerCase()
+      : "";
+    const key = sourceId ? `${sourceId}:${ext}` : artifact.id;
+    latestByGroup.delete(key);
+    latestByGroup.set(key, artifact);
+  }
+  return [...latestByGroup.values()];
+}
 
 function formatDuration(ms?: number | null) {
   if (!ms || ms <= 0) return "";
@@ -139,6 +155,12 @@ export function Turns({
                 {taskStatusLabel(task, stopping)}
               </span>
             </div>
+            <ThinkingPanel
+              task={task}
+              scope={scope}
+              live={eventHistory[task.id]}
+              running={taskRunning}
+            />
             <TaskActivity
               task={task}
               scope={scope}
@@ -193,7 +215,7 @@ export function Turns({
                 decide={(approved) => decide(task.id, "memory", item.id, approved)}
               />
             ))}
-            {task.artifacts?.map((artifact) => {
+            {visibleTurnArtifacts(task.artifacts).map((artifact) => {
               const original = documents.find(({ id }) =>
                 id === (artifact.report.document_id ?? artifact.report.template_id),
               );

@@ -356,6 +356,7 @@
   --layout-artifact-grid-label: var(--space-46);
   --layout-artifact-grid-height: min(420px, 48vh);
   --layout-artifact-grid-sources: min(160px, 26vh);
+  --layout-thinking-max: 220px;
   --artifact-grid-value-lines: 3;
   --layout-artifact-preview-height: min(640px, var(--layout-sheet-height));
   --material-artifact-grid-header: #e7e9ec;

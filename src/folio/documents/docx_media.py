@@ -28,6 +28,7 @@ def embed_images_in_docx(
         return []
     targets = dict(word_targets(doc))
     operations: list[str] = []
+    cleared_placeholders: set[tuple[str, str]] = set()
     for spec in specs:
         image_path = Path(spec["image_path"])
         if not image_path.is_file():
@@ -68,7 +69,9 @@ def embed_images_in_docx(
         if isinstance(item, Paragraph):
             if replace_placeholder:
                 replaced = replace_text(item, replace_placeholder, "")
-                if replaced == 0:
+                if replaced > 0:
+                    cleared_placeholders.add((addr, replace_placeholder))
+                elif (addr, replace_placeholder) not in cleared_placeholders:
                     raise ValueError(f"未在目标段落找到占位标记「{replace_placeholder}」：{addr}")
             if page_break_before:
                 item.paragraph_format.page_break_before = True
@@ -84,7 +87,9 @@ def embed_images_in_docx(
                     for p in item.paragraphs
                     if replace_placeholder in p.text
                 )
-                if replaced == 0:
+                if replaced > 0:
+                    cleared_placeholders.add((addr, replace_placeholder))
+                elif (addr, replace_placeholder) not in cleared_placeholders:
                     raise ValueError(f"未在目标单元格找到占位标记「{replace_placeholder}」：{addr}")
             empty_p = next(
                 (

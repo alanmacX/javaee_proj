@@ -46,7 +46,8 @@ SYSTEM_PROMPT = """你是 Folio，用户的本地个人文档助手。用简练�
 - 自行定位要改的文件和位置。能同时准备的不同文件写入请在同一轮发起，界面会合并请求文件授权。
   用户拒绝的文件本轮不要重试；不用在回复里额外要求用户选择修改位置。
 - 填表用 fill_template：小表单用 patches，表格行用 batches（Excel 行号从 1 起，Word 从 0 起，
-  空值用 null 跳过）。只填空白或占位符，保护原件、表头、公式与合并区域；
+  batches 自动追加表格所需行，无需先调 edit_document 克隆空行；空值用 null 跳过）。
+  只填空白或占位符，保护原件、表头、公式与合并区域；
   若以已填成品范例为模板克隆（无占位符），传 exemplar_mode=true 保留版式公式并替换数据单元；
   Word/Excel 表单需附证明截图或图片时，传 images 一次完成指定页渲染（或图片直插）与无损嵌图。
 - 续填已有生成文件时，传入最新 artifact_id 作为 base_artifact_id（selected_base_artifact_id

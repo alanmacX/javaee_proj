@@ -18,7 +18,7 @@ from folio.services.task_completion import (
     complete_task,
     retry_busy,
 )
-from folio.services.trace import provider_public_summary
+from folio.services.trace import model_reasoning_text, provider_public_summary
 from folio.storage.checkpoints import begin_turn
 from folio.storage.tasks import task_request_fingerprint
 from folio.store import Store
@@ -258,6 +258,10 @@ def _execute_task(store, task, settings, model, cancellation, connection, *, res
                         if message.type == "ai":
                             if usage := _message_usage(message):
                                 store.event(workspace, task_id, "usage", usage)
+                            if not namespace and (
+                                reasoning := model_reasoning_text(message, settings)
+                            ):
+                                store.event(workspace, task_id, "reasoning", {"text": reasoning})
                             if not namespace and (
                                 summary := provider_public_summary(message, settings)
                             ):

@@ -251,3 +251,69 @@ def test_confirmed_memories_context_includes_direct_citation_fields(tmp_path):
         system_prompt = "\n".join(model.system_inputs[-1])
         assert '"address": "line:0/offset:0"' in system_prompt
         assert '"quote": "学号：2024001"' in system_prompt
+
+
+def test_fill_docx_multiple_images_same_placeholder_and_document_edit_base(tmp_path):
+    from docx import Document as DocxDocument
+    from PIL import Image
+
+    from folio.services.trace import model_reasoning_text
+    from folio.tools.models import ImageEmbed
+
+    msg = SimpleNamespace(additional_kwargs={"reasoning_content": "  检查 key=sk-secret  "})
+    assert model_reasoning_text(msg, Settings(api_key="sk-secret")) == "检查 key=[密钥已隐藏]"
+
+    doc = DocxDocument()
+    tbl = doc.add_table(rows=2, cols=2)
+    tbl.cell(0, 0).text = "姓名"
+    tbl.cell(0, 1).text = "{{姓名}}"
+    tbl.cell(1, 0).text = "截图"
+    tbl.cell(1, 1).text = "{{截图}}"
+    buf = io.BytesIO()
+    doc.save(buf)
+
+    img_buf = io.BytesIO()
+    Image.new("RGB", (20, 20), (10, 80, 160)).save(img_buf, format="PNG")
+
+    store = Store(tmp_path)
+    ws = store.create_workspace("test")["id"]
+    source = store.add_document(ws, "info.md", "source", "姓名：王五".encode())
+    img1 = store.add_document(ws, "p1.png", "source", img_buf.getvalue())
+    img2 = store.add_document(ws, "p2.png", "source", img_buf.getvalue())
+    form = store.add_document(ws, "form.docx", "template", buf.getvalue())
+    task = store.create_task(ws, "填表", form["id"])
+    tools = DocumentTools(store, ws, task["id"])
+
+    edited = tools.edit(form["id"], append_paragraphs=["补充说明"])
+    filled = tools.fill(
+        form["id"],
+        base_artifact_id=edited["artifact_id"],
+        patches=[
+            Patch(
+                address="table:0/row:0/cell:1",
+                value="王五",
+                sources=[
+                    Citation(
+                        document_id=source["id"],
+                        address="line:0/offset:0",
+                        quote="姓名：王五",
+                    )
+                ],
+            )
+        ],
+        images=[
+            ImageEmbed(
+                source_document_id=img1["id"],
+                address="table:0/row:1/cell:1",
+                replace_placeholder="{{截图}}",
+            ),
+            ImageEmbed(
+                source_document_id=img2["id"],
+                address="table:0/row:1/cell:1",
+                replace_placeholder="{{截图}}",
+            ),
+        ],
+    )
+    assert filled["artifact_id"]
+    assert filled["report"]["base_artifact_id"] == edited["artifact_id"]
+

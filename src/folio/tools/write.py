@@ -126,8 +126,8 @@ class WriteOperations:
             source = Path(base["path"])
             if (
                 source.suffix != original.suffix
-                or prior.get("kind") != "template_fill"
-                or prior.get("template_id") != template_id
+                or prior.get("kind") not in {"template_fill", "document_edit"}
+                or (prior.get("template_id") or prior.get("document_id")) != template_id
             ):
                 raise DocumentValidationError(
                     "wrong_base_artifact", ["base_artifact_id"],

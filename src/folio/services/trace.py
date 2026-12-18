@@ -72,3 +72,14 @@ def provider_public_summary(message, settings):
         "source": "provider_public_summary",
         "provider": urlsplit(settings.base_url).hostname or "模型服务",
     }
+
+
+def model_reasoning_text(message, settings) -> str | None:
+    """Extract redacted model reasoning_content for the collapsible ThinkingPanel."""
+    reasoning = (getattr(message, "additional_kwargs", None) or {}).get("reasoning_content")
+    if not isinstance(reasoning, str) or not reasoning.strip():
+        return None
+    text = reasoning.strip()
+    if settings.api_key:
+        text = text.replace(settings.api_key, "[密钥已隐藏]")
+    return text[:12000]
