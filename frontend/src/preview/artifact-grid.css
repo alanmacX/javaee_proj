@@ -29,6 +29,12 @@
   margin-inline: var(--space-4);
 }
 
+.artifact-version-header.compact {
+  inline-size: 100%;
+  max-inline-size: 100%;
+  margin: var(--space-1) 0 0;
+}
+
 .artifact-version-bar {
   display: flex;
   flex-wrap: wrap;
@@ -42,11 +48,12 @@
   align-items: center;
   gap: var(--space-1);
   min-block-size: var(--control-sm);
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-md);
+  padding: 0 var(--space-2);
+  border: var(--stroke-width) solid var(--stroke-divider);
+  border-radius: var(--radius-full);
   background: var(--material-sheet-field);
   color: var(--color-label-secondary);
-  font-size: var(--font-label);
+  font-size: var(--font-caption);
   font-weight: var(--weight-medium);
 }
 

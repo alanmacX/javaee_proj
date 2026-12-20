@@ -115,7 +115,7 @@ export function RenderedPagesView({
     cy: number;
   } | null>(null);
   const [draftText, setDraftText] = useState("");
-  const [draftColor, setDraftColor] = useState<AnnotationColor>("rose");
+  const [draftColor] = useState<AnnotationColor>("rose");
   const [busy, setBusy] = useState(false);
   const [exported, setExported] = useState<AnnotationExportResult | null>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
@@ -325,7 +325,6 @@ export function RenderedPagesView({
   const pageItems = items
     .map((item, idx) => ({ item, idx: idx + 1 }))
     .filter(({ item }) => (item.page ?? 1) === active.page);
-  const selectedEntry = pageItems.find(({ item }) => item.id === selectedId);
 
   const liveRect = dragState
     ? {
@@ -382,7 +381,7 @@ export function RenderedPagesView({
             }}
           >
             <SquareDashedMousePointer className="icon-sm" />
-            {drawMode ? "退出框选" : "框选批注"}
+            批注
           </button>
           {openItems.length > 0 && onRunAnnotations && (
             <button
@@ -410,11 +409,6 @@ export function RenderedPagesView({
         </div>
       </div>
 
-      {drawMode && !draftBox && (
-        <p className="annotation-hint" role="status">
-          按住鼠标左键在下方页面任意区域拖拽框选，松手后在旁侧填写修改意见。
-        </p>
-      )}
       {error && (
         <p role="alert" className="inline-error">
           {error}
@@ -446,10 +440,11 @@ export function RenderedPagesView({
             {pageItems.map(({ item, idx }) => {
               const bbox = item.bbox ?? { x: 0.04, y: 0.04 + ((idx - 1) % 5) * 0.08, w: 0.24, h: 0.06 };
               const selected = selectedId === item.id;
+              const chipRight = bbox.x > 0.56;
+              const chipAbove = bbox.y + bbox.h > 0.78;
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
                   className={`annotation-box${selected ? " selected" : ""}`}
                   data-color={item.color}
                   data-status={item.status}
@@ -459,6 +454,7 @@ export function RenderedPagesView({
                     width: `${bbox.w * 100}%`,
                     height: `${bbox.h * 100}%`,
                   }}
+                  role="group"
                   aria-label={`批注 #${idx}：${item.content}`}
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={() => {
@@ -466,8 +462,54 @@ export function RenderedPagesView({
                     setSelectedId(selected ? null : item.id);
                   }}
                 >
-                  <span className="annotation-badge">#{idx}</span>
-                </button>
+                  <div
+                    className={`annotation-box-chip${chipRight ? " chip-right" : ""}${chipAbove ? " chip-above" : ""}${selected ? " expanded" : ""}`}
+                  >
+                    <span className="annotation-box-chip-index">#{idx}</span>
+                    <span className="annotation-box-chip-text">{item.content}</span>
+                    <span
+                      className="annotation-box-chip-actions"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {onRunAnnotations && item.status === "open" && (
+                        <button
+                          type="button"
+                          className="icon-button"
+                          disabled={busy}
+                          aria-label="让 Folio 修改此处"
+                          title="让 Folio 修改此处"
+                          onClick={() => onRunAnnotations([item])}
+                        >
+                          <Sparkles className="icon-sm" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="icon-button"
+                        disabled={busy}
+                        aria-label={item.status === "open" ? "标记已处理" : "重新打开"}
+                        title={item.status === "open" ? "标记已处理" : "重新打开"}
+                        onClick={() => void toggleStatus(item)}
+                      >
+                        {item.status === "open" ? (
+                          <Check className="icon-sm" />
+                        ) : (
+                          <RotateCcw className="icon-sm" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        disabled={busy}
+                        aria-label="删除批注"
+                        title="删除批注"
+                        onClick={() => void removeAnnotation(item.id)}
+                      >
+                        <Trash2 className="icon-sm" />
+                      </button>
+                    </span>
+                  </div>
+                </div>
               );
             })}
 
@@ -497,147 +539,41 @@ export function RenderedPagesView({
                   }}
                 />
                 <form
-                  className="annotation-popover"
+                  className="annotation-popover annotation-popover-minimal"
                   style={popoverPosition(draftBox.bbox)}
                   onPointerDown={(e) => e.stopPropagation()}
                   onSubmit={(e) => {
                     e.preventDefault();
-                    void saveDraftAnnotation(!!onRunAnnotations);
+                    void saveDraftAnnotation(false);
                   }}
                 >
-                  <div className="annotation-popover-head">
-                    <strong>第 {draftBox.page} 页 · 新增批注</strong>
-                    <button
-                      type="button"
-                      className="icon-button"
-                      aria-label="取消批注"
-                      onClick={() => setDraftBox(null)}
-                    >
-                      <X className="icon-sm" />
-                    </button>
-                  </div>
-                  <div className="annotation-color-dots" role="group" aria-label="批注类型">
-                    {COLOR_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        className={`annotation-color-dot${draftColor === opt.value ? " active" : ""}`}
-                        data-color={opt.value}
-                        aria-pressed={draftColor === opt.value}
-                        onClick={() => setDraftColor(opt.value)}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
                   <textarea
                     autoFocus
-                    rows={3}
+                    rows={2}
                     maxLength={4000}
                     disabled={busy}
-                    placeholder="描述这一区域需要核对或修改的内容…"
+                    placeholder="添加批注…"
                     value={draftText}
                     onChange={(e) => setDraftText(e.target.value)}
                     onKeyDown={(e) => {
-                      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && draftText.trim()) {
+                      if (e.key === "Escape") {
                         e.preventDefault();
-                        void saveDraftAnnotation(!!onRunAnnotations);
+                        setDraftBox(null);
+                      } else if (e.key === "Enter" && !e.shiftKey && draftText.trim()) {
+                        e.preventDefault();
+                        void saveDraftAnnotation(false);
                       }
                     }}
                   />
-                  <div className="annotation-popover-actions">
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={busy}
-                      onClick={() => setDraftBox(null)}
-                    >
-                      取消
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary"
-                      disabled={busy || !draftText.trim()}
-                      onClick={() => void saveDraftAnnotation(false)}
-                    >
-                      仅保存
-                    </button>
-                    {onRunAnnotations && (
-                      <button
-                        type="submit"
-                        className="primary"
-                        disabled={busy || !draftText.trim()}
-                      >
-                        <Sparkles className="icon-sm" />
-                        保存并让 Folio 改
-                      </button>
-                    )}
-                  </div>
+                  <button
+                    type="submit"
+                    className="primary annotation-add-btn"
+                    disabled={busy || !draftText.trim()}
+                  >
+                    添加
+                  </button>
                 </form>
               </>
-            )}
-
-            {selectedEntry && selectedEntry.item.bbox && (
-              <div
-                className="annotation-popover"
-                style={popoverPosition(selectedEntry.item.bbox)}
-                role="dialog"
-                aria-label={`批注 #${selectedEntry.idx}`}
-                onPointerDown={(e) => e.stopPropagation()}
-              >
-                <div className="annotation-popover-head">
-                  <strong>
-                    #{selectedEntry.idx} · 第 {active.page} 页 ·{" "}
-                    {selectedEntry.item.status === "resolved" ? "已处理" : "待处理"}
-                  </strong>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    aria-label="关闭批注气泡"
-                    onClick={() => setSelectedId(null)}
-                  >
-                    <X className="icon-sm" />
-                  </button>
-                </div>
-                <p className="annotation-popover-body">{selectedEntry.item.content}</p>
-                <div className="annotation-popover-actions">
-                  <button
-                    type="button"
-                    className="icon-button"
-                    disabled={busy}
-                    aria-label={selectedEntry.item.status === "open" ? "标记为已处理" : "重新打开"}
-                    title={selectedEntry.item.status === "open" ? "标记已处理" : "重新打开"}
-                    onClick={() => void toggleStatus(selectedEntry.item)}
-                  >
-                    {selectedEntry.item.status === "open" ? (
-                      <Check className="icon-sm" />
-                    ) : (
-                      <RotateCcw className="icon-sm" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-button"
-                    disabled={busy}
-                    aria-label="删除批注"
-                    title="删除批注"
-                    onClick={() => void removeAnnotation(selectedEntry.item.id)}
-                  >
-                    <Trash2 className="icon-sm" />
-                  </button>
-                  {onRunAnnotations && (
-                    <button
-                      type="button"
-                      className="primary"
-                      disabled={busy}
-                      onClick={() => onRunAnnotations([selectedEntry.item])}
-                    >
-                      <Sparkles className="icon-sm" />
-                      让 Folio 修改此处
-                    </button>
-                  )}
-                </div>
-              </div>
             )}
           </div>
         </div>

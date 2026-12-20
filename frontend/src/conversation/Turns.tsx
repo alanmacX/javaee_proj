@@ -230,6 +230,7 @@ export function Turns({
                   />
                   {artifact.versions && (
                     <ArtifactVersionTimeline
+                      compact
                       versions={artifact.versions}
                       activeId={artifact.id}
                       saving={false}
