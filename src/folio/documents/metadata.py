@@ -20,8 +20,18 @@ def typed_value(value, kind, address):
             return date_value
         except (TypeError, ValueError) as exc:
             raise ValueError(f"日期须用 ISO 格式：{address}") from exc
-    if kind == "number" and type(value) not in (int, float):
-        raise ValueError(f"该位置须填写数值：{address}")
+    if kind == "number":
+        if isinstance(value, str):
+            cleaned = value.strip().replace(",", "")
+            if cleaned:
+                try:
+                    coerced = float(cleaned) if any(c in cleaned for c in ".eE") else int(cleaned)
+                except ValueError:
+                    coerced = None
+                if coerced is not None and math.isfinite(coerced):
+                    value = coerced
+        if type(value) not in (int, float):
+            raise ValueError(f"该位置须填写数值：{address}")
     if kind == "boolean" and type(value) is not bool:
         raise ValueError(f"该位置须填写布尔值：{address}")
     if kind in {"text", "contact", "identifier"} and not isinstance(value, str):

@@ -50,7 +50,20 @@ def batch_patches(doc, batches):
             raise ValueError("Word 行批次须指定有效的 table")
         table = doc.tables[index]
         matrix = regular_grid(table)
-        header_row = batch["header_row"] if batch["header_row"] is not None else 0
+        header_row = batch["header_row"]
+        if header_row is None:
+            header_row = 0
+            scan_rows = len(matrix) if matrix is not None else len(table.rows)
+            for candidate in range(min(6, scan_rows)):
+                cand_cells = (
+                    matrix[candidate] if matrix is not None else table.rows[candidate].cells
+                )
+                if matrix is None and len({cell._tc for cell in cand_cells}) != len(cand_cells):
+                    continue
+                cand_labels = header_labels(cand_cells)
+                if all(label in cand_labels for label in batch["headers"]):
+                    header_row = candidate
+                    break
         if matrix is not None:
             if not 0 <= header_row < len(matrix):
                 raise ValueError("Word 表格存在合并、缺列或无效表头")

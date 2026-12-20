@@ -764,7 +764,7 @@ small {
 }
 .turns {
   width: 100%;
-  max-width: var(--layout-preview-height);
+  max-width: var(--layout-thread);
   margin: 0 auto;
   padding: 0 var(--space-7) var(--space-5);
 }
@@ -1188,6 +1188,9 @@ small {
 .artifact small {
   color: var(--color-label-tertiary);
   font-size: var(--font-caption);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .artifact .icon-button {
   color: var(--color-accent);

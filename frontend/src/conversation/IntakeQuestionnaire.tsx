@@ -6,8 +6,10 @@ import { workspaceRequest, type WorkspaceScope } from "../workspace/useWorkspace
 
 function cleanFieldLabel(raw: string): string {
   return raw
-    .replace(/[（(][^（）()]{1,64}[)）]\s*$/, "")
+    .replace(/[（(][^（）()]*[)）]/g, "")
     .replace(/^缺失[:：]\s*/, "")
+    .replace(/[:：，,；;].*$/, "")
+    .replace(/(?:无依据|待补|待补充|待核对|待确认|未提供|缺失|请.*补充).*$/, "")
     .trim();
 }
 
@@ -106,21 +108,14 @@ export function IntakeQuestionnaire({
   }
 
   return (
-    <form className="intake-card" onSubmit={(e) => void handleSubmit(e)} aria-label="补充缺失信息问卷">
+    <form className="intake-card" onSubmit={(e) => void handleSubmit(e)} aria-label="补充信息">
       <div className="intake-header">
         <div className="intake-title">
           <ClipboardList className="icon-md" />
           <div>
             <strong>
-              {memoriesEmpty
-                ? "检测到常用信息为空，一次填写可沉淀复用"
-                : `还有 ${missingEntries.length} 项待补信息，可直接填写`}
+              {memoriesEmpty ? "补充信息" : `补充 ${missingEntries.length} 项信息`}
             </strong>
-            <p>
-              {memoriesEmpty
-                ? "填完所需项后可直接写入生成文件，勾选保存即可自动存进「常用信息」。"
-                : "直接补充缺失字段并自动续填当前产物；如暂不处理可先跳过。"}
-            </p>
           </div>
         </div>
       </div>
@@ -131,7 +126,7 @@ export function IntakeQuestionnaire({
             <input
               type="text"
               disabled={submitting || busy}
-              placeholder={`填写 ${entry.label}…`}
+              placeholder={`填写 ${entry.label}`}
               value={answers[entry.raw] ?? ""}
               onChange={(event) => {
                 setError("");
@@ -149,7 +144,7 @@ export function IntakeQuestionnaire({
             disabled={submitting || busy}
             onChange={(event) => setSaveToMemory(event.target.checked)}
           />
-          <span>同步保存到「常用信息」供后续填表复用</span>
+          <span>保存到常用信息</span>
         </label>
         <div className="intake-actions">
           <button
@@ -252,8 +247,8 @@ export function SessionIntakeCard({
         <div className="intake-title">
           <ClipboardList className="icon-md" />
           <div>
-            <strong>常用信息还是空的，先填一下常用资料？</strong>
-            <p>填完后后续填表和写文书可直接引用，不用每轮重复翻找；也可先跳过直接开始。</p>
+            <strong>常用信息</strong>
+            <p>填完后填表可直接带入，也可以先跳过。</p>
           </div>
         </div>
       </div>

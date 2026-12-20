@@ -178,10 +178,10 @@
   --layout-dialog: 448px;
   --layout-preview: 800px;
   --layout-preview-height: 832px;
-  --layout-composer: 768px;
-  --layout-thread: 832px;
+  --layout-composer: 960px;
+  --layout-thread: 1020px;
   --layout-hero: 576px;
-  --layout-personal-desk: 768px;
+  --layout-personal-desk: 960px;
   --layout-hero-copy: 352px;
   --layout-hero-mobile: 400px;
   --layout-hero-copy-mobile: 280px;
@@ -194,7 +194,7 @@
   --layout-textarea-max: 160px;
   --layout-min-height: 400px;
   --layout-loading-height: 184px;
-  --layout-artifact: 448px;
+  --layout-artifact: 680px;
   --layout-memory-min: 256px;
   --memory-preview-lines: 3;
   --layout-small-field: 160px;

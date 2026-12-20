@@ -1,5 +1,6 @@
 import json
 from hashlib import sha256
+from pathlib import Path
 
 from folio.errors import ConversationBusy, NotFoundError
 from folio.storage.cleanup import (
@@ -77,11 +78,15 @@ class TaskRecords:
                 template = None if clear_template else template or session["template_id"]
             if template:
                 doc = conn.execute(
-                    "SELECT role FROM documents WHERE workspace=? AND id=?", (workspace, template)
+                    "SELECT role, path FROM documents WHERE workspace=? AND id=?",
+                    (workspace, template),
                 ).fetchone()
                 if doc is None:
                     raise NotFoundError("未找到该文档")
-                if doc["role"] != "template":
+                if doc["role"] == "archived" or Path(doc["path"]).suffix.lower() not in {
+                    ".docx",
+                    ".xlsx",
+                }:
                     raise ValueError("所选文件不是有效的待填表格")
             if base_artifact_id:
                 base = conn.execute(

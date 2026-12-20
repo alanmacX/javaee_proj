@@ -524,5 +524,73 @@ def test_edit_document_layout_primitives_adjust_images_table_layout_and_page_set
     assert out_ws.page_setup.fitToHeight == 0
 
 
+def test_create_task_accepts_source_docx_as_template(tmp_path):
+    from docx import Document as DocxDocument
+
+    store = Store(tmp_path)
+    ws = store.create_workspace("source-template")["id"]
+    buf = io.BytesIO()
+    doc = DocxDocument()
+    doc.add_paragraph("姓名：")
+    doc.save(buf)
+    src = store.add_document(ws, "form.docx", "source", buf.getvalue())
+    task = store.create_task(ws, "填写表格", src["id"])
+    assert task["template_id"] == src["id"]
+
+    txt_src = store.add_document(ws, "note.txt", "source", b"hello")
+    with pytest.raises(ValueError, match="所选文件不是有效的待填表格"):
+        store.create_task(ws, "尝试填写TXT", txt_src["id"])
+
+
+def test_batch_patches_auto_detects_header_below_merged_banner():
+    from docx import Document as DocxDocument
+
+    from folio.documents.docx_write import batch_patches
+
+    doc = DocxDocument()
+    table = doc.add_table(rows=3, cols=3)
+    table.cell(0, 0).merge(table.cell(0, 2)).text = "申请表总标题"
+    table.cell(1, 0).text = "类别"
+    table.cell(1, 1).text = "成果名称"
+    table.cell(1, 2).text = "分值"
+    patches = batch_patches(
+        doc,
+        [
+            {
+                "table": 0,
+                "header_row": None,
+                "headers": ["类别", "成果名称", "分值"],
+                "start_row": 2,
+                "column_types": {},
+                "rows": [
+                    {
+                        "values": ["竞赛", "软件杯", 9.0],
+                        "sources": [],
+                        "cell_sources": {},
+                        "derivations": {},
+                    }
+                ],
+            }
+        ],
+    )
+    assert [p["address"] for p in patches] == [
+        "table:0/row:2/cell:0",
+        "table:0/row:2/cell:1",
+        "table:0/row:2/cell:2",
+    ]
+
+
+def test_typed_value_coerces_numeric_strings():
+    from folio.documents.metadata import typed_value
+
+    assert typed_value("9.0", "number", "paragraph:3") == 9.0
+    assert typed_value("1,250", "number", "paragraph:3") == 1250
+    with pytest.raises(ValueError, match="该位置须填写数值"):
+        typed_value("abc", "number", "paragraph:3")
+    with pytest.raises(ValueError, match="该位置须填写数值"):
+        typed_value(True, "number", "paragraph:3")
+
+
+
 
 

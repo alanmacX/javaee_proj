@@ -60,11 +60,18 @@ def _ensure_harness_profile() -> None:
 
 
 def utility_model(
-    settings: Settings, *, timeout: int, max_tokens: int, max_retries: int | None = None
+    settings: Settings,
+    *,
+    timeout: int,
+    max_tokens: int,
+    max_retries: int | None = None,
+    disable_thinking: bool = False,
 ):
     """Build a lightweight OpenAI-compatible model for auxiliary tasks (title, classification)."""
     options = {}
-    if settings.thinking_mode in {"low", "medium", "high"}:
+    if disable_thinking:
+        options["extra_body"] = {"thinking": {"type": "disabled"}}
+    elif settings.thinking_mode in {"low", "medium", "high"}:
         options["reasoning_effort"] = "low"
     elif settings.thinking_mode != "default":
         options["extra_body"] = {"thinking": {"type": "disabled"}}
@@ -166,6 +173,7 @@ def build_agent(
             timeout=20,
             max_tokens=min(settings.max_output_tokens, 1024),
             max_retries=1,
+            disable_thinking=True,
         )
     subagent_model = (
         utility_model(
@@ -203,7 +211,7 @@ def build_agent(
     ]
     template_id = tools.store.task(tools.workspace, tools.task)["template_id"]
     if template_id and any(
-        doc["id"] == template_id and doc["role"] == "template"
+        doc["id"] == template_id and doc["role"] != "archived"
         for doc in tools.store.documents(tools.workspace)
     ):
         specialists.append(_template_reviewer(tools, subagent_model, template_id, cancellation))
