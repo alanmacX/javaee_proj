@@ -103,9 +103,7 @@ export function Desk({
             全部资料库 <ChevronRight className="icon-sm" />
           </button>
         </div>
-        <p className="desk-suggest-hint">
-          点选待填表格或参考资料即可带入本轮对话，也可以直接将本地文件拖拽到这里。
-        </p>
+        <p className="desk-suggest-hint">点击选用或预览，支持拖入文件。</p>
         {suggested.length ? (
           <div className="desk-source-list">
             {suggested.map((doc) => {

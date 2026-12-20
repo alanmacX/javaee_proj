@@ -591,6 +591,123 @@ def test_typed_value_coerces_numeric_strings():
         typed_value(True, "number", "paragraph:3")
 
 
+def test_typed_value_normalizes_dates_and_numeric_text():
+    from datetime import datetime
+
+    from folio.documents.metadata import typed_value
+
+    assert typed_value("2026/4/8", "date", "A1") == datetime(2026, 4, 8)
+    assert typed_value("2026年4月8日", "date", "A1") == datetime(2026, 4, 8)
+    assert typed_value("2026.04.08 14:30", "date", "A1") == datetime(2026, 4, 8, 14, 30)
+    assert typed_value(202306010118, "identifier", "A2") == "202306010118"
+    assert typed_value(12345, "text", "A3") == "12345"
+    with pytest.raises(ValueError, match="该位置须填写文本"):
+        typed_value(True, "text", "A4")
+
+
+def test_xlsx_batch_patches_auto_header_and_whitespace_match():
+    from folio.documents.xlsx_write import _batch_patches
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "报销明细"
+    sheet["A1"] = "2026 年度报销明细表"
+    sheet["A2"] = "项目"
+    sheet["B2"] = "报销\n金额"
+    patches, _, _ = _batch_patches(
+        book,
+        [
+            {
+                "sheet": "报销明细",
+                "header_row": None,
+                "headers": ["项目", "报销 金额"],
+                "start_row": 3,
+                "column_types": {},
+                "rows": [
+                    {
+                        "values": ["蓝桥杯", 300],
+                        "sources": [],
+                        "cell_sources": {},
+                        "derivations": {},
+                    }
+                ],
+            }
+        ],
+        {},
+    )
+    assert [p["address"] for p in patches] == ["报销明细!A3", "报销明细!B3"]
+
+
+def test_continuation_skips_idempotent_patch_but_blocks_overwrite(tmp_path):
+    store = Store(tmp_path)
+    ws = store.create_workspace("idem")["id"]
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "表1"
+    sheet["A1"] = "姓名"
+    sheet["B1"] = ""
+    sheet["A2"] = "学号"
+    sheet["B2"] = ""
+    buf = io.BytesIO()
+    book.save(buf)
+    form = store.add_document(ws, "info.xlsx", "template", buf.getvalue())
+    src = store.add_document(ws, "me.txt", "source", "姓名：张三\n学号：20230001".encode())
+
+    task1 = store.create_task(ws, "填姓名", form["id"])
+    t1 = DocumentTools(store, ws, task1["id"])
+    first = t1.fill(
+        form["id"],
+        [
+            Patch(
+                address="表1!B1",
+                value="张三",
+                sources=[Citation(document_id=src["id"], address="line:0/offset:0", quote="张三")],
+            )
+        ],
+    )
+
+    task2 = store.create_task(ws, "继续填", form["id"], base_artifact_id=first["artifact_id"])
+    t2 = DocumentTools(store, ws, task2["id"])
+    second = t2.fill(
+        form["id"],
+        [
+            Patch(
+                address="表1!B1",
+                value="张三",
+                sources=[Citation(document_id=src["id"], address="line:0/offset:0", quote="张三")],
+            ),
+            Patch(
+                address="表1!B2",
+                value="20230001",
+                sources=[
+                    Citation(document_id=src["id"], address="line:1/offset:0", quote="20230001")
+                ],
+            ),
+        ],
+        base_artifact_id=first["artifact_id"],
+    )
+    assert second["artifact_id"] != first["artifact_id"]
+
+    task3 = store.create_task(ws, "改姓名", form["id"], base_artifact_id=second["artifact_id"])
+    t3 = DocumentTools(store, ws, task3["id"])
+    src2 = store.add_document(ws, "other.txt", "source", "姓名：李四".encode())
+    with pytest.raises(ValueError, match="禁止覆盖"):
+        t3.fill(
+            form["id"],
+            [
+                Patch(
+                    address="表1!B1",
+                    value="李四",
+                    sources=[
+                        Citation(document_id=src2["id"], address="line:0/offset:0", quote="李四")
+                    ],
+                )
+            ],
+            base_artifact_id=second["artifact_id"],
+        )
+
+
+
 
 
 

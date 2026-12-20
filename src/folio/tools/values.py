@@ -234,3 +234,49 @@ def verify_patch(patch, cite):
             raise ValueError("数值推导无效，请检查输入与除数") from None
     if not result.is_finite() or abs(Decimal(str(value)) - result) > _DERIVATION_TOLERANCE:
         raise ValueError(f"数值推导结果不匹配：{patch.address}，无法核验时请列入待补项")
+
+
+def filter_idempotent_entries(entries, previous, *, has_other_work: bool):
+    """Drop continuation patches identical to an already-written slot value."""
+    if not previous or not entries:
+        return entries
+    prior_map = {}
+    prior_by_addr = {}
+    for prev in previous:
+        addr = prev.get("address", "")
+        if not addr:
+            continue
+        val = str(prev.get("value", "")).strip()
+        prior_by_addr.setdefault(addr, []).append(val)
+        key = (addr, prev.get("slot_index"), prev.get("placeholder", ""))
+        prior_map[key] = val
+        prior_map[(addr, prev.get("slot_index"))] = val
+        if prev.get("placeholder"):
+            prior_map[(addr, prev.get("placeholder"))] = val
+        elif prev.get("slot_index") is None:
+            prior_map[(addr, None)] = val
+
+    kept = []
+    for entry in entries:
+        addr = entry.get("address", "")
+        val = str(entry.get("value", "")).strip()
+        slot_index = entry.get("slot_index")
+        placeholder = entry.get("placeholder", "")
+        matched = None
+        if (addr, slot_index, placeholder) in prior_map:
+            matched = prior_map[(addr, slot_index, placeholder)]
+        elif slot_index is not None and (addr, slot_index) in prior_map:
+            matched = prior_map[(addr, slot_index)]
+        elif placeholder and (addr, placeholder) in prior_map:
+            matched = prior_map[(addr, placeholder)]
+        elif slot_index is None and not placeholder:
+            if (addr, None) in prior_map:
+                matched = prior_map[(addr, None)]
+            elif len(prior_by_addr.get(addr, ())) == 1:
+                matched = prior_by_addr[addr][0]
+        if matched is not None and matched == val:
+            continue
+        kept.append(entry)
+    if kept or has_other_work:
+        return kept
+    return entries

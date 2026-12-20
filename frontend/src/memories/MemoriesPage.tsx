@@ -49,11 +49,6 @@ export function MemoriesPage({
       <div className="page-heading">
         <div>
           <h1>常用信息</h1>
-          {memories.length > 0 && (
-            <p className="memory-subtitle">
-              共 {memories.length} 项 · 按 {groups.length} 个语义分组自动整理，填表时优先匹配并支持跨会话复用
-            </p>
-          )}
         </div>
         <div className="heading-actions">
           {searchAction}
@@ -124,9 +119,7 @@ export function MemoriesPage({
         <div className="memory-empty">
           <FolderOpen className="icon-lg" />
           <h2>还没有常用信息</h2>
-          <p>
-            可以直接添加个人身份、联系方式、项目信息等高频字段；或者直接上传表格开始填写，Agent 在缺失关键信息时会引导你一次填好并同步入库。
-          </p>
+          <p>添加姓名、学号、联系方式等常用字段，填表时会自动带入。</p>
           <button
             className="secondary"
             onClick={() => setMemoryEdit({ label: "", value: "", category: "" })}

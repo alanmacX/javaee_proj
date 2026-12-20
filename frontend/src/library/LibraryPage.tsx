@@ -445,9 +445,6 @@ export function LibraryPage({
                         <FolderGit2 className="icon-sm" aria-hidden="true" />
                         <h2>{group.title}</h2>
                       </div>
-                      <span className="library-session-meta">
-                        {group.task_count} 轮任务 · {group.items.length} 份关联文件
-                      </span>
                     </div>
                     <div className={`file-table${groupHasCat ? " has-categories" : ""}`}>
                       {group.items.map(({ doc, category, summary }) =>
@@ -464,9 +461,6 @@ export function LibraryPage({
                       <FileText className="icon-sm" aria-hidden="true" />
                       <h2>未归属会话文件</h2>
                     </div>
-                    <span className="library-session-meta">
-                      {filteredUnlinkedDocs.length} 份备用资料
-                    </span>
                   </div>
                   {(() => {
                     const unlinkedHasCat = filteredUnlinkedDocs.some(

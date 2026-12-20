@@ -1,6 +1,21 @@
 import math
+import re
 from datetime import datetime
 from pathlib import Path
+
+_DATE_PREFIX_RE = re.compile(
+    r"^\s*(\d{4})\s*[/年.\-]\s*(\d{1,2})\s*[/月.\-]\s*(\d{1,2})(?:\s*日)?(.*)$"
+)
+
+
+def _normalize_date_str(value: str) -> str:
+    match = _DATE_PREFIX_RE.match(value)
+    if not match:
+        return value
+    year, month, day, rest = match.groups()
+    iso_date = f"{int(year):04d}-{int(month):02d}-{int(day):02d}"
+    tail = rest.strip()
+    return f"{iso_date} {tail}" if tail else iso_date
 
 
 def scalar_type(value) -> str:
@@ -14,7 +29,8 @@ def scalar_type(value) -> str:
 def typed_value(value, kind, address):
     if kind == "date":
         try:
-            date_value = datetime.fromisoformat(value)
+            raw = _normalize_date_str(value) if isinstance(value, str) else value
+            date_value = datetime.fromisoformat(raw)
             if date_value.tzinfo is not None:
                 raise ValueError("Excel 日期不支持时区")
             return date_value
@@ -34,8 +50,15 @@ def typed_value(value, kind, address):
             raise ValueError(f"该位置须填写数值：{address}")
     if kind == "boolean" and type(value) is not bool:
         raise ValueError(f"该位置须填写布尔值：{address}")
-    if kind in {"text", "contact", "identifier"} and not isinstance(value, str):
-        raise ValueError(f"该位置须填写文本：{address}")
+    if kind in {"text", "contact", "identifier"}:
+        if type(value) in (int, float):
+            try:
+                if math.isfinite(value):
+                    value = str(value)
+            except OverflowError as exc:
+                raise ValueError(f"数值超出范围：{address}") from exc
+        if not isinstance(value, str):
+            raise ValueError(f"该位置须填写文本：{address}")
     if type(value) in (int, float):
         try:
             if not math.isfinite(value):

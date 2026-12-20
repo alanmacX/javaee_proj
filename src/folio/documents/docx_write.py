@@ -42,6 +42,25 @@ def _assert_writable_word_target(item, address, *, generated=False):
         raise ValueError("位置包含 Word 公式或域，禁止覆盖")
 
 
+def _resolve_header_columns(labels: list[str], requested: list[str]) -> list[int] | None:
+    norm_labels = [re.sub(r"\s+", "", label) for label in labels]
+    columns = []
+    for req in requested:
+        exact = [i for i, label in enumerate(labels) if label == req]
+        if len(exact) == 1:
+            columns.append(exact[0])
+            continue
+        if len(exact) > 1:
+            columns.append(exact[0])
+            continue
+        norm_req = re.sub(r"\s+", "", req)
+        fuzzy = [i for i, label in enumerate(norm_labels) if label == norm_req]
+        if len(fuzzy) != 1:
+            return None
+        columns.append(fuzzy[0])
+    return columns
+
+
 def batch_patches(doc, batches):
     patches = []
     for batch in batches:
@@ -60,8 +79,7 @@ def batch_patches(doc, batches):
                 )
                 if matrix is None and len({cell._tc for cell in cand_cells}) != len(cand_cells):
                     continue
-                cand_labels = header_labels(cand_cells)
-                if all(label in cand_labels for label in batch["headers"]):
+                if _resolve_header_columns(header_labels(cand_cells), batch["headers"]) is not None:
                     header_row = candidate
                     break
         if matrix is not None:
@@ -75,9 +93,9 @@ def batch_patches(doc, batches):
             if len({cell._tc for cell in row_cells}) != len(row_cells):
                 raise ValueError("Word 表格表头行存在横向合并，请先指定未合并的表头行")
         labels = header_labels(row_cells)
-        if any(label not in labels for label in batch["headers"]):
+        columns = _resolve_header_columns(labels, batch["headers"])
+        if columns is None:
             raise ValueError(f"列名不存在或不唯一：table:{index}")
-        columns = [labels.index(label) for label in batch["headers"]]
         if batch["start_row"] <= header_row:
             raise ValueError("填写行必须在表头下方")
         for row_index, record in enumerate(batch["rows"], batch["start_row"]):

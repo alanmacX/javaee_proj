@@ -1,4 +1,5 @@
 import math
+import re
 from collections import defaultdict
 from contextlib import ExitStack, closing
 from copy import copy
@@ -52,12 +53,34 @@ def _batch_patches(book, batches, layouts):
         if title not in book.sheetnames:
             raise ValueError(f"工作表不存在：{title}")
         sheet = book[title]
-        header_row = batch["header_row"] if batch["header_row"] is not None else 1
+        rows_map = populated_rows(sheet)
+        header_row = batch["header_row"]
+        if header_row is None:
+            if title in layouts:
+                header_row = layouts[title][0]
+            else:
+                header_row = 1
+                req_norm = [re.sub(r"\s+", "", str(label)) for label in batch["headers"]]
+                for candidate in sorted(rows_map)[:6]:
+                    cand_cells = rows_map[candidate]
+                    cand_texts = [
+                        (col, str(val))
+                        for col, val in cand_cells.items()
+                        if not writable(val) and sheet.cell(candidate, col).data_type != "f"
+                    ]
+                    exact_vals = {val for _, val in cand_texts}
+                    norm_vals = {re.sub(r"\s+", "", val) for _, val in cand_texts}
+                    if all(
+                        label in exact_vals or norm in norm_vals
+                        for label, norm in zip(batch["headers"], req_norm, strict=True)
+                    ):
+                        header_row = candidate
+                        break
         if not 1 <= header_row < batch["start_row"] <= EXCEL_ROWS:
             raise ValueError("填写行必须在有效表头下方")
         if title in layouts and header_row != layouts[title][0]:
             raise ValueError(f"表头行与原模板不一致：{title}")
-        header_cells = populated_rows(sheet).get(header_row, {})
+        header_cells = rows_map.get(header_row, {})
         columns = []
         for label in batch["headers"]:
             matches = [
@@ -67,6 +90,15 @@ def _batch_patches(book, batches, layouts):
                 and not writable(label)
                 and sheet.cell(header_row, col).data_type != "f"
             ]
+            if len(matches) != 1:
+                norm_label = re.sub(r"\s+", "", str(label))
+                matches = [
+                    col
+                    for col, value in header_cells.items()
+                    if re.sub(r"\s+", "", str(value)) == norm_label
+                    and not writable(label)
+                    and sheet.cell(header_row, col).data_type != "f"
+                ]
             if len(matches) != 1:
                 raise ValueError(f"列名不存在或不唯一：{title}!{label}")
             columns.append(matches[0])

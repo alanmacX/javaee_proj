@@ -1527,7 +1527,7 @@ small {
   grid-template-columns: minmax(0, 1fr) auto;
   text-align: left;
   gap: var(--space-3);
-  padding: var(--space-6);
+  padding: var(--space-4);
   border: 0;
   border-radius: var(--radius-xl);
   background: var(--material-platter);
@@ -2625,14 +2625,17 @@ body {
 }
 .desk-source-list {
   display: grid;
-  gap: var(--space-1);
+  grid-template-columns: repeat(auto-fill, minmax(var(--layout-memory-min), 1fr));
+  gap: var(--space-2);
   margin-top: var(--space-2);
 }
 .desk-file {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
+  background: var(--material-subplatter);
+  border: var(--stroke-width) solid var(--stroke-divider);
 }
 .desk-file:hover,
 .desk-file:focus-within {
@@ -4823,12 +4826,21 @@ body {
 }
 .inspector.inspector-docked.inspector-expanded {
   flex: 1 1 100%;
-  width: 100%;
-  max-width: 100%;
-  height: 100%;
-  margin: 0;
-  border-radius: var(--radius-window);
-  background: var(--material-main);
+  width: auto;
+  max-width: none;
+  height: auto;
+  margin: var(--space-3);
+  border-radius: var(--radius-2xl);
+  background: var(--material-sidebar-inset);
+}
+.inspector.inspector-docked.inspector-expanded .inspector-header {
+  padding: 0 var(--space-4) 0 var(--space-5);
+}
+.inspector.inspector-docked.inspector-expanded .inspector-tabs {
+  margin: var(--space-2) var(--space-5) 0;
+}
+.inspector.inspector-docked.inspector-expanded .inspector-content {
+  padding: var(--space-2) var(--space-5) var(--space-5);
 }
 .inspector.inspector-docked.inspector-preview .inspector-header {
   display: grid;
@@ -5080,6 +5092,12 @@ body {
   display: grid;
   gap: var(--space-5);
 }
+@media (min-width: 960px) {
+  .memory-groups {
+    grid-template-columns: repeat(auto-fit, minmax(var(--layout-dialog), 1fr));
+    align-items: start;
+  }
+}
 .memory-group-card {
   display: grid;
   gap: var(--space-3);
@@ -5217,7 +5235,11 @@ body {
 }
 .library-session-group {
   display: grid;
-  gap: var(--space-2);
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-2xl);
+  background: var(--material-subplatter);
+  border: var(--stroke-width) solid var(--stroke-sheet);
 }
 .library-session-head {
   display: flex;

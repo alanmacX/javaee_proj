@@ -42,6 +42,7 @@ from folio.tools.models import (
 )
 from folio.tools.reviewer import prepare_review, run_llm_review, verify_patch_collecting
 from folio.tools.source_rows import read_source_rows
+from folio.tools.values import filter_idempotent_entries
 
 
 class WriteOperations:
@@ -220,6 +221,9 @@ class WriteOperations:
             resolve_image_embeds(self.store, self.workspace, images, target_id=template_id)
             if images
             else (None, [])
+        )
+        entries = filter_idempotent_entries(
+            entries, previous, has_other_work=bool(plans or image_specs)
         )
         all_images = [*prior.get("embedded_images", []), *image_records]
         try:
