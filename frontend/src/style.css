@@ -1628,10 +1628,10 @@ small {
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-2xl);
   border: var(--stroke-width) solid var(--stroke-sheet);
-  background: var(--material-platter);
+  background: var(--material-menu);
   -webkit-backdrop-filter: var(--filter-menu);
   backdrop-filter: var(--filter-menu);
-  box-shadow: var(--elevation-platter);
+  box-shadow: var(--elevation-menu);
   display: grid;
   gap: var(--space-2);
 }
@@ -1797,10 +1797,11 @@ small {
   padding: var(--space-3) var(--space-5);
   border: var(--stroke-width) solid var(--stroke-material);
   border-radius: var(--radius-full);
-  background: var(--material-ornament);
+  background: var(--material-menu);
   color: var(--color-label-primary);
-  box-shadow: var(--elevation-ornament);
-  backdrop-filter: var(--filter-ornament);
+  box-shadow: var(--elevation-menu);
+  -webkit-backdrop-filter: var(--filter-menu);
+  backdrop-filter: var(--filter-menu);
   font-size: var(--font-small);
   overflow-wrap: anywhere;
 }
@@ -2611,11 +2612,6 @@ body {
   background: var(--tint-doc-text-bg);
   color: var(--tint-doc-text-fg);
 }
-.desk-aside {
-  min-width: 0;
-  display: grid;
-  gap: var(--space-4);
-}
 .desk-panel {
   min-width: 0;
   background: var(--material-platter);
@@ -2765,9 +2761,6 @@ body {
     gap: var(--space-3);
     margin-block: 0 auto;
     padding: 0;
-  }
-  .desk-aside {
-    gap: var(--space-3);
   }
   .artifact {
     flex-wrap: wrap;
@@ -4558,10 +4551,10 @@ body {
   overflow: hidden;
   border: var(--stroke-window);
   border-radius: var(--radius-3xl);
-  background: var(--material-composer);
+  background: var(--material-menu);
   box-shadow: var(--elevation-sheet);
-  -webkit-backdrop-filter: var(--filter-composer);
-  backdrop-filter: var(--filter-composer);
+  -webkit-backdrop-filter: var(--filter-menu);
+  backdrop-filter: var(--filter-menu);
   animation: var(--motion-sheet-enter);
 }
 
@@ -5016,7 +5009,12 @@ body {
 :root[data-glass-mode="compat"] .dialog,
 :root[data-glass-mode="compat"] .preview-dialog,
 :root[data-glass-mode="compat"] .sheet-inspector .inspector,
-:root[data-glass-mode="compat"] .sheet-navigation .sidebar {
+:root[data-glass-mode="compat"] .sheet-navigation .sidebar,
+:root[data-glass-mode="compat"] .toast,
+:root[data-glass-mode="compat"] .upload-tray,
+:root[data-glass-mode="compat"] .version-timeline,
+:root[data-glass-mode="compat"] .annotation-popover,
+:root[data-glass-mode="compat"] .annotation-box-chip {
   background: var(--material-sheet-solid);
 }
 
@@ -5083,11 +5081,6 @@ body {
 }
 
 /* Grouped Memories */
-.memory-subtitle {
-  margin-top: var(--space-1);
-  color: var(--color-label-secondary);
-  font-size: var(--font-small);
-}
 .memory-groups {
   display: grid;
   gap: var(--space-5);
@@ -5259,10 +5252,6 @@ body {
   font-size: var(--font-body);
   font-weight: var(--weight-semibold);
 }
-.library-session-meta {
-  color: var(--color-label-tertiary);
-  font-size: var(--font-caption);
-}
 .library-session-group .file-table {
   margin-bottom: 0;
 }
@@ -5398,6 +5387,8 @@ body {
   padding: 0 var(--space-1);
   border-radius: var(--radius-sm);
   background: var(--material-menu);
+  -webkit-backdrop-filter: var(--filter-menu);
+  backdrop-filter: var(--filter-menu);
   color: var(--color-label-primary);
   font-size: var(--font-caption);
   font-weight: var(--weight-semibold);

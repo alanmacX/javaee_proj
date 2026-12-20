@@ -462,29 +462,20 @@
 
 /* Secondary controls: one glass surface, recessed fields, raised selections. */
 :root {
-  --material-menu: rgba(232, 235, 238, 0.88);
+  --material-menu: rgba(235, 237, 240, 0.78);
   --material-menu-active: rgba(255, 255, 255, 0.62);
-  --filter-menu: blur(40px) saturate(140%);
-  --elevation-menu:
-    0 16px 48px rgba(16, 22, 32, 0.24), inset 0 0.5px 0 rgba(255, 255, 255, 0.6);
-  --material-sheet: rgba(232, 235, 238, 0.84);
-  --filter-sheet: blur(40px) saturate(125%);
+  --filter-menu: blur(36px) saturate(135%);
+  --material-sheet: rgba(235, 237, 240, 0.8);
+  --filter-sheet: blur(36px) saturate(130%);
   --material-sheet-field: rgba(36, 43, 53, 0.07);
-  --elevation-sheet:
-    0 28px 80px rgba(12, 18, 28, 0.28),
-    inset 0 0.5px 0 rgba(255, 255, 255, 0.55);
   --layout-menu-max-height: 320px;
   --layout-menu-min-width: 260px;
 }
 :root[data-theme="dark"] {
-  --material-menu: rgba(44, 48, 54, 0.9);
+  --material-menu: rgba(42, 46, 52, 0.8);
   --material-menu-active: rgba(255, 255, 255, 0.16);
-  --elevation-menu:
-    0 16px 48px rgba(0, 0, 0, 0.4), inset 0 0.5px 0 rgba(255, 255, 255, 0.22);
-  --material-sheet: rgba(44, 48, 54, 0.86);
+  --material-sheet: rgba(42, 46, 52, 0.82);
   --material-sheet-field: rgba(0, 0, 0, 0.16);
-  --elevation-sheet:
-    0 28px 80px rgba(0, 0, 0, 0.42), inset 0 0.5px 0 rgba(255, 255, 255, 0.2);
 }
 
 :root {
