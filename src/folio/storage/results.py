@@ -529,6 +529,30 @@ class ResultRecords:
         by_id = {row["id"]: self._annotation_row(row) for row in rows}
         return [by_id[aid] for aid in clean_ids if aid in by_id]
 
+    def annotations_for_targets(
+        self,
+        workspace: str,
+        target_ids: list[str],
+        *,
+        open_only: bool = False,
+        limit: int = 20,
+    ) -> list[dict]:
+        self.workspace(workspace)
+        clean_ids = [tid for tid in dict.fromkeys(target_ids) if tid]
+        if not clean_ids:
+            return []
+        placeholders = ",".join("?" for _ in clean_ids)
+        status_clause = "AND status='open' " if open_only else ""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id,workspace,target_kind,target_id,address,page,bbox,quote,content,"
+                f"author,color,status,created_at FROM annotations WHERE workspace=? "
+                f"AND target_id IN ({placeholders}) {status_clause}"
+                "ORDER BY created_at DESC LIMIT ?",
+                [workspace, *clean_ids, max(1, min(limit, 50))],
+            ).fetchall()
+        return [self._annotation_row(row) for row in rows]
+
     def add_annotation(
         self,
         workspace: str,

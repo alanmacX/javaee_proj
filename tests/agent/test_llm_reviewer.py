@@ -707,6 +707,120 @@ def test_continuation_skips_idempotent_patch_but_blocks_overwrite(tmp_path):
         )
 
 
+def test_annotations_visible_via_read_document_and_target_lookup(tmp_path):
+    store = Store(tmp_path)
+    ws = store.create_workspace("anns")["id"]
+    src = store.add_document(ws, "note.txt", "source", "姓名：张三".encode())
+    task = store.create_task(ws, "测试", None)
+    tools = DocumentTools(store, ws, task["id"])
+    ann = store.add_annotation(
+        ws,
+        "document",
+        src["id"],
+        "page:1",
+        "照片太小，请居中",
+        page=1,
+        bbox={"x": 0.2, "y": 0.2, "w": 0.4, "h": 0.3},
+    )
+    found = store.annotations_for_targets(ws, [src["id"]])
+    assert [item["id"] for item in found] == [ann["id"]]
+    assert len(store.annotations_for_targets(ws, [src["id"]], open_only=True)) == 1
+    doc_payload = tools.read(src["id"], offset=0, limit=10)
+    assert doc_payload["annotations"][0]["content"] == "照片太小，请居中"
+
+
+def test_fill_template_colon_label_and_replace_text_without_mustache(tmp_path):
+    from docx import Document as DocxDocument
+    from openpyxl import load_workbook
+
+    store = Store(tmp_path)
+    ws = store.create_workspace("natural")["id"]
+    src = store.add_document(
+        ws, "info.txt", "source", "姓名：刘夫妻\n类别：学科竞赛\n示例：王五".encode()
+    )
+
+    doc = DocxDocument()
+    doc.add_paragraph("姓名：")
+    doc.add_paragraph("申报类别：☐ 学科竞赛  ☐ 发明专利")
+    dbuf = io.BytesIO()
+    doc.save(dbuf)
+    form_docx = store.add_document(ws, "natural.docx", "template", dbuf.getvalue())
+
+    t1 = store.create_task(ws, "填写自然Word表单", form_docx["id"])
+    res_docx = DocumentTools(store, ws, t1["id"]).fill(
+        form_docx["id"],
+        [
+            Patch(
+                address="paragraph:0",
+                value="刘夫妻",
+                sources=[
+                    Citation(document_id=src["id"], address="line:0/offset:0", quote="刘夫妻")
+                ],
+            ),
+            Patch(
+                address="paragraph:1",
+                value="☑ 学科竞赛",
+                replace_text="☐ 学科竞赛",
+                sources=[
+                    Citation(document_id=src["id"], address="line:1/offset:0", quote="学科竞赛")
+                ],
+            ),
+        ],
+    )
+    out_docx = DocxDocument(store.artifact(ws, res_docx["artifact_id"])["path"])
+    assert out_docx.paragraphs[0].text == "姓名：刘夫妻"
+    assert out_docx.paragraphs[1].text == "申报类别：☑ 学科竞赛  ☐ 发明专利"
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "登记"
+    sheet["A1"] = "姓名"
+    sheet["B1"] = "如：张三"
+    xbuf = io.BytesIO()
+    book.save(xbuf)
+    form_xlsx = store.add_document(ws, "natural.xlsx", "template", xbuf.getvalue())
+
+    t2 = store.create_task(ws, "替换示例Excel", form_xlsx["id"])
+    res_xlsx = DocumentTools(store, ws, t2["id"]).fill(
+        form_xlsx["id"],
+        [
+            Patch(
+                address="登记!B1",
+                value="王五",
+                replace_text="如：张三",
+                sources=[Citation(document_id=src["id"], address="line:2/offset:0", quote="王五")],
+            )
+        ],
+    )
+    out_book = load_workbook(store.artifact(ws, res_xlsx["artifact_id"])["path"])
+    assert out_book["登记"]["B1"].value == "王五"
+
+
+def test_resolution_receipt_includes_remaining_placeholders():
+    from folio.tools.trace import resolution_receipt
+
+    items = [
+        {"address": f"paragraph:{i}", "placeholder": "____", "slot_index": i}
+        for i in range(10)
+    ]
+    receipt = resolution_receipt(
+        {
+            "missing": [],
+            "remaining_placeholder_count": 10,
+            "remaining_placeholders": items,
+            "notices": [],
+        }
+    )
+    assert receipt["remaining_placeholder_count"] == 10
+    assert len(receipt["remaining_placeholders"]) == 8
+    assert receipt["remaining_placeholders"][0] == {
+        "address": "paragraph:0",
+        "placeholder": "____",
+        "slot_index": 0,
+    }
+
+
+
 
 
 

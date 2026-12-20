@@ -228,11 +228,50 @@ def _execute_task(store, task, settings, model, cancellation, connection, *, res
     }
     cancellation.check()
     ann_ids = task.get("annotation_ids") or []
+    target_ids: list[str] = []
+    if task.get("base_artifact_id"):
+        target_ids.append(task["base_artifact_id"])
+    target_ids.extend(
+        item["id"] for item in context.get("recent_outputs") or [] if item.get("id")
+    )
+    if task.get("template_id"):
+        target_ids.append(task["template_id"])
+    workspace_anns = store.annotations_for_targets(workspace, target_ids, limit=20)
+    if workspace_anns:
+        context["workspace_annotations"] = [
+            {
+                key: item[key]
+                for key in (
+                    "id",
+                    "target_kind",
+                    "target_id",
+                    "page",
+                    "address",
+                    "content",
+                    "status",
+                    "bbox",
+                )
+                if key in item
+            }
+            for item in workspace_anns
+        ]
+    effective_ann_ids = list(ann_ids)
+    if not resume and not effective_ann_ids and workspace_anns:
+        auto_anns = [a for a in workspace_anns if a.get("status") == "open"][:6]
+        if not auto_anns and any(
+            kw in task["request"].lower()
+            for kw in ("批注", "标注", "评论", "comment", "annotation")
+        ):
+            auto_anns = workspace_anns[:6]
+        if auto_anns:
+            effective_ann_ids = [a["id"] for a in auto_anns]
     user_content: str | list[dict] = task["request"]
     fallback_text = ""
     has_images = False
-    if not resume and ann_ids:
-        visual_blocks, fallback_text = annotation_visual_blocks(store, workspace, ann_ids)
+    if not resume and effective_ann_ids:
+        visual_blocks, fallback_text = annotation_visual_blocks(
+            store, workspace, effective_ann_ids
+        )
         has_images = any(block.get("type") == "image_url" for block in visual_blocks)
         if visual_blocks:
             user_content = [{"type": "text", "text": task["request"]}, *visual_blocks]
@@ -428,7 +467,7 @@ def run_task(
                 raise TaskCancelled()
             # Raise checkpoint busy_timeout after cancellable prepare so long-running
             # LangGraph checkpoint writes do not fail on 1s lock contention.
-            connection.execute("PRAGMA busy_timeout=3000")
+            connection.execute("PRAGMA busy_timeout=1500")
             logger.info(
                 "Task started workspace=%s task_id=%s queue_ms=%.1f",
                 workspace,

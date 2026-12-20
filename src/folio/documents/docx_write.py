@@ -18,6 +18,7 @@ from folio.documents.docx_read import (
 )
 from folio.documents.metadata import scalar_type, typed_value
 from folio.documents.slots import (
+    COLON_TAIL_RE,
     continuation_slot,
     edit_metadata,
     multi_revision_span,
@@ -413,7 +414,19 @@ def write_docx(
             if revisions is None:
                 _assert_writable_word_target(item, address, generated=generated)
                 original_item = originals.get(address, item)
-                if (
+                if patch.get("replace_text"):
+                    needle = patch["replace_text"]
+                    hits = [
+                        (p, m.start(), m.end())
+                        for p in _paragraphs(item)
+                        for m in re.finditer(re.escape(needle), p.text)
+                    ]
+                    if len(hits) != 1:
+                        raise ValueError("指定的 replace_text 不存在或不唯一")
+                    paragraph, start, end = hits[0]
+                    patch["slot_index"] = 0
+                    patch["placeholder"] = needle
+                elif (
                     exemplar_mode
                     and not patch.get("placeholder")
                     and patch.get("slot_index") is None
@@ -422,6 +435,26 @@ def write_docx(
                     paragraphs = _paragraphs(item)
                     paragraph = next((p for p in paragraphs if p.text.strip()), paragraphs[0])
                     start, end = 0, len(paragraph.text)
+                    patch["slot_index"] = 0
+                elif (
+                    not patch.get("placeholder")
+                    and patch.get("slot_index") is None
+                    and not word_slot_spans(original_item)
+                    and len(
+                        colon_hits := [
+                            i
+                            for i, p in enumerate(_paragraphs(original_item))
+                            if COLON_TAIL_RE.search(p.text)
+                        ]
+                    )
+                    == 1
+                ):
+                    paragraphs = _paragraphs(item)
+                    paragraph_index = colon_hits[0]
+                    if paragraph_index >= len(paragraphs):
+                        raise ValueError("续填段落与原文件不一致")
+                    paragraph = paragraphs[paragraph_index]
+                    start = end = len(paragraph.text)
                     patch["slot_index"] = 0
                 else:
                     original_paragraph, original_span = _paragraph_slot(

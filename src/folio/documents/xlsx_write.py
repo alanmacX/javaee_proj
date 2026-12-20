@@ -15,6 +15,7 @@ from openpyxl.worksheet.cell_range import CellRange
 
 from folio.documents.metadata import scalar_type, typed_value
 from folio.documents.slots import (
+    COLON_TAIL_RE,
     continuation_slot,
     edit_metadata,
     multi_revision_span,
@@ -490,13 +491,29 @@ def _write_cells(book, patches, layouts, template, prior_patches, *, exemplar_mo
             for patch in entries:
                 patch["address"] = address
                 original_text = _cell_text(template[sheet_name]._cells.get((row, col)))
-                if (
+                if patch.get("replace_text"):
+                    needle = patch["replace_text"]
+                    if text.count(needle) != 1:
+                        raise ValueError("指定的 replace_text 不存在或不唯一")
+                    start = text.index(needle)
+                    end = start + len(needle)
+                    patch["slot_index"] = 0
+                    patch["placeholder"] = needle
+                elif (
                     exemplar_mode
                     and not patch.get("placeholder")
                     and patch.get("slot_index") is None
                     and not placeholder_spans(original_text)
                 ):
                     start, end = 0, len(text)
+                    patch["slot_index"] = 0
+                elif (
+                    not patch.get("placeholder")
+                    and patch.get("slot_index") is None
+                    and not placeholder_spans(original_text)
+                    and COLON_TAIL_RE.search(original_text)
+                ):
+                    start = end = len(text)
                     patch["slot_index"] = 0
                 else:
                     original_span = slot_span(

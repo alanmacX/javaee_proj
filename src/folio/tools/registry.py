@@ -119,6 +119,8 @@ def register_tools(ops, actor: str):
 
         Supply addressed patches and/or ordered row batches. Use verbatim citations.
         For user text, use document_id=task_input and address=request.
+        Natural forms without {{}} are supported: blank cells, colon-ending labels (e.g. "姓名："),
+        and patches[].replace_text to swap a specific substring (e.g. "☐ 学科竞赛" or "如：张三").
         Set exemplar_mode=True when adapting an already-filled reference/exemplar document
         (without placeholders) into a new version while preserving original typography, borders,
         table headers and formulas.

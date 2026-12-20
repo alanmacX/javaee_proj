@@ -44,6 +44,11 @@ class Patch(BaseModel):
     sources: list[Citation] = Field(min_length=1)
     explanation: str = ""
     placeholder: str = ""
+    replace_text: str = Field(
+        default="",
+        max_length=500,
+        description="可选：目标单元格/段落内待替换的精确原文子串（如示例文字或“☐ 学科竞赛”）。",
+    )
     slot_index: int | None = Field(default=None, ge=0, strict=True)
     record_group: str = ""
     data_type: DataType = ""

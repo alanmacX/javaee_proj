@@ -88,12 +88,21 @@ def resolution_receipt(report):
         for entry in report.get("resolved_this_run", [])
     ]
     missing = report.get("missing") or []
+    remaining_items = [
+        {
+            "address": item["address"],
+            "placeholder": item["placeholder"],
+            **({"slot_index": item["slot_index"]} if item.get("slot_index") is not None else {}),
+        }
+        for item in (report.get("remaining_placeholders") or [])[:8]
+    ]
     return {
         "missing": missing,
         "missing_count": len(missing),
         "resolved_this_run": resolved,
         "resolved_count": len(resolved),
         "remaining_placeholder_count": report.get("remaining_placeholder_count", 0),
+        **({"remaining_placeholders": remaining_items} if remaining_items else {}),
         "notices": report.get("notices") or [],
         **({"written_count": report["written_count"]} if "written_count" in report else {}),
     }

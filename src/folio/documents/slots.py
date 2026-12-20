@@ -16,6 +16,7 @@ PLACEHOLDER_FULL_RE = re.compile(r"^\s*" + _PLACEHOLDER_PATTERN + r"\s*$")
 INLINE_PLACEHOLDER_RE = re.compile(_PLACEHOLDER_PATTERN)
 INLINE_MUSTACHE_RE = re.compile(r"\{\{[^{}]+\}\}")
 INLINE_UNDERLINE_RE = re.compile(r"[_＿]{2,}")
+COLON_TAIL_RE = re.compile(r"[:：]\s*$")
 
 
 def writable(text: str) -> bool:
@@ -53,6 +54,8 @@ def slot_span(text: str, placeholder: str = "", slot_index: int | None = None) -
         return 0, len(text)
     else:
         matches = list(INLINE_PLACEHOLDER_RE.finditer(text))
+        if not matches and COLON_TAIL_RE.search(text):
+            return len(text), len(text)
     if len(matches) != 1:
         raise ValueError("位置包含原有内容或占位符不唯一，禁止覆盖")
     return matches[0].span()

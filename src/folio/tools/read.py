@@ -186,6 +186,17 @@ class ReadOperations:
                 page=vision_page,
                 prompt=vision_prompt,
             )
+        if offset == 0:
+            anns = self.store.annotations(self.workspace, kind, document_id)
+            if anns:
+                payload["annotations"] = [
+                    {
+                        key: item[key]
+                        for key in ("id", "page", "address", "content", "status", "bbox")
+                        if key in item
+                    }
+                    for item in anns[:20]
+                ]
         if cache is not None and cache_key is not None:
             cache.add(cache_key)
         return payload
