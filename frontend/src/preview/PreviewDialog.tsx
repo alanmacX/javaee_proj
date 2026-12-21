@@ -7,7 +7,6 @@ import { Loading } from "../workspace/WorkspaceFeedback";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import { ArtifactVersions } from "./ArtifactEditControls";
 import { ArtifactDownloadButton } from "./ArtifactDownloads";
-import { ArtifactGrid } from "./ArtifactGrid";
 import { EvidenceReport } from "./EvidenceReport";
 import { MarkdownPreview } from "./MarkdownPreview";
 import { MemorySuggestions } from "./MemorySuggestions";
@@ -60,15 +59,13 @@ export function PreviewDialog({
 }: PreviewProps) {
   const titleId = useId();
   const [previewTab, setPreviewTab] = useState<
-    "original" | "rendered" | "markdown" | "content" | "evidence" | "grid" | null
+    "original" | "rendered" | "markdown" | "content" | "evidence" | null
   >(null);
   const [showAnnotations, setShowAnnotations] = useState(false);
   const [drawMode, setDrawMode] = useState(false);
   const [annotationCount, setAnnotationCount] = useState(0);
   const [pageOffset, setOffset] = useState<number | null>(null);
-  const [missingFocus, setMissingFocus] = useState(
-    initialTarget.showMissing ? 1 : 0,
-  );
+  void artifactReview;
   const [citation, setCitation] = useState<{
     targetId: string;
     selection: CiteSelection;
@@ -100,6 +97,7 @@ export function PreviewDialog({
   const isImage = !!name && /\.(png|jpe?g)$/i.test(name);
   const supportsRender = !!name && /\.(pdf|docx|xlsx|png|jpe?g)$/i.test(name);
   const isMarkdown = !!name?.toLowerCase().endsWith(".md");
+  const hasReport = !!preview?.report;
   const documentTab =
     isImage
       ? "rendered"
@@ -107,25 +105,26 @@ export function PreviewDialog({
         ? "original"
         : isMarkdown && !target.address
           ? "markdown"
-          : "content";
+          : supportsRender
+            ? "rendered"
+            : "content";
   const original = docs.find(({ id }) =>
     id === (preview?.report?.document_id ?? preview?.report?.template_id),
   );
-  const grids = target.kind === "artifact" ? preview?.grids : undefined;
-  const hasGrid = !!grids?.length;
   const isEditableArtifact =
     target.kind === "artifact" && !!name && supportsArtifactEditing(name);
-  const hasGridView =
-    hasGrid || (isEditableArtifact && !!preview?.report?.missing?.length);
   const tab =
     previewTab ??
-    (hasGridView
-      ? "grid"
+    (isImage
+      ? "rendered"
       : isMarkdown && !target.address
         ? "markdown"
-        : preview?.report
-          ? "evidence"
-          : documentTab);
+        : supportsRender && !isPdf
+          ? "rendered"
+          : hasReport
+            ? "evidence"
+            : documentTab);
+  const showContentTab = !isImage && (!hasReport || !supportsRender);
   const showOriginal = isPdf && tab === "original";
   const showRendered = supportsRender && tab === "rendered";
   const showMarkdown = isMarkdown && tab === "markdown";
@@ -193,7 +192,6 @@ export function PreviewDialog({
             setCiteSelection(null);
             setOffset(null);
             setPreviewTab(null);
-            setMissingFocus(0);
             selectVersion(id);
           }}
           onContinue={
@@ -214,17 +212,8 @@ export function PreviewDialog({
               "任务未完成，已生成文件保留；继续处理前请核对内容"}
           </p>
         )}
-        {(supportsRender || isMarkdown || preview?.report || hasGridView) && (
+        {(supportsRender || isMarkdown || hasReport) && (
           <div className="preview-tabs" role="group" aria-label="视图切换">
-            {hasGridView && (
-              <button
-                aria-pressed={tab === "grid"}
-                onClick={() => setPreviewTab("grid")}
-                disabled={saving}
-              >
-                {hasGrid ? "表格" : "待补项"}
-              </button>
-            )}
             {isPdf && (
               <button
                 aria-pressed={tab === "original"}
@@ -260,16 +249,18 @@ export function PreviewDialog({
                 排版预览
               </button>
             )}
-            <button
-              aria-pressed={tab === "content"}
-              onClick={() => {
-                if (edit && !edit.commitPending()) return;
-                setPreviewTab("content");
-              }}
-              disabled={saving}
-            >
-              {isPdf || isMarkdown ? "解析文本" : hasGrid ? "原文块" : "正文"}
-            </button>
+            {showContentTab && (
+              <button
+                aria-pressed={tab === "content"}
+                onClick={() => {
+                  if (edit && !edit.commitPending()) return;
+                  setPreviewTab("content");
+                }}
+                disabled={saving}
+              >
+                {isPdf || isMarkdown ? "解析文本" : "正文"}
+              </button>
+            )}
             {preview?.report && (
               <button
                 aria-pressed={tab === "evidence"}
@@ -279,7 +270,7 @@ export function PreviewDialog({
                 }}
                 disabled={saving}
               >
-                {preview.report.operations?.length ? "修改记录" : "来源"}
+                修改依据
               </button>
             )}
             <button
@@ -345,39 +336,6 @@ export function PreviewDialog({
             <Loading />
           ) : (
             <>
-              {hasGridView && (
-                <div hidden={tab !== "grid"}>
-                  <ArtifactGrid
-                    scope={scope}
-                    key={target.id}
-                    grids={grids ?? []}
-                    report={preview.report}
-                    docs={docs}
-                    initialAddress={target.address}
-                    initialSlotIndex={target.slot_index}
-                    missingAddresses={preview.missing_addresses}
-                    missingTargets={preview.missing_targets}
-                    missingUnlocated={preview.missing_unlocated}
-                    missingFocus={missingFocus}
-                    edit={edit}
-                    reviewed={artifactReview.reviewedFor(target.id)}
-                    onMarkReviewed={(address) =>
-                      artifactReview.markReviewed(target.id, address)
-                    }
-                    onOpenSource={(source, address) => {
-                      if (saving) return;
-                      openPreview(
-                        {
-                          kind: "document",
-                          id: source.document_id,
-                          address: source.address,
-                        },
-                        { ...target, address },
-                      );
-                    }}
-                  />
-                </div>
-              )}
               {preview.report && tab === "evidence" && (
                 <EvidenceReport
                   scope={scope}
@@ -389,14 +347,6 @@ export function PreviewDialog({
                   continueArtifact={
                     isEditableArtifact ? undefined : continueArtifact
                   }
-                  onFillMissing={
-                    edit
-                      ? () => {
-                          setPreviewTab("grid");
-                          setMissingFocus((count) => count + 1);
-                        }
-                      : undefined
-                  }
                 />
               )}
               {showContent &&
@@ -405,7 +355,6 @@ export function PreviewDialog({
                     key={`${target.id}-${preview.offset}`}
                     blocks={preview.blocks}
                     highlighted={target.address}
-                    asBlocks={hasGrid}
                     selection={citeSelection}
                     onSelect={onCite && !loading ? setCiteSelection : undefined}
                   />
@@ -415,7 +364,7 @@ export function PreviewDialog({
                   </p>
                 ))}
               {target.kind === "artifact" &&
-                (tab === "grid" || tab === "evidence") &&
+                tab === "evidence" &&
                 !!preview.memory_candidates?.length && (
                   <MemorySuggestions
                     scope={scope}

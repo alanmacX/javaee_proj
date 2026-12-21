@@ -6,7 +6,6 @@ import { Loading } from "../workspace/WorkspaceFeedback";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import { ArtifactVersions } from "./ArtifactEditControls";
 import { ArtifactDownloadButton } from "./ArtifactDownloads";
-import { ArtifactGrid } from "./ArtifactGrid";
 import { EvidenceReport } from "./EvidenceReport";
 import { InspectorFrame } from "./InspectorFrame";
 import { MarkdownPreview } from "./MarkdownPreview";
@@ -14,7 +13,6 @@ import { PreviewPagination } from "./PreviewPagination";
 import { RenderedPagesView, TextAnnotationBar } from "./VisualAnnotationPanel";
 import type { ArtifactReview } from "./useArtifactReview";
 import {
-  supportsArtifactEditing,
   useArtifactEditing,
   type ArtifactDrafts,
 } from "./useArtifactEditing";
@@ -59,15 +57,13 @@ export function InspectorArtifact({
 }) {
   const titleId = useId();
   const [previewTab, setPreviewTab] = useState<
-    "original" | "rendered" | "markdown" | "content" | "evidence" | "grid" | null
+    "original" | "rendered" | "markdown" | "content" | "evidence" | null
   >(null);
   const [showTextAnnotations, setShowTextAnnotations] = useState(false);
   const [drawMode, setDrawMode] = useState(false);
   const [annotationCount, setAnnotationCount] = useState(0);
   const [offset, setOffset] = useState<number | null>(null);
-  const [missingFocus, setMissingFocus] = useState(
-    initialTarget.showMissing ? 1 : 0,
-  );
+  void artifactReview;
   const {
     target,
     preview,
@@ -99,13 +95,7 @@ export function InspectorArtifact({
     ({ id }) =>
       id === (preview?.report?.document_id ?? preview?.report?.template_id),
   );
-  const grids = target.kind === "artifact" ? preview?.grids : undefined;
-  const hasGrid = !!grids?.length;
-  const isEditableArtifact =
-    target.kind === "artifact" && supportsArtifactEditing(name);
-  const hasGridView =
-    hasGrid || (isEditableArtifact && !!preview?.report?.missing?.length);
-
+  const hasReport = !!preview?.report;
   const documentTab =
     isImage
       ? "rendered"
@@ -113,16 +103,18 @@ export function InspectorArtifact({
         ? "original"
         : isMarkdown && !target.address
           ? "markdown"
-          : "content";
+          : supportsRender
+            ? "rendered"
+            : "content";
   const tab =
     previewTab ??
-    (hasGridView
-      ? "grid"
-      : isImage
-        ? "rendered"
-        : isMarkdown && !target.address
-          ? "markdown"
-          : preview?.report
+    (isImage
+      ? "rendered"
+      : isMarkdown && !target.address
+        ? "markdown"
+        : supportsRender && !isPdf
+          ? "rendered"
+          : hasReport
             ? "evidence"
             : documentTab);
 
@@ -162,9 +154,9 @@ export function InspectorArtifact({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [docked, expanded, saving, onToggleExpand]);
 
+  const showContentTab = !isImage && (!hasReport || !supportsRender);
   const showTabs =
-    hasGridView ||
-    !!preview?.report ||
+    hasReport ||
     isPdf ||
     isMarkdown ||
     supportsRender ||
@@ -285,7 +277,6 @@ export function InspectorArtifact({
           onSelect={(id) => {
             setPreviewTab(null);
             setOffset(null);
-            setMissingFocus(0);
             selectVersion(id);
           }}
         />
@@ -298,15 +289,6 @@ export function InspectorArtifact({
       )}
       {showTabs && (
         <div className="preview-tabs" role="group" aria-label="视图切换">
-          {hasGridView && (
-            <button
-              aria-pressed={tab === "grid"}
-              onClick={() => setPreviewTab("grid")}
-              disabled={saving}
-            >
-              {hasGrid ? "表格" : "待补项"}
-            </button>
-          )}
           {isPdf && (
             <button
               aria-pressed={tab === "original"}
@@ -343,7 +325,7 @@ export function InspectorArtifact({
               排版预览
             </button>
           )}
-          {!isImage && (
+          {showContentTab && (
             <button
               aria-pressed={tab === "content"}
               onClick={() => {
@@ -352,7 +334,7 @@ export function InspectorArtifact({
               }}
               disabled={saving}
             >
-              {isPdf || isMarkdown ? "解析文本" : hasGrid ? "原文块" : "正文"}
+              {isPdf || isMarkdown ? "解析文本" : "正文"}
             </button>
           )}
           {preview?.report && (
@@ -364,7 +346,7 @@ export function InspectorArtifact({
               }}
               disabled={saving}
             >
-              {preview.report.operations?.length ? "修改记录" : "来源"}
+              修改依据
             </button>
           )}
         </div>
@@ -412,31 +394,6 @@ export function InspectorArtifact({
           <Loading />
         ) : (
           <>
-            {hasGridView && (
-              <div hidden={tab !== "grid"}>
-                <ArtifactGrid
-                  scope={scope}
-                  key={target.id}
-                  grids={grids ?? []}
-                  report={preview.report}
-                  docs={docs}
-                  initialAddress={target.address}
-                  initialSlotIndex={target.slot_index}
-                  missingAddresses={preview.missing_addresses}
-                  missingTargets={preview.missing_targets}
-                  missingUnlocated={preview.missing_unlocated}
-                  missingFocus={missingFocus}
-                  edit={edit}
-                  reviewed={artifactReview.reviewedFor(target.id)}
-                  onMarkReviewed={(address) =>
-                    artifactReview.markReviewed(target.id, address)
-                  }
-                  onOpenSource={(src, address) => {
-                    if (!saving) onOpenSource(src, { ...target, address });
-                  }}
-                />
-              </div>
-            )}
             {tab === "evidence" && preview.report && (
               <EvidenceReport
                 scope={scope}
@@ -445,14 +402,6 @@ export function InspectorArtifact({
                 docs={docs}
                 target={target}
                 openPreview={onOpenTarget}
-                onFillMissing={
-                  hasGridView
-                    ? () => {
-                        setPreviewTab("grid");
-                        setMissingFocus((v) => v + 1);
-                      }
-                    : undefined
-                }
               />
             )}
             {tab === "content" &&
@@ -461,7 +410,6 @@ export function InspectorArtifact({
                   key={`${target.id}-${preview.offset}`}
                   blocks={preview.blocks}
                   highlighted={target.address}
-                  asBlocks={hasGrid}
                 />
               ) : (
                 <p className="panel-empty">无内容</p>

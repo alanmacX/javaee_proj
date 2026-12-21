@@ -1,6 +1,6 @@
-import { Check, ChevronRight, FileText } from "lucide-react";
+import { Check, ChevronRight, Download, FileText } from "lucide-react";
 import type { Artifact, Doc } from "../api";
-import { addressLabel, dataTypeNames } from "../library/documentLabels";
+import { addressLabel, dataTypeNames, DocBadge } from "../library/documentLabels";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import { InstructionCitation } from "./InstructionCitation";
 import type { Supplement } from "./useSupplement";
@@ -26,6 +26,24 @@ export function EvidenceReport({
   onFillMissing?: () => void;
 }) {
   const patches = report.patches ?? report.fields ?? [];
+  const docMap = new Map(docs.map((d) => [d.id, d]));
+  const referencedDocs: Doc[] = [];
+  const seenDocIds = new Set<string>();
+  for (const patch of patches) {
+    for (const source of patch.sources) {
+      if (source.document_id === "task_input" || seenDocIds.has(source.document_id)) continue;
+      const found = docMap.get(source.document_id);
+      if (found) {
+        seenDocIds.add(found.id);
+        referencedDocs.push(found);
+      }
+    }
+  }
+  const fallbackId = report.template_id ?? report.document_id;
+  if (!referencedDocs.length && fallbackId) {
+    const found = docMap.get(fallbackId);
+    if (found) referencedDocs.push(found);
+  }
   const currentResolutionKeys = new Set(
     (report.resolved_this_run ?? []).map((item) =>
       JSON.stringify([item.task_id, item.description, item.targets]),
@@ -39,6 +57,7 @@ export function EvidenceReport({
   );
   if (
     !patches.length &&
+    !referencedDocs.length &&
     !report.operations?.length &&
     !report.missing?.length &&
     !report.partial &&
@@ -57,6 +76,31 @@ export function EvidenceReport({
           {report.partial_reason ||
             "任务未完成，已生成文件保留；继续处理前请核对内容"}
         </p>
+      )}
+      {referencedDocs.length > 0 && (
+        <div className="evidence-files" aria-label="参考文件">
+          <div className="evidence-files-label">参考文件</div>
+          {referencedDocs.map((doc) => (
+            <div className="evidence-file-row" key={doc.id}>
+              <button
+                type="button"
+                className="evidence-file-main"
+                onClick={() => openPreview({ kind: "document", id: doc.id }, target)}
+              >
+                <DocBadge name={doc.name} size="sm" />
+                <span title={doc.name}>{doc.name}</span>
+              </button>
+              <a
+                className="icon-button"
+                href={`${scope.base}/documents/${encodeURIComponent(doc.id)}/download`}
+                aria-label={`下载 ${doc.name}`}
+                title="下载原件"
+              >
+                <Download className="icon-sm" />
+              </a>
+            </div>
+          ))}
+        </div>
       )}
       {!!report.operations?.length && (
         <div className="operation-list">
