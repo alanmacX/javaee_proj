@@ -200,6 +200,13 @@ _WRITE_FAILURES = (
      "write_slot_conflict", "空位不匹配或有原内容；按原表结构核对 placeholder 与 slot_index"),
     (("追加行须", "填写行必须", "列名不存在", "表头行与", "Word 行批次须"),
      "invalid_row_batch", "行批次与表结构不符；使用真实表头及工具返回的下一可写行"),
+    (("指定的 replace_text",),
+     "replace_text_not_found",
+     "指定的 replace_text 在该位置不存在或不唯一；核对原文逐字子串或改用 edit_document"),
+    (("禁止覆盖已有产物",),
+     "already_filled_slot", "该位置已在底稿中填写过；跳过已填位置，仅提交未填字段"),
+    (("重复写入位置",),
+     "duplicate_write_target", "同一位置被重复写入；合并为单条 patch 后重试"),
 )
 
 

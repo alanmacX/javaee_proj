@@ -140,6 +140,43 @@ export function SettingsPage({
     }
   }
 
+  async function saveAutoApprove(nextValue: boolean) {
+    if (!provider || saving || loadingModels || request.current) return;
+    if (provider.auto_approve === nextValue && runtimeDraft.auto_approve === undefined) return;
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    setSaving(true);
+    setError("");
+    try {
+      const saved = await api<Provider>("/api/settings", {
+        ...json("PUT", {
+          model: provider.model,
+          base_url: provider.base_url,
+          api_key: "",
+          verify_api_key: false,
+          auto_approve: nextValue,
+        }),
+        signal,
+      });
+      if (signal.aborted) return;
+      onSaved(saved);
+      setRuntimeDraft((draft) => {
+        const next = { ...draft };
+        delete next.auto_approve;
+        return next;
+      });
+    } catch (e) {
+      if (!signal.aborted)
+        setError(e instanceof Error ? e.message : "保存操作确认设置失败");
+    } finally {
+      if (!signal.aborted) {
+        request.current = null;
+        setSaving(false);
+      }
+    }
+  }
+
   function clearModelList() {
     setModels([]);
     setModelPickerOpen(false);
@@ -357,12 +394,7 @@ export function SettingsPage({
                         (runtimeDraft.auto_approve ?? provider.auto_approve) ===
                         option.value
                       }
-                      onClick={() =>
-                        setRuntimeDraft((draft) => ({
-                          ...draft,
-                          auto_approve: option.value,
-                        }))
-                      }
+                      onClick={() => void saveAutoApprove(option.value)}
                     >
                       {option.label}
                     </button>

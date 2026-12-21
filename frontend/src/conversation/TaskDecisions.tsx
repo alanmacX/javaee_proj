@@ -120,3 +120,112 @@ export function MemoryDecisionCard({
     </section>
   );
 }
+
+export function MemoryDecisionGroup({
+  items,
+  decide,
+}: {
+  items: MemorySuggestion[];
+  decide: (id: number, approved: boolean) => Promise<void>;
+}) {
+  const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function answerOne(id: number, approved: boolean) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await decide(id, approved);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "未能提交，请重试");
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function answerAll(approved: boolean) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      for (const item of items) {
+        await decide(item.id, approved);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "未能提交，请重试");
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="memory-decision-group" aria-label="常用信息建议" aria-busy={busy}>
+      <div className="memory-decision-group-head">
+        <div className="memory-decision-group-title">
+          <strong>保存到常用信息</strong>
+          {items.length > 1 && <span className="memory-group-count">{items.length}</span>}
+        </div>
+        {items.length > 1 && (
+          <div className="memory-decision-actions">
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={() => void answerAll(false)}
+            >
+              全部忽略
+            </button>
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={() => void answerAll(true)}
+            >
+              全部保存
+            </button>
+          </div>
+        )}
+      </div>
+      <div className="memory-decision-list">
+        {items.map((item) => (
+          <div className="memory-decision-row" key={item.id}>
+            <div className="memory-decision-item">
+              {item.category ? <span className="memory-tag">{item.category}</span> : null}
+              <strong>{item.label}</strong>
+              <span>{item.value}</span>
+            </div>
+            <div className="memory-decision-actions">
+              <button
+                type="button"
+                className="secondary"
+                disabled={busy}
+                onClick={() => void answerOne(item.id, false)}
+              >
+                不保存
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={busy}
+                onClick={() => void answerOne(item.id, true)}
+              >
+                保存
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+      {error && (
+        <p className="inline-error" role="alert">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}

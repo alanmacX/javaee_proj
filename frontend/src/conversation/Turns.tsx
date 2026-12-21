@@ -10,7 +10,7 @@ import { ArtifactAwareLink } from "../preview/ArtifactDownloads";
 import type { OpenPreview } from "../preview/usePreview";
 import type { WorkspaceScope } from "../workspace/useWorkspaceDirectory";
 import { IntakeQuestionnaire } from "./IntakeQuestionnaire";
-import { MemoryDecisionCard } from "./TaskDecisions";
+import { MemoryDecisionGroup } from "./TaskDecisions";
 import { TaskActivity } from "./TaskActivity";
 import { ThinkingPanel } from "./ThinkingPanel";
 import { running, type TaskEventHistory } from "./taskEvents";
@@ -208,13 +208,12 @@ export function Turns({
                 </button>
               </div>
             ) : null}
-            {task.memory_suggestions?.map((item) => (
-              <MemoryDecisionCard
-                key={item.id}
-                item={item}
-                decide={(approved) => decide(task.id, "memory", item.id, approved)}
+            {!!task.memory_suggestions?.length && (
+              <MemoryDecisionGroup
+                items={task.memory_suggestions}
+                decide={(id, approved) => decide(task.id, "memory", id, approved)}
               />
-            ))}
+            )}
             {visibleTurnArtifacts(task.artifacts).map((artifact) => {
               const original = documents.find(({ id }) =>
                 id === (artifact.report.document_id ?? artifact.report.template_id),
