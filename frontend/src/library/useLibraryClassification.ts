@@ -19,17 +19,7 @@ type Options = {
 };
 
 function completionMessage({ items }: ClassificationJob) {
-  const semantic = items.filter(
-    (item) => item.recognition_source === "语义识别",
-  ).length;
-  const structural = items.filter(
-    (item) => item.recognition_source === "结构识别",
-  ).length;
-  const counts = [
-    semantic && `${semantic} 份语义识别`,
-    structural && `${structural} 份结构识别`,
-  ].filter(Boolean);
-  return ["智能分类完成", ...counts].join(" · ");
+  return items.length ? `已分类 ${items.length} 份文件` : "分类完成";
 }
 
 export function useLibraryClassification({
@@ -112,7 +102,7 @@ export function useLibraryClassification({
         return;
       }
       if (result.status !== "completed") {
-        reportError(new Error(result.error || "智能分类失败，请稍后重试"));
+        reportError(new Error(result.error || "分类失败，请稍后重试"));
         return;
       }
       try {

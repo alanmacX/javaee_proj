@@ -68,7 +68,7 @@ export function SupplementDialog({
                 />
               </label>
               <p className="form-intro">
-                保存前确认来源对话；无来源对话时创建续填对话，以所选版本继续填写
+                补充内容会基于当前版本继续生成。
               </p>
             </>
           )}

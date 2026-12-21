@@ -356,7 +356,7 @@ export function LibraryPage({
               ) : (
                 <Sparkles className="icon-sm" />
               )}
-              {isClassifying ? "分类中…" : "智能分类"}
+              {isClassifying ? "分类中…" : "自动分类"}
             </button>
           )}
         </div>

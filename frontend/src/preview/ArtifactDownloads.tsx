@@ -185,8 +185,7 @@ export function ArtifactDownloadProvider({
               {count > 0 && (
                 <>
                   <p className="sheet-context">
-                    文件中还保留 {count}{" "}
-                    处占位符。可继续补填，或确认这些位置留空后下载。
+                    还有 {count} 处空位未填，可直接下载或继续补填。
                   </p>
                   {pending.check?.truncated && (
                     <p className="form-note">
@@ -237,7 +236,7 @@ export function ArtifactDownloadProvider({
                     disabled={busy}
                     onClick={leaveBlank}
                   >
-                    {busy ? "正在下载…" : count ? "保留占位符下载" : "下载"}
+                    {busy ? "正在下载…" : count ? "直接下载" : "下载"}
                   </button>
                   {count > 0 && (
                     <button

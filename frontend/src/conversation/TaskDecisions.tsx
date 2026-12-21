@@ -39,7 +39,7 @@ export function FileWriteDialog({
       title="允许修改这些文件？"
       description={
         <>
-          <p>只生成新版本，原件不变。本对话不再询问已允许的文件。</p>
+          <p>仅生成新版本，不会改动原件。</p>
           <ul>
             {confirmation.files.map(({ id, name }) => <li key={id}>{name}</li>)}
           </ul>
@@ -67,22 +67,21 @@ export function SessionLinkDialog({
   );
   return (
     <ConfirmDialog
-      title="允许跨会话复用上下文？"
+      title="读取历史对话？"
       description={
         <>
-          <p>Agent 请求读取以下历史会话的记录与生成产物，仅用于回答本次问题。</p>
+          <p>需要参考以下历史对话的内容和文件：</p>
           <ul>
-            {confirmation.sessions.map(({ id, title, task_count, artifact_names }) => (
+            {confirmation.sessions.map(({ id, title, artifact_names }) => (
               <li key={id}>
                 <strong>{title}</strong>
-                {task_count > 0 ? `（${task_count} 轮任务` : "（"}
-                {artifact_names.length > 0 ? ` · ${artifact_names.join("、")}）` : "）"}
+                {artifact_names.length > 0 ? `（${artifact_names.join("、")}）` : ""}
               </li>
             ))}
           </ul>
         </>
       }
-      confirmLabel="允许复用"
+      confirmLabel="允许"
       cancelLabel="不允许"
       busy={busy}
       error={error}

@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronUp, GitCommitHorizontal } from "lucide-react";
 import { useState } from "react";
 import type { ArtifactVersion } from "../api";
+import "./artifact-grid.css";
 
 function formatShortTime(raw?: string): string {
   if (!raw) return "";

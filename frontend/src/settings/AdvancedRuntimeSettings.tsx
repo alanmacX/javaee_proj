@@ -22,7 +22,7 @@ const numericFields = [
   {
     name: "max_input_tokens",
     label: "输入令牌上限",
-    description: "用于判断何时压缩任务上下文。",
+    description: "超过上限时自动精简历史记录。",
   },
   {
     name: "max_output_tokens",

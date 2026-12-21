@@ -113,12 +113,12 @@ export function Composer({
               {baseArtifact && (
                 <div className="attached-template">
                   <span title={baseArtifact.name}>
-                    续填底稿：{baseArtifact.name}
+                    基于：{baseArtifact.name}
                   </span>
                   <button
                     type="button"
                     className="icon-button"
-                    aria-label="移除续填底稿"
+                    aria-label="取消基于此文件"
                     disabled={sending}
                     onClick={clearBaseArtifact}
                   >

@@ -127,7 +127,7 @@ export function MemorySuggestions({
   ).length;
 
   return (
-    <section className="memory-suggestions" aria-label="沉淀常用信息">
+    <section className="memory-suggestions" aria-label="保存常用信息">
       <div className="memory-suggestions-header">
         <button
           type="button"
@@ -137,7 +137,7 @@ export function MemorySuggestions({
         >
           <BookmarkPlus className="icon-sm" />
           <span>
-            可沉淀为常用信息 · {candidates.length} 项
+            保存到常用信息 · {candidates.length} 项
             {savable.length === 0 ? "（已全部保存）" : ""}
           </span>
           {expanded ? (

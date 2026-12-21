@@ -333,7 +333,7 @@ function StepDetails({
               当前待补 {receipt.missing_count ?? receipt.missing?.length ?? 0}{" "}
               项
               {!!receipt.remaining_placeholder_count &&
-                ` · 文件仍有 ${receipt.remaining_placeholder_count} 处占位符`}
+                ` · 还有 ${receipt.remaining_placeholder_count} 处空位`}
             </p>
             {!!resolved.length && (
               <ul>
