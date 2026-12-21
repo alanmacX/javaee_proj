@@ -5,7 +5,7 @@ import "./advanced-runtime.css";
 
 export type RuntimeDraft = Partial<
   Record<RuntimeNumberField, number | ""> &
-    Pick<RuntimeSettings, "thinking_mode" | "log_level">
+    Pick<RuntimeSettings, "thinking_mode" | "log_level" | "auto_approve">
 >;
 
 const numericFields = [

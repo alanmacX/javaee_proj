@@ -338,6 +338,39 @@ export function SettingsPage({
               </p>
             )}
             {provider && (
+              <div className="appearance-setting">
+                <span>操作确认</span>
+                <div
+                  className="appearance-segments"
+                  role="group"
+                  aria-label="操作确认"
+                >
+                  {[
+                    { value: false, label: "每次确认" },
+                    { value: true, label: "自动批准" },
+                  ].map((option) => (
+                    <button
+                      type="button"
+                      key={String(option.value)}
+                      disabled={saving || loadingModels}
+                      aria-pressed={
+                        (runtimeDraft.auto_approve ?? provider.auto_approve) ===
+                        option.value
+                      }
+                      onClick={() =>
+                        setRuntimeDraft((draft) => ({
+                          ...draft,
+                          auto_approve: option.value,
+                        }))
+                      }
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {provider && (
               <AdvancedRuntimeSettings
                 provider={provider}
                 draft={runtimeDraft}

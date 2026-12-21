@@ -820,6 +820,85 @@ def test_resolution_receipt_includes_remaining_placeholders():
     }
 
 
+def test_auto_approve_setting_persists_and_bypasses_confirmation(tmp_path):
+    from fastapi.testclient import TestClient
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "表1"
+    sheet["A1"] = "姓名"
+    sheet["B1"] = ""
+    buf = io.BytesIO()
+    book.save(buf)
+
+    app_default = create_app(
+        Settings(data_dir=tmp_path / "s1", api_key=""),
+        ScriptedModel(model="local", api_key="dummy", responses=[]),
+    )
+    with TestClient(app_default) as client:
+        assert client.get("/api/settings").json()["auto_approve"] is False
+        saved = client.put(
+            "/api/settings",
+            json={
+                "model": "local",
+                "base_url": "https://api.example.com/v1",
+                "api_key": "",
+                "auto_approve": True,
+            },
+        )
+        assert saved.status_code == 200
+        assert saved.json()["auto_approve"] is True
+        assert client.get("/api/settings").json()["auto_approve"] is True
+
+    # Run a task that calls fill_template with auto_approve=True: must complete without pause.
+    data_dir = tmp_path / "s2"
+    model = ScriptedModel(model="local", api_key="dummy", responses=[])
+    app = create_app(Settings(data_dir=data_dir, api_key="", auto_approve=True), model)
+    with TestClient(app) as client:
+        store = app.state.store
+        ws = store.create_workspace("auto")["id"]
+        src = store.add_document(ws, "me.txt", "source", "姓名：刘夫妻".encode())
+        form = store.add_document(ws, "form.xlsx", "template", buf.getvalue())
+        model.responses = [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "call_fill_1",
+                        "name": "fill_template",
+                        "args": {
+                            "template_id": form["id"],
+                            "patches": [
+                                {
+                                    "address": "表1!B1",
+                                    "value": "刘夫妻",
+                                    "sources": [
+                                        {
+                                            "document_id": src["id"],
+                                            "address": "line:0/offset:0",
+                                            "quote": "刘夫妻",
+                                        }
+                                    ],
+                                }
+                            ],
+                        },
+                    }
+                ],
+            ),
+            AIMessage(content="已完成填写。"),
+        ]
+        base = f"/api/workspaces/{ws}"
+        task = client.post(
+            base + "/tasks",
+            json={"instruction": "填表", "template_id": form["id"]},
+        ).json()
+        done = wait_task(client, base, task["id"])
+        assert done["status"] == "completed"
+        assert done.get("file_confirmation") in (None, [])
+        assert len(done.get("artifacts") or []) == 1
+
+
+
 
 
 

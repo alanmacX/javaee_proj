@@ -249,7 +249,7 @@ def build_agent(
             FileDeliveryGuard(tools),
             *(
                 [SessionLinkConfirmation(tools), FileWriteConfirmation(tools)]
-                if check_cancelled
+                if check_cancelled and not settings.auto_approve
                 else []
             ),
         ],

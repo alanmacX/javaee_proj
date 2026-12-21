@@ -226,11 +226,12 @@ export type RuntimeSettings = {
   max_output_tokens: number;
   max_retries: number;
   thinking_mode: ThinkingMode;
+  auto_approve: boolean;
   log_level: "DEBUG" | "INFO" | "WARNING" | "ERROR" | "CRITICAL";
 };
 export type RuntimeNumberField = Exclude<
   keyof RuntimeSettings,
-  "thinking_mode" | "log_level"
+  "thinking_mode" | "log_level" | "auto_approve"
 >;
 export type Provider = RuntimeSettings & {
   model: string;
